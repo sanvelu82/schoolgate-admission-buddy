@@ -19,7 +19,7 @@ import { Step9RTE } from "@/components/admission/Step9RTE";
 import { Step10Certificate } from "@/components/admission/Step10Certificate";
 import { Step11Review } from "@/components/admission/Step11Review";
 import { Button } from "@/components/ui/button";
-import { ChevronLeft, ChevronRight, UserPlus, GraduationCap } from "lucide-react";
+import { ChevronLeft, ChevronRight, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 
 // Simple serial counter (in production this would come from DB)
