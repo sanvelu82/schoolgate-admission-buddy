@@ -19,7 +19,7 @@ import { Step9RTE } from "@/components/admission/Step9RTE";
 import { Step10Certificate } from "@/components/admission/Step10Certificate";
 import { Step11Review } from "@/components/admission/Step11Review";
 import { Button } from "@/components/ui/button";
-import { ChevronLeft, ChevronRight, UserPlus, GraduationCap } from "lucide-react";
+import { ChevronLeft, ChevronRight, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 
 // Simple serial counter (in production this would come from DB)
@@ -94,34 +94,19 @@ const Index = () => {
   };
 
   return (
-    <div className="min-h-screen bg-background">
-      {/* Header */}
-      <header className="border-b bg-card sticky top-0 z-10">
-        <div className="container max-w-6xl mx-auto px-4 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="h-9 w-9 rounded-lg bg-primary flex items-center justify-center">
-              <GraduationCap className="h-5 w-5 text-primary-foreground" />
-            </div>
-            <div>
-              <h1 className="text-base font-semibold text-foreground">Admission Management</h1>
-              <p className="text-xs text-muted-foreground">Private School — Tamil Nadu</p>
-            </div>
-          </div>
-          <span className="text-xs text-muted-foreground hidden sm:block">
-            Step {currentIdx + 1} of {stepOrder.length}
-          </span>
-        </div>
-      </header>
-
+    <div className="bg-background">
       {/* Step Navigation */}
-      <div className="border-b bg-card">
-        <div className="container max-w-6xl mx-auto px-4 py-2">
+      <div className="border-b bg-card sticky top-12 z-[5]">
+        <div className="px-6 py-2 flex items-center justify-between">
           <StepNavigation currentStep={currentStep} onStepClick={(s) => { setCurrentStep(s); window.scrollTo(0, 0); }} skippedSteps={skippedSteps} />
+          <span className="text-xs text-muted-foreground ml-4 whitespace-nowrap hidden sm:block">
+            Step {currentIdx + 1} / {stepOrder.length}
+          </span>
         </div>
       </div>
 
       {/* Main Content */}
-      <main className="container max-w-6xl mx-auto px-4 py-6">
+      <div className="p-6 max-w-5xl">
         {renderStep()}
 
         {/* Navigation Buttons */}
@@ -144,7 +129,7 @@ const Index = () => {
             </Button>
           )}
         </div>
-      </main>
+      </div>
     </div>
   );
 };
