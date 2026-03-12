@@ -30,7 +30,7 @@ export const Step11Review = ({ data }: Props) => (
     <ReviewSection
       title="Student Information"
       items={[
-        { label: "Reg. No.", value: data.registrationNumber },
+        { label: "Admission No.", value: data.admissionNumber },
         { label: "Full Name", value: data.studentFullName },
         { label: "Gender", value: data.gender },
         { label: "Date of Birth", value: data.dateOfBirth },

@@ -26,6 +26,9 @@ export const Step4ParentDetails = ({ data, onChange }: Props) => (
         </FormField>
         <FormField label="Mobile Number" required>
           <Input value={data.fatherMobile} onChange={(e) => onChange({ fatherMobile: e.target.value.replace(/\D/g, "").slice(0, 10) })} placeholder="10-digit mobile" maxLength={10} />
+          {data.fatherMobile && data.fatherMobile.length < 10 && (
+            <p className="text-xs text-red-500 mt-1">Must be exactly 10 digits</p>
+          )}
         </FormField>
       </CardContent>
     </Card>
@@ -46,6 +49,9 @@ export const Step4ParentDetails = ({ data, onChange }: Props) => (
         </FormField>
         <FormField label="Mobile Number" required>
           <Input value={data.motherMobile} onChange={(e) => onChange({ motherMobile: e.target.value.replace(/\D/g, "").slice(0, 10) })} placeholder="10-digit mobile" maxLength={10} />
+          {data.motherMobile && data.motherMobile.length < 10 && (
+            <p className="text-xs text-red-500 mt-1">Must be exactly 10 digits</p>
+          )}
         </FormField>
       </CardContent>
     </Card>

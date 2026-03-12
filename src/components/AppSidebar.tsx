@@ -1,9 +1,17 @@
+import { useState } from "react";
 import {
   LayoutDashboard,
   UserPlus,
   Users,
   IndianRupee,
   ClipboardCheck,
+  Bus,
+  BookText,
+  GraduationCap,
+  Car,
+  HeartHandshake,
+  ChevronDown,
+  ChevronRight,
 } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
 import { useLocation } from "react-router-dom";
@@ -16,25 +24,40 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubItem,
+  SidebarMenuSubButton,
   SidebarHeader,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { GraduationCap } from "lucide-react";
 
 const menuItems = [
-  { title: "Dashboard", url: "/", icon: LayoutDashboard },
-  { title: "New Admission", url: "/admission", icon: UserPlus },
-  { title: "Students", url: "/students", icon: Users },
-  { title: "Fee Management", url: "/fees", icon: IndianRupee },
-  { title: "Attendance", url: "/attendance", icon: ClipboardCheck },
+  { title: "Dashboard",      url: "/",             icon: LayoutDashboard },
+  { title: "New Admission",  url: "/admission",    icon: UserPlus },
+  { title: "Students",       url: "/students",     icon: Users },
+  { title: "Fee Management", url: "/fees",         icon: IndianRupee },
+  { title: "Attendance",     url: "/attendance",   icon: ClipboardCheck },
+  { title: "Transport",      url: "/transport",    icon: Bus },
+  { title: "Fee Structure",  url: "/fee-structure",icon: BookText },
+];
+
+const facultySubItems = [
+  { title: "All Faculty",    url: "/faculty",          icon: GraduationCap },
+  { title: "Teachers",       url: "/faculty/teachers", icon: GraduationCap },
+  { title: "Drivers",        url: "/faculty/drivers",  icon: Car },
+  { title: "Support Staff",  url: "/faculty/staff",    icon: HeartHandshake },
 ];
 
 export function AppSidebar() {
   const { state } = useSidebar();
   const collapsed = state === "collapsed";
   const location = useLocation();
+  const [facultyOpen, setFacultyOpen] = useState(
+    location.pathname.startsWith("/faculty"),
+  );
 
   const isActive = (path: string) => location.pathname === path;
+  const isFacultyActive = location.pathname.startsWith("/faculty");
 
   return (
     <Sidebar collapsible="icon">
@@ -76,6 +99,54 @@ export function AppSidebar() {
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               ))}
+
+              {/* Faculty with sub-items */}
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  isActive={isFacultyActive}
+                  tooltip="Faculty"
+                  onClick={() => !collapsed && setFacultyOpen((o) => !o)}
+                  asChild={collapsed}
+                >
+                  {collapsed ? (
+                    <NavLink
+                      to="/faculty"
+                      className="hover:bg-sidebar-accent"
+                      activeClassName="bg-sidebar-accent text-primary font-medium"
+                    >
+                      <GraduationCap className="h-4 w-4" />
+                    </NavLink>
+                  ) : (
+                    <button className="flex items-center gap-2 w-full">
+                      <GraduationCap className="h-4 w-4 shrink-0" />
+                      <span className="flex-1 text-left">Faculty</span>
+                      {facultyOpen
+                        ? <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+                        : <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />}
+                    </button>
+                  )}
+                </SidebarMenuButton>
+
+                {!collapsed && facultyOpen && (
+                  <SidebarMenuSub>
+                    {facultySubItems.map((sub) => (
+                      <SidebarMenuSubItem key={sub.url}>
+                        <SidebarMenuSubButton asChild isActive={isActive(sub.url)}>
+                          <NavLink
+                            to={sub.url}
+                            end
+                            className="hover:bg-sidebar-accent"
+                            activeClassName="bg-sidebar-accent text-primary font-medium"
+                          >
+                            <sub.icon className="h-3.5 w-3.5" />
+                            <span>{sub.title}</span>
+                          </NavLink>
+                        </SidebarMenuSubButton>
+                      </SidebarMenuSubItem>
+                    ))}
+                  </SidebarMenuSub>
+                )}
+              </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
@@ -83,3 +154,4 @@ export function AppSidebar() {
     </Sidebar>
   );
 }
+

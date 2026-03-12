@@ -6,86 +6,54 @@
 
 @layer base {
   :root {
-    --background: 140 20% 97%;
-    --foreground: 220 20% 10%;
+    --background: 0 0% 100%;
+    --foreground: 222 30% 14%;
 
     --card: 0 0% 100%;
-    --card-foreground: 220 20% 10%;
+    --card-foreground: 222 30% 14%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 220 20% 10%;
+    --popover-foreground: 222 30% 14%;
 
-    --primary: 142 60% 40%;
+    /* Blue — used for all buttons */
+    --primary: 217 91% 52%;
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 140 20% 94%;
-    --secondary-foreground: 220 20% 10%;
+    /* Light pink tint for secondary surfaces */
+    --secondary: 330 60% 96%;
+    --secondary-foreground: 330 55% 35%;
 
-    --muted: 140 15% 93%;
-    --muted-foreground: 220 10% 46%;
+    --muted: 220 14% 96%;
+    --muted-foreground: 215 14% 48%;
 
-    --accent: 142 60% 94%;
-    --accent-foreground: 142 60% 25%;
+    /* Pink — used for active states, highlights, accents */
+    --accent: 330 60% 96%;
+    --accent-foreground: 330 65% 42%;
 
     --destructive: 0 84% 60%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 140 15% 88%;
-    --input: 140 15% 88%;
-    --ring: 142 60% 40%;
+    --border: 220 13% 91%;
+    --input: 220 13% 91%;
+    --ring: 217 91% 52%;
 
     --radius: 0.5rem;
 
-    --sidebar-background: 0 0% 98%;
-    --sidebar-foreground: 240 5.3% 26.1%;
-    --sidebar-primary: 240 5.9% 10%;
-    --sidebar-primary-foreground: 0 0% 98%;
-    --sidebar-accent: 240 4.8% 95.9%;
-    --sidebar-accent-foreground: 240 5.9% 10%;
-    --sidebar-border: 220 13% 91%;
-    --sidebar-ring: 142 60% 40%;
-
-    /* Custom tokens */
-    --step-active: 142 60% 40%;
-    --step-completed: 142 60% 40%;
-    --step-inactive: 140 15% 80%;
-    --step-active-text: 0 0% 100%;
-    --step-inactive-text: 220 10% 46%;
-  }
-
-  .dark {
-    --background: 220 20% 6%;
-    --foreground: 140 20% 97%;
-    --card: 220 20% 9%;
-    --card-foreground: 140 20% 97%;
-    --popover: 220 20% 9%;
-    --popover-foreground: 140 20% 97%;
-    --primary: 142 60% 45%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 220 15% 15%;
-    --secondary-foreground: 140 20% 97%;
-    --muted: 220 15% 15%;
-    --muted-foreground: 140 10% 60%;
-    --accent: 142 40% 15%;
-    --accent-foreground: 142 60% 70%;
-    --destructive: 0 62% 30%;
-    --destructive-foreground: 0 0% 100%;
-    --border: 220 15% 18%;
-    --input: 220 15% 18%;
-    --ring: 142 60% 45%;
-    --sidebar-background: 240 5.9% 10%;
-    --sidebar-foreground: 240 4.8% 95.9%;
-    --sidebar-primary: 224.3 76.3% 48%;
+    --sidebar-background: 0 0% 100%;
+    --sidebar-foreground: 222 30% 14%;
+    --sidebar-primary: 217 91% 52%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 240 3.7% 15.9%;
-    --sidebar-accent-foreground: 240 4.8% 95.9%;
-    --sidebar-border: 240 3.7% 15.9%;
-    --sidebar-ring: 142 60% 45%;
-    --step-active: 142 60% 45%;
-    --step-completed: 142 60% 45%;
-    --step-inactive: 220 15% 25%;
+    --sidebar-accent: 330 60% 96%;
+    --sidebar-accent-foreground: 330 65% 42%;
+    --sidebar-border: 220 13% 91%;
+    --sidebar-ring: 217 91% 52%;
+
+    /* Step indicator tokens — pink */
+    --step-active: 330 72% 52%;
+    --step-completed: 330 72% 52%;
+    --step-inactive: 220 14% 82%;
     --step-active-text: 0 0% 100%;
-    --step-inactive-text: 140 10% 60%;
+    --step-inactive-text: 215 14% 48%;
   }
 }
 

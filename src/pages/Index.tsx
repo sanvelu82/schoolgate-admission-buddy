@@ -1,11 +1,10 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import {
   StudentFormData,
   INITIAL_FORM_DATA,
   needsPreviousSchool,
-  generateRegistrationNumber,
-  CLASS_CODES,
 } from "@/lib/admissionTypes";
+import { saveStudent, getNextAdmissionNumber } from "@/lib/firestoreService";
 import { StepNavigation } from "@/components/admission/StepNavigation";
 import { Step1StudentInfo } from "@/components/admission/Step1StudentInfo";
 import { Step2AdmissionDetails } from "@/components/admission/Step2AdmissionDetails";
@@ -22,12 +21,19 @@ import { Button } from "@/components/ui/button";
 import { ChevronLeft, ChevronRight, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 
-// Simple serial counter (in production this would come from DB)
-let serialCounter = 1;
-
 const Index = () => {
   const [currentStep, setCurrentStep] = useState(1);
-  const [formData, setFormData] = useState<StudentFormData>(INITIAL_FORM_DATA);
+  const [formData, setFormData] = useState<StudentFormData>({
+    ...INITIAL_FORM_DATA,
+    dateOfAdmission: new Date().toISOString().split("T")[0],
+  });
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    getNextAdmissionNumber().then((num) => {
+      setFormData((prev) => ({ ...prev, admissionNumber: String(num) }));
+    }).catch(() => {});
+  }, []);
 
   const skippedSteps = needsPreviousSchool(formData.classApplyingFor) ? [] : [3];
 
@@ -36,18 +42,7 @@ const Index = () => {
   }, [formData.classApplyingFor]);
 
   const handleChange = useCallback((updates: Partial<StudentFormData>) => {
-    setFormData((prev) => {
-      const next = { ...prev, ...updates };
-      // Auto-generate registration number
-      if (next.batch && next.classApplyingFor && CLASS_CODES[next.classApplyingFor]) {
-        next.registrationNumber = generateRegistrationNumber(
-          next.batch,
-          CLASS_CODES[next.classApplyingFor],
-          serialCounter
-        );
-      }
-      return next;
-    });
+    setFormData((prev) => ({ ...prev, ...updates }));
   }, []);
 
   const stepOrder = getStepOrder();
@@ -67,13 +62,26 @@ const Index = () => {
     }
   };
 
-  const handleSubmit = () => {
-    serialCounter++;
-    toast.success("Student registered successfully!", {
-      description: `Registration Number: ${formData.registrationNumber}`,
-    });
-    setFormData(INITIAL_FORM_DATA);
-    setCurrentStep(1);
+  const handleSubmit = async () => {
+    setIsSubmitting(true);
+    try {
+      await saveStudent(formData);
+      toast.success("Student registered successfully!", {
+        description: `Admission Number: ${formData.admissionNumber}`,
+      });
+      const today = new Date().toISOString().split("T")[0];
+      setFormData({ ...INITIAL_FORM_DATA, dateOfAdmission: today });
+      setCurrentStep(1);
+      // Refresh admission number for next student
+      getNextAdmissionNumber().then((num) => {
+        setFormData((prev) => ({ ...prev, admissionNumber: String(num) }));
+      }).catch(() => {});
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to save student. Please try again.");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const renderStep = () => {
@@ -94,19 +102,16 @@ const Index = () => {
   };
 
   return (
-    <div className="bg-background">
+    <div className="bg-white min-h-screen">
       {/* Step Navigation */}
-      <div className="border-b bg-card sticky top-12 z-[5]">
-        <div className="px-6 py-2 flex items-center justify-between">
+      <div className="border-b bg-white sticky top-20 z-[5] shadow-sm">
+        <div className="px-4 py-3 flex items-center justify-center">
           <StepNavigation currentStep={currentStep} onStepClick={(s) => { setCurrentStep(s); window.scrollTo(0, 0); }} skippedSteps={skippedSteps} />
-          <span className="text-xs text-muted-foreground ml-4 whitespace-nowrap hidden sm:block">
-            Step {currentIdx + 1} / {stepOrder.length}
-          </span>
         </div>
       </div>
 
-      {/* Main Content */}
-      <div className="p-6 max-w-5xl">
+      {/* Main Content — full width */}
+      <div className="p-8 w-full">
         {renderStep()}
 
         {/* Navigation Buttons */}
@@ -120,8 +125,9 @@ const Index = () => {
           </Button>
 
           {currentStep === 11 ? (
-            <Button onClick={handleSubmit} size="lg">
-              <UserPlus className="h-4 w-4 mr-2" /> Register Student
+            <Button onClick={handleSubmit} size="lg" disabled={isSubmitting}>
+              <UserPlus className="h-4 w-4 mr-2" />
+              {isSubmitting ? "Saving..." : "Register Student"}
             </Button>
           ) : (
             <Button onClick={goNext}>

@@ -16,7 +16,7 @@ export const Step8Fees = ({ data, onChange }: Props) => {
   };
 
   const updateFee = (key: "admissionFee" | "academicFee" | "vanFee", val: string) => {
-    const num = Number(val) || 0;
+    const num = Math.max(0, Number(val) || 0);
     const updates = { [key]: num } as Partial<StudentFormData>;
     const newTotal = calcTotal(
       key === "admissionFee" ? num : data.admissionFee,
@@ -61,14 +61,16 @@ export const Step8Fees = ({ data, onChange }: Props) => {
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <FormField label="Admission Fee" required>
-              <Input type="number" value={data.admissionFee || ""} onChange={(e) => updateFee("admissionFee", e.target.value)} placeholder="₹" />
+              <Input type="number" min={0} value={data.admissionFee || ""} onChange={(e) => updateFee("admissionFee", e.target.value)} placeholder="₹" />
             </FormField>
             <FormField label="Academic Fee" required>
-              <Input type="number" value={data.academicFee || ""} onChange={(e) => updateFee("academicFee", e.target.value)} placeholder="₹" />
+              <Input type="number" min={0} value={data.academicFee || ""} onChange={(e) => updateFee("academicFee", e.target.value)} placeholder="₹" />
             </FormField>
-            <FormField label="Van Fee">
-              <Input type="number" value={data.vanFee || ""} onChange={(e) => updateFee("vanFee", e.target.value)} placeholder="₹" />
-            </FormField>
+            {data.transportRequired === "Yes" && (
+              <FormField label="Van Fee">
+                <Input type="number" min={0} value={data.vanFee || ""} onChange={(e) => updateFee("vanFee", e.target.value)} placeholder="₹" />
+              </FormField>
+            )}
           </div>
 
           {data.additionalFees.length > 0 && (
@@ -80,7 +82,7 @@ export const Step8Fees = ({ data, onChange }: Props) => {
                     <Input value={fee.name} onChange={(e) => updateAdditionalFee(idx, "name", e.target.value)} placeholder="e.g. Lab Fee" />
                   </FormField>
                   <FormField label="Amount" className="w-40">
-                    <Input type="number" value={fee.amount || ""} onChange={(e) => updateAdditionalFee(idx, "amount", e.target.value)} placeholder="₹" />
+                    <Input type="number" min={0} value={fee.amount || ""} onChange={(e) => updateAdditionalFee(idx, "amount", e.target.value)} placeholder="₹" />
                   </FormField>
                   <Button variant="ghost" size="icon" onClick={() => removeAdditionalFee(idx)} className="mb-0.5">
                     <Trash2 className="h-4 w-4 text-destructive" />

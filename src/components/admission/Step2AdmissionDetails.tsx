@@ -13,7 +13,8 @@ export const Step2AdmissionDetails = ({ data, onChange }: Props) => {
   const handleClassChange = (cls: string) => {
     const year = data.dateOfAdmission ? new Date(data.dateOfAdmission).getFullYear() : new Date().getFullYear();
     const { batch, completionYear } = calculateBatchAndCompletion(cls, year);
-    onChange({ classApplyingFor: cls, batch, completionYear });
+    const autoType = ["II", "III", "IV", "V"].includes(cls) ? "Transfer" : "New Admission";
+    onChange({ classApplyingFor: cls, batch, completionYear, admissionType: autoType });
   };
 
   const handleDateChange = (date: string) => {

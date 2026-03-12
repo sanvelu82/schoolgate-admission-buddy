@@ -1,6 +1,6 @@
 export interface StudentFormData {
   // Step 1 - Student Info
-  registrationNumber: string;
+  admissionNumber: string;
   studentFullName: string;
   gender: string;
   dateOfBirth: string;
@@ -55,6 +55,7 @@ export interface StudentFormData {
 
   // Step 7 - Transport
   transportRequired: string;
+  stopId: string;
   vanNumber: string;
   pickupLocation: string;
   dropLocation: string;
@@ -79,7 +80,7 @@ export interface StudentFormData {
 }
 
 export const INITIAL_FORM_DATA: StudentFormData = {
-  registrationNumber: "",
+  admissionNumber: "",
   studentFullName: "",
   gender: "",
   dateOfBirth: "",
@@ -94,7 +95,7 @@ export const INITIAL_FORM_DATA: StudentFormData = {
   section: "",
   mediumOfInstruction: "",
   admissionType: "",
-  dateOfAdmission: "",
+  dateOfAdmission: new Date().toISOString().split("T")[0],
   batch: "",
   completionYear: "",
 
@@ -128,6 +129,7 @@ export const INITIAL_FORM_DATA: StudentFormData = {
   motherPhoto: null,
 
   transportRequired: "No",
+  stopId: "",
   vanNumber: "",
   pickupLocation: "",
   dropLocation: "",
@@ -164,16 +166,6 @@ export const STEPS = [
 
 export const CLASS_OPTIONS = ["LKG", "UKG", "I", "II", "III", "IV", "V"];
 
-export const CLASS_CODES: Record<string, string> = {
-  LKG: "01",
-  UKG: "02",
-  I: "03",
-  II: "04",
-  III: "05",
-  IV: "06",
-  V: "07",
-};
-
 // offset from LKG year
 export const CLASS_OFFSET: Record<string, number> = {
   LKG: 0,
@@ -189,16 +181,13 @@ export function calculateBatchAndCompletion(classApplying: string, admissionYear
   const offset = CLASS_OFFSET[classApplying];
   if (offset === undefined) return { batch: "", completionYear: "" };
   const lkgYear = admissionYear - offset;
-  const completionYear = lkgYear + 6; // LKG to V = 7 years, completion at end of V
+  const completionYear = lkgYear + 7; // LKG→UKG→I→II→III→IV→V + pass out = 7 years
   return {
     batch: String(lkgYear).slice(-2),
     completionYear: String(completionYear),
   };
 }
 
-export function generateRegistrationNumber(batch: string, classCode: string, serial: number) {
-  return `${batch}${classCode}${String(serial).padStart(3, "0")}`;
-}
 
 export function needsPreviousSchool(classApplying: string) {
   return ["II", "III", "IV", "V"].includes(classApplying);

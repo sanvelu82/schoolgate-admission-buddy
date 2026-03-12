@@ -16,8 +16,8 @@ export const Step1StudentInfo = ({ data, onChange }: Props) => (
         <CardTitle className="text-lg">Student Basic Information</CardTitle>
       </CardHeader>
       <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        <FormField label="Registration Number" required>
-          <Input value={data.registrationNumber} disabled placeholder="Auto-generated" className="bg-muted" />
+        <FormField label="Admission Number" required>
+          <Input value={data.admissionNumber} disabled placeholder="Auto-generated" className="bg-muted" />
         </FormField>
 
         <FormField label="Student Full Name (as per Aadhaar)" required className="md:col-span-2">
@@ -50,8 +50,11 @@ export const Step1StudentInfo = ({ data, onChange }: Props) => (
           </Select>
         </FormField>
 
-        <FormField label="Aadhaar Number">
-          <Input value={data.aadhaarNumber} onChange={(e) => onChange({ aadhaarNumber: e.target.value.replace(/\D/g, "").slice(0, 12) })} placeholder="12-digit number (optional)" maxLength={12} />
+        <FormField label="Aadhaar Number" required>
+          <Input value={data.aadhaarNumber} onChange={(e) => onChange({ aadhaarNumber: e.target.value.replace(/\D/g, "").slice(0, 12) })} placeholder="12-digit Aadhaar number" maxLength={12} />
+          {data.aadhaarNumber && data.aadhaarNumber.length < 12 && (
+            <p className="text-xs text-red-500 mt-1">Must be exactly 12 digits</p>
+          )}
         </FormField>
 
         <FormField label="Religion" required>
