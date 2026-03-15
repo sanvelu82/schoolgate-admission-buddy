@@ -16,7 +16,7 @@ type FirestoreStudent = StudentFormData & { id: string; status: string };
 function toRow(s: FirestoreStudent) {
   return {
     id: s.id,
-    reg: s.registrationNumber,
+    reg: s.registrationNumber ?? s.admissionNumber ?? "",
     name: s.studentFullName,
     gender: s.gender,
     dob: s.dateOfBirth,

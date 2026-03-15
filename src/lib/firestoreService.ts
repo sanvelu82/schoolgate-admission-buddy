@@ -8,6 +8,7 @@ import {
   query,
   orderBy,
   where,
+  limit,
   serverTimestamp,
   onSnapshot,
   type Unsubscribe,
@@ -135,6 +136,50 @@ export async function getNextAdmissionNumber(): Promise<number> {
   return 700 + snapshot.size;
 }
 
+function twoDigitYear(value: string) {
+  if (!value) return "";
+  const trimmed = value.trim();
+  if (trimmed.length <= 2) return trimmed.padStart(2, "0");
+  return trimmed.slice(-2);
+}
+
+function leftPadSerial(value: number) {
+  return String(value).padStart(3, "0");
+}
+
+export async function getNextRegistrationNumber(data: Pick<StudentFormData, "batch" | "completionYear" | "classApplyingFor">): Promise<string> {
+  const batch = data.batch?.trim();
+  const completion = twoDigitYear(data.completionYear);
+  const classApplyingFor = data.classApplyingFor?.trim();
+
+  if (!batch || !completion || !classApplyingFor) return "";
+
+  const q = query(collection(db, STUDENTS_COLLECTION), where("batch", "==", batch));
+  const snapshot = await getDocs(q);
+
+  const matchingCount = snapshot.docs.filter((docSnap) => {
+    const row = docSnap.data() as Partial<StudentFormData>;
+    return twoDigitYear(row.completionYear ?? "") === completion && row.classApplyingFor === classApplyingFor;
+  }).length;
+
+  const serial = leftPadSerial(matchingCount + 1);
+  return `${batch}${completion}${serial}`;
+}
+
+export async function getStudentByAdmissionNumber(admissionNumber: string): Promise<StudentFormData | null> {
+  const target = admissionNumber.trim();
+  if (!target) return null;
+
+  const q = query(
+    collection(db, STUDENTS_COLLECTION),
+    where("admissionNumber", "==", target),
+    limit(1),
+  );
+  const snapshot = await getDocs(q);
+  if (snapshot.empty) return null;
+  return snapshot.docs[0].data() as StudentFormData;
+}
+
 /**
  * Save a new student. Flow:
  * 1. Upload student photo → schoolgate/students/
@@ -143,7 +188,15 @@ export async function getNextAdmissionNumber(): Promise<number> {
  * 3. Save everything to Firestore students collection.
  */
 export async function saveStudent(data: StudentFormData): Promise<string> {
-  const reg = data.admissionNumber;
+  const registrationNumber =
+    data.registrationNumber ||
+    (await getNextRegistrationNumber({
+      batch: data.batch,
+      completionYear: data.completionYear,
+      classApplyingFor: data.classApplyingFor,
+    }));
+
+  const reg = registrationNumber || data.admissionNumber;
   const phone = data.fatherMobile?.trim();
 
   // 1. Student photo (always per-student)
@@ -176,6 +229,7 @@ export async function saveStudent(data: StudentFormData): Promise<string> {
 
   const payload = {
     ...data,
+    registrationNumber,
     studentPhoto: studentPhotoUrl,
     fatherPhoto: fatherPhotoUrl,
     motherPhoto: motherPhotoUrl,

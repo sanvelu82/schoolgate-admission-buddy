@@ -31,6 +31,7 @@ export const Step11Review = ({ data }: Props) => (
       title="Student Information"
       items={[
         { label: "Admission No.", value: data.admissionNumber },
+        { label: "Registration No.", value: data.registrationNumber },
         { label: "Full Name", value: data.studentFullName },
         { label: "Gender", value: data.gender },
         { label: "Date of Birth", value: data.dateOfBirth },
@@ -56,7 +57,7 @@ export const Step11Review = ({ data }: Props) => (
       ]}
     />
 
-    {needsPreviousSchool(data.classApplyingFor) && (
+    {needsPreviousSchool(data.classApplyingFor, data.admissionType) && (
       <ReviewSection
         title="Previous School"
         items={[
@@ -132,7 +133,6 @@ export const Step11Review = ({ data }: Props) => (
           ? [
               { label: "Van Number", value: data.vanNumber },
               { label: "Pickup", value: data.pickupLocation },
-              { label: "Drop", value: data.dropLocation },
             ]
           : []),
       ]}
@@ -141,7 +141,6 @@ export const Step11Review = ({ data }: Props) => (
     <ReviewSection
       title="Fee Summary"
       items={[
-        { label: "Admission Fee", value: `₹${data.admissionFee.toLocaleString("en-IN")}` },
         { label: "Academic Fee", value: `₹${data.academicFee.toLocaleString("en-IN")}` },
         { label: "Van Fee", value: `₹${data.vanFee.toLocaleString("en-IN")}` },
         ...data.additionalFees.map((f) => ({ label: f.name || "Additional", value: `₹${f.amount.toLocaleString("en-IN")}` })),

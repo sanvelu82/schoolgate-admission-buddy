@@ -10,6 +10,8 @@ interface Props {
   onClose: () => void;
 }
 
+const MAX_IMAGE_BYTES = 1_000_000;
+
 async function createImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -24,14 +26,43 @@ async function getCroppedImg(imageSrc: string, pixelCrop: Area): Promise<string>
   const image = await createImage(imageSrc);
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d")!;
-  canvas.width = pixelCrop.width;
-  canvas.height = pixelCrop.height;
-  ctx.drawImage(
-    image,
-    pixelCrop.x, pixelCrop.y, pixelCrop.width, pixelCrop.height,
-    0, 0, pixelCrop.width, pixelCrop.height
-  );
-  return canvas.toDataURL("image/jpeg", 0.9);
+
+  const getDataUrlSize = (dataUrl: string) => {
+    const base64 = dataUrl.split(",")[1] ?? "";
+    const padding = (base64.match(/=*$/)?.[0]?.length ?? 0);
+    return (base64.length * 3) / 4 - padding;
+  };
+
+  let scale = 1;
+  for (let scaleTry = 0; scaleTry < 6; scaleTry += 1) {
+    const outWidth = Math.max(120, Math.floor(pixelCrop.width * scale));
+    const outHeight = Math.max(160, Math.floor(pixelCrop.height * scale));
+    canvas.width = outWidth;
+    canvas.height = outHeight;
+
+    ctx.drawImage(
+      image,
+      pixelCrop.x,
+      pixelCrop.y,
+      pixelCrop.width,
+      pixelCrop.height,
+      0,
+      0,
+      outWidth,
+      outHeight
+    );
+
+    for (let quality = 0.9; quality >= 0.3; quality -= 0.1) {
+      const dataUrl = canvas.toDataURL("image/jpeg", Number(quality.toFixed(1)));
+      if (getDataUrlSize(dataUrl) <= MAX_IMAGE_BYTES) {
+        return dataUrl;
+      }
+    }
+
+    scale *= 0.85;
+  }
+
+  return canvas.toDataURL("image/jpeg", 0.3);
 }
 
 export function CropModal({ imageSrc, aspect = 3 / 4, onCropDone, onClose }: Props) {

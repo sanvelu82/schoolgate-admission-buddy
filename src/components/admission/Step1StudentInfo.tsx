@@ -20,6 +20,10 @@ export const Step1StudentInfo = ({ data, onChange }: Props) => (
           <Input value={data.admissionNumber} disabled placeholder="Auto-generated" className="bg-muted" />
         </FormField>
 
+        <FormField label="Registration Number">
+          <Input value={data.registrationNumber} disabled placeholder="Auto-generated after class/batch selection" className="bg-muted" />
+        </FormField>
+
         <FormField label="Student Full Name (as per Aadhaar)" required className="md:col-span-2">
           <Input value={data.studentFullName} onChange={(e) => onChange({ studentFullName: e.target.value })} placeholder="Enter full name as per Aadhaar" />
         </FormField>

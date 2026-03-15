@@ -1,6 +1,7 @@
 export interface StudentFormData {
   // Step 1 - Student Info
   admissionNumber: string;
+  registrationNumber: string;
   studentFullName: string;
   gender: string;
   dateOfBirth: string;
@@ -81,6 +82,7 @@ export interface StudentFormData {
 
 export const INITIAL_FORM_DATA: StudentFormData = {
   admissionNumber: "",
+  registrationNumber: "",
   studentFullName: "",
   gender: "",
   dateOfBirth: "",
@@ -166,6 +168,30 @@ export const STEPS = [
 
 export const CLASS_OPTIONS = ["LKG", "UKG", "I", "II", "III", "IV", "V"];
 
+export const ADMISSION_TYPE_OPTIONS = ["Direct", "Transfer"] as const;
+
+export const PREVIOUS_SCHOOL_EMPTY_FIELDS: Pick<
+  StudentFormData,
+  | "emisNumber"
+  | "previousSchoolName"
+  | "lastClassStudied"
+  | "board"
+  | "transferCertificateNumber"
+  | "tcDate"
+  | "reasonForLeaving"
+> = {
+  emisNumber: "",
+  previousSchoolName: "",
+  lastClassStudied: "",
+  board: "",
+  transferCertificateNumber: "",
+  tcDate: "",
+  reasonForLeaving: "",
+};
+
+const ADMISSION_TYPE_CHOICE_CLASSES = ["UKG", "I"];
+const TRANSFER_ONLY_CLASSES = ["II", "III", "IV", "V"];
+
 // offset from LKG year
 export const CLASS_OFFSET: Record<string, number> = {
   LKG: 0,
@@ -189,6 +215,26 @@ export function calculateBatchAndCompletion(classApplying: string, admissionYear
 }
 
 
-export function needsPreviousSchool(classApplying: string) {
-  return ["II", "III", "IV", "V"].includes(classApplying);
+export function classRequiresAdmissionTypeChoice(classApplying: string) {
+  return ADMISSION_TYPE_CHOICE_CLASSES.includes(classApplying);
+}
+
+export function getAdmissionTypeOptions(classApplying: string) {
+  if (TRANSFER_ONLY_CLASSES.includes(classApplying)) return ["Transfer"];
+  if (classApplying === "LKG") return ["Direct"];
+  if (classRequiresAdmissionTypeChoice(classApplying)) return [...ADMISSION_TYPE_OPTIONS];
+  return [...ADMISSION_TYPE_OPTIONS];
+}
+
+export function getDefaultAdmissionType(classApplying: string) {
+  if (TRANSFER_ONLY_CLASSES.includes(classApplying)) return "Transfer";
+  if (classApplying === "LKG") return "Direct";
+  return "";
+}
+
+
+export function needsPreviousSchool(classApplying: string, admissionType = "") {
+  if (TRANSFER_ONLY_CLASSES.includes(classApplying)) return true;
+  if (classRequiresAdmissionTypeChoice(classApplying)) return admissionType === "Transfer";
+  return false;
 }

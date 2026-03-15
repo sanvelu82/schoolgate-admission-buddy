@@ -3,7 +3,7 @@ import { StudentFormData } from "@/lib/admissionTypes";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { FormField } from "./FormField";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { subscribeStops, type BusStop } from "@/lib/transportService";
+import { subscribeBuses, subscribeStops, type Bus, type BusStop } from "@/lib/transportService";
 import { Badge } from "@/components/ui/badge";
 import { Bus, MapPin, IndianRupee } from "lucide-react";
 
@@ -14,10 +14,20 @@ interface Props {
 
 export const Step7Transport = ({ data, onChange }: Props) => {
   const [stops, setStops] = useState<BusStop[]>([]);
+  const [buses, setBuses] = useState<Bus[]>([]);
 
   useEffect(() => {
-    return subscribeStops(setStops);
+    const unsubscribeStops = subscribeStops(setStops);
+    const unsubscribeBuses = subscribeBuses(setBuses);
+    return () => {
+      unsubscribeStops();
+      unsubscribeBuses();
+    };
   }, []);
+
+  const getBusNumber = (stop: BusStop) => {
+    return buses.find((b) => b.id === stop.busId)?.busNumber || stop.busNumber || "";
+  };
 
   const handleStopSelect = (stopId: string) => {
     if (stopId === "__none__") {
@@ -26,18 +36,18 @@ export const Step7Transport = ({ data, onChange }: Props) => {
         vanNumber: "",
         pickupLocation: "",
         vanFee: 0,
-        totalFee: data.admissionFee + data.academicFee + data.additionalFees.reduce((s, f) => s + f.amount, 0),
-        finalFee: data.admissionFee + data.academicFee + data.additionalFees.reduce((s, f) => s + f.amount, 0) - data.rteAmount,
+        totalFee: data.academicFee + data.additionalFees.reduce((s, f) => s + f.amount, 0),
+        finalFee: data.academicFee + data.additionalFees.reduce((s, f) => s + f.amount, 0) - data.rteAmount,
       });
       return;
     }
     const stop = stops.find((s) => s.id === stopId);
     if (!stop) return;
-    const baseFee = data.admissionFee + data.academicFee + data.additionalFees.reduce((s, f) => s + f.amount, 0);
+    const baseFee = data.academicFee + data.additionalFees.reduce((s, f) => s + f.amount, 0);
     const total = baseFee + (stop.busFee ?? 0);
     onChange({
       stopId: stop.id!,
-      vanNumber: stop.busNumber,
+      vanNumber: getBusNumber(stop),
       pickupLocation: stop.name,
       vanFee: stop.busFee ?? 0,
       totalFee: total,
@@ -47,7 +57,7 @@ export const Step7Transport = ({ data, onChange }: Props) => {
 
   const handleTransportChange = (v: string) => {
     if (v === "No") {
-      const base = data.admissionFee + data.academicFee + data.additionalFees.reduce((s, f) => s + f.amount, 0);
+      const base = data.academicFee + data.additionalFees.reduce((s, f) => s + f.amount, 0);
       onChange({
         transportRequired: "No",
         stopId: "",
@@ -64,10 +74,11 @@ export const Step7Transport = ({ data, onChange }: Props) => {
   };
 
   const selectedStop = stops.find((s) => s.id === data.stopId);
+  const selectedBusNumber = selectedStop ? getBusNumber(selectedStop) : "";
 
   // Group stops by bus for the dropdown
   const busGroups = stops.reduce<Record<string, BusStop[]>>((acc, stop) => {
-    const key = stop.busNumber || stop.busId;
+    const key = getBusNumber(stop) || stop.busId;
     if (!acc[key]) acc[key] = [];
     acc[key].push(stop);
     return acc;
@@ -127,7 +138,7 @@ export const Step7Transport = ({ data, onChange }: Props) => {
                     <Bus className="h-4 w-4 text-blue-500 shrink-0" />
                     <div>
                       <p className="text-xs text-muted-foreground">Bus Number</p>
-                      <p className="font-medium">{selectedStop.busNumber || "—"}</p>
+                      <p className="font-medium">{selectedBusNumber || "—"}</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-2 text-sm">

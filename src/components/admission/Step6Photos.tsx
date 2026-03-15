@@ -1,9 +1,10 @@
 import { StudentFormData } from "@/lib/admissionTypes";
 import { lookupParentPhotos } from "@/lib/firestoreService";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Camera, CheckCircle2, Crop } from "lucide-react";
+import { Camera, CheckCircle2, Crop, Upload } from "lucide-react";
 import { useRef, useEffect, useState } from "react";
 import { CropModal } from "./CropModal";
+import { Button } from "@/components/ui/button";
 
 interface Props {
   data: StudentFormData;
@@ -16,15 +17,96 @@ function PhotoUploadBox({
   label,
   photo,
   onUpload,
-  locked,
+  inherited,
 }: {
   label: string;
   photo: string | null;
   onUpload: (base64: string) => void;
-  locked?: boolean;
+  inherited?: boolean;
 }) {
-  const inputRef = useRef<HTMLInputElement>(null);
+  const uploadInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const [pendingDataUrl, setPendingDataUrl] = useState<string | null>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraError, setCameraError] = useState<string>("");
+
+  const stopCamera = () => {
+    if (videoRef.current) {
+      videoRef.current.pause();
+      videoRef.current.srcObject = null;
+    }
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+  };
+
+  const closeCamera = () => {
+    setCameraOpen(false);
+    stopCamera();
+  };
+
+  const openCamera = async () => {
+    setCameraError("");
+    if (!navigator.mediaDevices?.getUserMedia) {
+      cameraInputRef.current?.click();
+      return;
+    }
+
+    try {
+      stopCamera();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      setCameraOpen(true);
+    } catch {
+      setCameraError("Camera access failed. You can use Upload instead.");
+      cameraInputRef.current?.click();
+    }
+  };
+
+  const captureFromCamera = () => {
+    const video = videoRef.current;
+    if (!video || video.videoWidth === 0 || video.videoHeight === 0) {
+      setCameraError("Camera is not ready yet. Please try again.");
+      return;
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      setCameraError("Unable to capture from camera.");
+      return;
+    }
+
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    setPendingDataUrl(canvas.toDataURL("image/jpeg", 0.92));
+    closeCamera();
+  };
+
+  useEffect(() => {
+    if (!cameraOpen || !videoRef.current || !streamRef.current) return;
+    videoRef.current.srcObject = streamRef.current;
+    videoRef.current.play().catch(() => {
+      setCameraError("Unable to start camera preview.");
+    });
+  }, [cameraOpen]);
+
+  useEffect(() => {
+    return () => {
+      stopCamera();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (pendingDataUrl) {
+      closeCamera();
+    }
+  }, [pendingDataUrl]);
 
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -40,12 +122,8 @@ function PhotoUploadBox({
     <>
       <div className="flex flex-col items-center gap-3">
         <div
-          onClick={() => !locked && inputRef.current?.click()}
-          className={`w-36 h-44 rounded-lg border-2 border-dashed flex items-center justify-center overflow-hidden transition-colors ${
-            locked
-              ? "border-emerald-400 bg-emerald-50 cursor-default"
-              : "border-input bg-muted cursor-pointer hover:border-primary"
-          }`}
+          onClick={() => uploadInputRef.current?.click()}
+          className="w-36 h-44 rounded-lg border-2 border-dashed border-input bg-muted cursor-pointer hover:border-primary flex items-center justify-center overflow-hidden transition-colors"
         >
           {photo ? (
             <img src={photo} alt={label} className="w-full h-full object-cover" />
@@ -58,19 +136,27 @@ function PhotoUploadBox({
         </div>
         <div className="flex items-center gap-1.5">
           <span className="text-sm font-medium text-foreground">{label}</span>
-          {locked && <CheckCircle2 className="h-4 w-4 text-emerald-500" />}
-          {photo && !locked && (
+          {inherited && <CheckCircle2 className="h-4 w-4 text-emerald-500" />}
+          {photo && (
             <button
-              onClick={() => inputRef.current?.click()}
+              onClick={() => uploadInputRef.current?.click()}
               className="text-xs text-blue-500 hover:underline flex items-center gap-0.5"
             >
               <Crop className="h-3 w-3" /> Change
             </button>
           )}
         </div>
-        {!locked && (
-          <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={handleFile} />
-        )}
+        <div className="flex items-center gap-2">
+          <Button type="button" size="sm" variant="outline" onClick={() => uploadInputRef.current?.click()}>
+            <Upload className="h-3.5 w-3.5 mr-1" /> Upload
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={openCamera}>
+            <Camera className="h-3.5 w-3.5 mr-1" /> Camera
+          </Button>
+        </div>
+
+        <input ref={uploadInputRef} type="file" accept="image/*" className="hidden" onChange={handleFile} />
+        <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={handleFile} />
       </div>
 
       {pendingDataUrl && (
@@ -83,6 +169,36 @@ function PhotoUploadBox({
           }}
           onClose={() => setPendingDataUrl(null)}
         />
+      )}
+
+      {cameraOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl overflow-hidden w-full max-w-md shadow-2xl">
+            <div className="px-4 pt-4 pb-2">
+              <p className="text-sm font-semibold text-slate-700">Capture {label}</p>
+              <p className="text-xs text-slate-400">Use camera and capture photo</p>
+            </div>
+            <div className="mx-4 mb-3 rounded-lg overflow-hidden bg-black aspect-[3/4]">
+              <video ref={videoRef} className="w-full h-full object-cover" playsInline autoPlay muted />
+            </div>
+            {cameraError && (
+              <p className="px-4 pb-2 text-xs text-red-500">{cameraError}</p>
+            )}
+            <div className="p-4 flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={closeCamera}
+              >
+                Cancel
+              </Button>
+              <Button type="button" size="sm" onClick={captureFromCamera}>
+                Capture
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
     </>
   );
@@ -132,7 +248,7 @@ export const Step6Photos = ({ data, onChange }: Props) => {
             </div>
           )}
           <p className="text-sm text-muted-foreground mb-6">
-            Upload passport-size photos. Click a photo to crop after uploading.
+            Student photo is required. Upload at least one parent photo (father or mother). You can use Upload or Camera, and images are compressed to below 1 MB.
           </p>
           <div className="flex flex-wrap gap-8 justify-center">
             <PhotoUploadBox
@@ -144,13 +260,13 @@ export const Step6Photos = ({ data, onChange }: Props) => {
               label="Father Photo"
               photo={data.fatherPhoto}
               onUpload={(p) => onChange({ fatherPhoto: p })}
-              locked={parentFound && !data.fatherPhoto?.startsWith("data:")}
+              inherited={parentFound && !!data.fatherPhoto && !data.fatherPhoto.startsWith("data:")}
             />
             <PhotoUploadBox
               label="Mother Photo"
               photo={data.motherPhoto}
               onUpload={(p) => onChange({ motherPhoto: p })}
-              locked={parentFound && !data.motherPhoto?.startsWith("data:")}
+              inherited={parentFound && !!data.motherPhoto && !data.motherPhoto.startsWith("data:")}
             />
           </div>
         </CardContent>
