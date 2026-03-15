@@ -6,7 +6,7 @@ const TEMPLATE_WIDTH = 768;
 const TEMPLATE_HEIGHT = 1024;
 
 const TEMPLATE_PDF_CANDIDATES = [
-  "/admission-form/Admission_template.pdf",
+  "/admission-form/Admission_Form.pdf",
   "/admission-form/template.pdf",
 ];
 
