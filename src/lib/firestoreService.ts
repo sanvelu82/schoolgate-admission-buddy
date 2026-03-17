@@ -83,6 +83,9 @@ async function uploadParentPhoto(
 interface ParentRecord {
   fatherPhotoUrl: string | null;
   motherPhotoUrl: string | null;
+  fatherEmail: string | null;
+  motherEmail: string | null;
+  parentIdNumber: string | null;
 }
 
 async function getParentPhotosByPhone(phone: string): Promise<ParentRecord | null> {
@@ -96,7 +99,10 @@ async function getParentPhotosByPhone(phone: string): Promise<ParentRecord | nul
 async function upsertParentPhotos(
   phone: string,
   fatherPhotoUrl: string | null,
-  motherPhotoUrl: string | null
+  motherPhotoUrl: string | null,
+  fatherEmail?: string | null,
+  motherEmail?: string | null,
+  parentIdNumber?: string | null,
 ): Promise<void> {
   if (!phone) return;
   const q = query(collection(db, PARENTS_COLLECTION), where("phone", "==", phone));
@@ -104,6 +110,9 @@ async function upsertParentPhotos(
   const payload: Record<string, unknown> = { phone };
   if (fatherPhotoUrl) payload.fatherPhotoUrl = fatherPhotoUrl;
   if (motherPhotoUrl) payload.motherPhotoUrl = motherPhotoUrl;
+  if (fatherEmail != null) payload.fatherEmail = fatherEmail;
+  if (motherEmail != null) payload.motherEmail = motherEmail;
+  if (parentIdNumber) payload.parentIdNumber = parentIdNumber;
 
   if (snap.empty) {
     await addDoc(collection(db, PARENTS_COLLECTION), payload);
@@ -128,6 +137,42 @@ export async function lookupParentPhotos(fatherMobile: string): Promise<ParentPh
   const record = await getParentPhotosByPhone(fatherMobile);
   if (!record) return { fatherPhotoUrl: null, motherPhotoUrl: null, found: false };
   return { fatherPhotoUrl: record.fatherPhotoUrl, motherPhotoUrl: record.motherPhotoUrl, found: true };
+}
+
+const PARENT_ID_PREFIX = "SVVP";
+const PARENT_ID_DIGITS = 4;
+
+function parseParentIdSerial(parentId: unknown): number {
+  if (typeof parentId !== "string") return 0;
+  const value = parentId.trim().toUpperCase();
+  if (!value.startsWith(PARENT_ID_PREFIX)) return 0;
+  const serialPart = value.slice(PARENT_ID_PREFIX.length);
+  if (!/^\d+$/.test(serialPart)) return 0;
+  return Number(serialPart);
+}
+
+// Generate next parent unique ID in format SVVP0001
+export async function getNextParentIdNumber(): Promise<string> {
+  const [parentSnapshot, studentSnapshot] = await Promise.all([
+    getDocs(collection(db, PARENTS_COLLECTION)),
+    getDocs(collection(db, STUDENTS_COLLECTION)),
+  ]);
+
+  let maxSerial = 0;
+  parentSnapshot.docs.forEach((docSnap) => {
+    const row = docSnap.data() as Partial<ParentRecord>;
+    const serial = parseParentIdSerial(row.parentIdNumber);
+    if (serial > maxSerial) maxSerial = serial;
+  });
+
+  studentSnapshot.docs.forEach((docSnap) => {
+    const row = docSnap.data() as Partial<StudentFormData>;
+    const serial = parseParentIdSerial(row.parentIdNumber);
+    if (serial > maxSerial) maxSerial = serial;
+  });
+
+  const serial = String(maxSerial + 1).padStart(PARENT_ID_DIGITS, "0");
+  return `${PARENT_ID_PREFIX}${serial}`;
 }
 
 // Get the next admission number starting from 700.
@@ -180,6 +225,61 @@ export async function getStudentByAdmissionNumber(admissionNumber: string): Prom
   return snapshot.docs[0].data() as StudentFormData;
 }
 
+export async function getStudentsByParentId(parentIdNumber: string): Promise<StudentFormData[]> {
+  const target = parentIdNumber.trim().toUpperCase();
+  if (!target) return [];
+
+  const q = query(
+    collection(db, STUDENTS_COLLECTION),
+    where("parentIdNumber", "==", target),
+  );
+  const snapshot = await getDocs(q);
+  return snapshot.docs.map((docSnap) => docSnap.data() as StudentFormData);
+}
+
+export type ParentChildStudent = Pick<
+  StudentFormData,
+  "admissionNumber" | "registrationNumber" | "studentFullName" | "studentPhoto" | "classApplyingFor"
+>;
+
+// Fetch all students linked to the same parent (father/mother phone) for ID card back side.
+export async function getChildrenByParentPhones(
+  fatherMobile: string,
+  motherMobile: string,
+): Promise<ParentChildStudent[]> {
+  const father = fatherMobile.trim();
+  const mother = motherMobile.trim();
+
+  const tasks: Array<Promise<Awaited<ReturnType<typeof getDocs>>>> = [];
+  if (father) {
+    tasks.push(getDocs(query(collection(db, STUDENTS_COLLECTION), where("fatherMobile", "==", father))));
+  }
+  if (mother && mother !== father) {
+    tasks.push(getDocs(query(collection(db, STUDENTS_COLLECTION), where("motherMobile", "==", mother))));
+  }
+
+  if (tasks.length === 0) return [];
+
+  const snapshots = await Promise.all(tasks);
+  const unique = new Map<string, ParentChildStudent>();
+
+  snapshots.forEach((snap) => {
+    snap.docs.forEach((docSnap) => {
+      const row = docSnap.data() as StudentFormData;
+      const key = row.registrationNumber || row.admissionNumber || docSnap.id;
+      unique.set(key, {
+        admissionNumber: row.admissionNumber,
+        registrationNumber: row.registrationNumber,
+        studentFullName: row.studentFullName,
+        studentPhoto: row.studentPhoto,
+        classApplyingFor: row.classApplyingFor,
+      });
+    });
+  });
+
+  return Array.from(unique.values());
+}
+
 /**
  * Save a new student. Flow:
  * 1. Upload student photo → schoolgate/students/
@@ -187,7 +287,7 @@ export async function getStudentByAdmissionNumber(admissionNumber: string): Prom
  *    Otherwise upload new parent photos → schoolgate/parents/ and upsert the parent record.
  * 3. Save everything to Firestore students collection.
  */
-export async function saveStudent(data: StudentFormData): Promise<string> {
+export async function saveStudent(data: StudentFormData): Promise<{ id: string; parentIdNumber: string }> {
   const registrationNumber =
     data.registrationNumber ||
     (await getNextRegistrationNumber({
@@ -206,6 +306,8 @@ export async function saveStudent(data: StudentFormData): Promise<string> {
   let fatherPhotoUrl: string | null = null;
   let motherPhotoUrl: string | null = null;
 
+  let assignedParentIdNumber = data.parentIdNumber?.trim() || "";
+
   if (phone) {
     const existing = await getParentPhotosByPhone(phone);
     if (existing) {
@@ -216,15 +318,34 @@ export async function saveStudent(data: StudentFormData): Promise<string> {
       motherPhotoUrl = data.motherPhoto?.startsWith("data:")
         ? await uploadParentPhoto(data.motherPhoto, phone, "mother")
         : existing.motherPhotoUrl;
+      // Preserve existing parent ID if not overridden
+      if (!assignedParentIdNumber) {
+        assignedParentIdNumber = existing.parentIdNumber || (await getNextParentIdNumber());
+      }
     } else {
       // First time registering this parent — upload both photos
       [fatherPhotoUrl, motherPhotoUrl] = await Promise.all([
         uploadParentPhoto(data.fatherPhoto, phone, "father"),
         uploadParentPhoto(data.motherPhoto, phone, "mother"),
       ]);
+      // Assign a new parent ID number
+      if (!assignedParentIdNumber) {
+        assignedParentIdNumber = await getNextParentIdNumber();
+      }
     }
     // Keep parent record up to date
-    await upsertParentPhotos(phone, fatherPhotoUrl, motherPhotoUrl);
+    await upsertParentPhotos(
+      phone,
+      fatherPhotoUrl,
+      motherPhotoUrl,
+      data.fatherEmail || null,
+      data.motherEmail || null,
+      assignedParentIdNumber || null,
+    );
+  }
+
+  if (!assignedParentIdNumber) {
+    assignedParentIdNumber = await getNextParentIdNumber();
   }
 
   const payload = {
@@ -233,12 +354,13 @@ export async function saveStudent(data: StudentFormData): Promise<string> {
     studentPhoto: studentPhotoUrl,
     fatherPhoto: fatherPhotoUrl,
     motherPhoto: motherPhotoUrl,
+    parentIdNumber: assignedParentIdNumber,
     createdAt: serverTimestamp(),
     status: "Active",
   };
 
   const docRef = await addDoc(collection(db, STUDENTS_COLLECTION), payload);
-  return docRef.id;
+  return { id: docRef.id, parentIdNumber: assignedParentIdNumber };
 }
 
 // Fetch all students once (used for initial load).

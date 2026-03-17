@@ -35,10 +35,13 @@ export interface StudentFormData {
   fatherQualification: string;
   fatherOccupation: string;
   fatherMobile: string;
+  fatherEmail: string;
   motherName: string;
   motherQualification: string;
   motherOccupation: string;
   motherMobile: string;
+  motherEmail: string;
+  parentIdNumber: string;
 
   // Step 5 - Address
   doorNumber: string;
@@ -113,10 +116,13 @@ export const INITIAL_FORM_DATA: StudentFormData = {
   fatherQualification: "",
   fatherOccupation: "",
   fatherMobile: "",
+  fatherEmail: "",
   motherName: "",
   motherQualification: "",
   motherOccupation: "",
   motherMobile: "",
+  motherEmail: "",
+  parentIdNumber: "",
 
   doorNumber: "",
   street: "",
@@ -164,6 +170,7 @@ export const STEPS = [
   { id: 9, label: "RTE", short: "RTE" },
   { id: 10, label: "Certificate", short: "Certificate" },
   { id: 11, label: "Review", short: "Review" },
+  { id: 12, label: "Print & ID Cards", short: "Print" },
 ] as const;
 
 export const CLASS_OPTIONS = ["LKG", "UKG", "I", "II", "III", "IV", "V"];

@@ -8,7 +8,6 @@ import {
   saveStudent,
   getNextAdmissionNumber,
   getNextRegistrationNumber,
-  getStudentByAdmissionNumber,
 } from "@/lib/firestoreService";
 import { StepNavigation } from "@/components/admission/StepNavigation";
 import { Step1StudentInfo } from "@/components/admission/Step1StudentInfo";
@@ -22,15 +21,11 @@ import { Step8Fees } from "@/components/admission/Step8Fees";
 import { Step9RTE } from "@/components/admission/Step9RTE";
 import { Step10Certificate } from "@/components/admission/Step10Certificate";
 import { Step11Review } from "@/components/admission/Step11Review";
+import { Step12Print } from "@/components/admission/Step12Print";
 import { Button } from "@/components/ui/button";
-import { ChevronLeft, ChevronRight, Download, Loader2, Printer, Search, UserPlus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, UserPlus } from "lucide-react";
 import { toast } from "sonner";
-import { Input } from "@/components/ui/input";
-import {
-  createAdmissionApplicationPdf,
-  downloadAdmissionApplicationPdf,
-  printAdmissionApplicationPdf,
-} from "@/lib/admissionFormPdf";
+import { createAdmissionApplicationPdf } from "@/lib/admissionFormPdf";
 
 const Index = () => {
   const [currentStep, setCurrentStep] = useState(1);
@@ -39,11 +34,11 @@ const Index = () => {
     dateOfAdmission: new Date().toISOString().split("T")[0],
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [lastRegisteredAdmissionNo, setLastRegisteredAdmissionNo] = useState("");
-  const [lastApplicationPdf, setLastApplicationPdf] = useState<Blob | null>(null);
-  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
-  const [isLoadingExisting, setIsLoadingExisting] = useState(false);
-  const [lookupAdmissionNo, setLookupAdmissionNo] = useState("703");
+  const [registeredAdmissionNo, setRegisteredAdmissionNo] = useState("");
+  const [admissionPdf, setAdmissionPdf] = useState<Blob | null>(null);
+  // Snapshot of saved form data used in step 12 (so the print step always
+  // has consistent data even if formData is modified elsewhere)
+  const [savedFormSnapshot, setSavedFormSnapshot] = useState<StudentFormData | null>(null);
 
   useEffect(() => {
     getNextAdmissionNumber().then((num) => {
@@ -79,7 +74,7 @@ const Index = () => {
   const skippedSteps = needsPreviousSchool(formData.classApplyingFor, formData.admissionType) ? [] : [3];
 
   const getStepOrder = useCallback(() => {
-    return [1, 2, ...(needsPreviousSchool(formData.classApplyingFor, formData.admissionType) ? [3] : []), 4, 5, 6, 7, 8, 9, 10, 11];
+    return [1, 2, ...(needsPreviousSchool(formData.classApplyingFor, formData.admissionType) ? [3] : []), 4, 5, 6, 7, 8, 9, 10, 11, 12];
   }, [formData.admissionType, formData.classApplyingFor]);
 
   const handleChange = useCallback((updates: Partial<StudentFormData>) => {
@@ -128,31 +123,34 @@ const Index = () => {
 
     setIsSubmitting(true);
     try {
-      await saveStudent(formData);
+      const { parentIdNumber } = await saveStudent(formData);
 
-      setLastRegisteredAdmissionNo(formData.admissionNumber);
+      // Merge the server-assigned parentIdNumber back into formData
+      const finalData: StudentFormData = parentIdNumber
+        ? { ...formData, parentIdNumber }
+        : formData;
+      setFormData(finalData);
+
+      let pdfBlob: Blob | null = null;
       try {
-        const pdfBlob = await createAdmissionApplicationPdf(formData);
-        setLastApplicationPdf(pdfBlob);
+        pdfBlob = await createAdmissionApplicationPdf(finalData);
       } catch (pdfError) {
         console.error(pdfError);
-        setLastApplicationPdf(null);
         const message = pdfError instanceof Error ? pdfError.message : "Unknown error";
-        toast.warning("Student saved, but PDF generation failed.", {
-          description: message,
-        });
+        toast.warning("Student saved, but PDF generation failed.", { description: message });
       }
 
+      setRegisteredAdmissionNo(finalData.admissionNumber);
+      setAdmissionPdf(pdfBlob);
+      setSavedFormSnapshot(finalData);
+
       toast.success("Student registered successfully!", {
-        description: `Admission Number: ${formData.admissionNumber}`,
+        description: `Admission Number: ${finalData.admissionNumber}`,
       });
-      const today = new Date().toISOString().split("T")[0];
-      setFormData({ ...INITIAL_FORM_DATA, dateOfAdmission: today });
-      setCurrentStep(1);
-      // Refresh admission number for next student
-      getNextAdmissionNumber().then((num) => {
-        setFormData((prev) => ({ ...prev, admissionNumber: String(num) }));
-      }).catch(() => {});
+
+      // Move to Print step
+      setCurrentStep(12);
+      window.scrollTo(0, 0);
     } catch (err) {
       console.error(err);
       toast.error("Failed to save student. Please try again.");
@@ -161,67 +159,18 @@ const Index = () => {
     }
   };
 
-  const handleDownloadApplication = () => {
-    if (!lastApplicationPdf) return;
-    downloadAdmissionApplicationPdf(lastApplicationPdf, lastRegisteredAdmissionNo);
-  };
-
-  const handlePrintApplication = () => {
-    if (!lastApplicationPdf) return;
-    try {
-      printAdmissionApplicationPdf(lastApplicationPdf);
-    } catch (error) {
-      console.error(error);
-      toast.error("Unable to open print preview.");
-    }
-  };
-
-  const handleGenerateFromCurrentData = async () => {
-    setIsGeneratingPdf(true);
-    try {
-      const pdfBlob = await createAdmissionApplicationPdf(formData);
-      setLastApplicationPdf(pdfBlob);
-      setLastRegisteredAdmissionNo(formData.admissionNumber);
-      toast.success("Application PDF generated from current data.");
-    } catch (error) {
-      console.error(error);
-      const message = error instanceof Error ? error.message : "Unknown error";
-      toast.error("Failed to generate application PDF.", {
-        description: message,
-      });
-    } finally {
-      setIsGeneratingPdf(false);
-    }
-  };
-
-  const handleLoadExistingByAdmissionNo = async () => {
-    const target = lookupAdmissionNo.trim();
-    if (!target) {
-      toast.error("Enter an admission number.");
-      return;
-    }
-
-    setIsLoadingExisting(true);
-    try {
-      const record = await getStudentByAdmissionNumber(target);
-      if (!record) {
-        toast.error(`No record found for admission number ${target}.`);
-        return;
-      }
-
-      setFormData({
-        ...INITIAL_FORM_DATA,
-        ...record,
-      });
-      setCurrentStep(11);
-      setLastApplicationPdf(null);
-      toast.success(`Loaded admission number ${target} from Firebase.`);
-    } catch (error) {
-      console.error(error);
-      toast.error("Failed to load data from Firebase.");
-    } finally {
-      setIsLoadingExisting(false);
-    }
+  const handleNewRegistration = () => {
+    const today = new Date().toISOString().split("T")[0];
+    setFormData({ ...INITIAL_FORM_DATA, dateOfAdmission: today });
+    setSavedFormSnapshot(null);
+    setAdmissionPdf(null);
+    setRegisteredAdmissionNo("");
+    setCurrentStep(1);
+    window.scrollTo(0, 0);
+    // Refresh admission number
+    getNextAdmissionNumber().then((num) => {
+      setFormData((prev) => ({ ...prev, admissionNumber: String(num) }));
+    }).catch(() => {});
   };
 
   const renderStep = () => {
@@ -237,6 +186,14 @@ const Index = () => {
       case 9: return <Step9RTE data={formData} onChange={handleChange} />;
       case 10: return <Step10Certificate data={formData} onChange={handleChange} />;
       case 11: return <Step11Review data={formData} />;
+      case 12: return (
+        <Step12Print
+          data={savedFormSnapshot ?? formData}
+          admissionPdf={admissionPdf}
+          admissionNumber={registeredAdmissionNo || formData.admissionNumber}
+          onNewRegistration={handleNewRegistration}
+        />
+      );
       default: return null;
     }
   };
@@ -252,71 +209,33 @@ const Index = () => {
 
       {/* Main Content — full width */}
       <div className="p-8 w-full">
-        {currentStep === 11 && (
-          <div className="mb-6 p-4 rounded-lg border border-slate-200 bg-slate-50 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex items-center gap-2">
-              <Input
-                value={lookupAdmissionNo}
-                onChange={(e) => setLookupAdmissionNo(e.target.value.replace(/\D/g, ""))}
-                className="w-40 bg-white"
-                placeholder="Admission no"
-              />
-              <Button variant="outline" onClick={handleLoadExistingByAdmissionNo} disabled={isLoadingExisting}>
-                {isLoadingExisting ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Search className="h-4 w-4 mr-2" />}
-                Load From Firebase
-              </Button>
-            </div>
-            <Button onClick={handleGenerateFromCurrentData} disabled={isGeneratingPdf}>
-              {isGeneratingPdf ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
-              Generate PDF (No Save)
-            </Button>
-          </div>
-        )}
-
-        {lastApplicationPdf && (
-          <div className="mb-6 p-4 rounded-lg border border-emerald-200 bg-emerald-50 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            <div>
-              <p className="text-sm font-semibold text-emerald-900">Application Form Ready</p>
-              <p className="text-sm text-emerald-800">
-                Admission No: {lastRegisteredAdmissionNo || "N/A"}
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button variant="outline" onClick={handlePrintApplication} className="border-emerald-300 text-emerald-900 hover:bg-emerald-100">
-                <Printer className="h-4 w-4 mr-2" />
-                Print Form
-              </Button>
-              <Button onClick={handleDownloadApplication} className="bg-emerald-700 hover:bg-emerald-800 text-white">
-                <Download className="h-4 w-4 mr-2" />
-                Download PDF
-              </Button>
-            </div>
-          </div>
-        )}
-
         {renderStep()}
 
-        {/* Navigation Buttons */}
-        <div className="flex justify-between items-center mt-8 pb-8">
-          <Button
-            variant="outline"
-            onClick={goPrev}
-            disabled={currentIdx === 0}
-          >
-            <ChevronLeft className="h-4 w-4 mr-1" /> Previous
-          </Button>
+        {/* Navigation Buttons — hidden on step 12 (it has its own actions) */}
+        {currentStep !== 12 && (
+          <div className="flex justify-between items-center mt-8 pb-8">
+            <Button
+              variant="outline"
+              onClick={goPrev}
+              disabled={currentIdx === 0}
+            >
+              <ChevronLeft className="h-4 w-4 mr-1" /> Previous
+            </Button>
 
-          {currentStep === 11 ? (
-            <Button onClick={handleSubmit} size="lg" disabled={isSubmitting}>
-              <UserPlus className="h-4 w-4 mr-2" />
-              {isSubmitting ? "Saving..." : "Register Student"}
-            </Button>
-          ) : (
-            <Button onClick={goNext}>
-              Next <ChevronRight className="h-4 w-4 ml-1" />
-            </Button>
-          )}
-        </div>
+            {currentStep === 11 ? (
+              <Button onClick={handleSubmit} size="lg" disabled={isSubmitting}>
+                <UserPlus className="h-4 w-4 mr-2" />
+                {isSubmitting ? (
+                  <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Saving...</>
+                ) : "Register Student"}
+              </Button>
+            ) : (
+              <Button onClick={goNext}>
+                Next <ChevronRight className="h-4 w-4 ml-1" />
+              </Button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

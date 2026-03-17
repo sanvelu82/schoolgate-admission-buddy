@@ -13,6 +13,7 @@ import {
   FileText,
   Award,
   ClipboardCheck,
+  Printer,
 } from "lucide-react";
 
 const STEP_ICONS: Record<number, React.ElementType> = {
@@ -27,6 +28,7 @@ const STEP_ICONS: Record<number, React.ElementType> = {
   9: FileText,
   10: Award,
   11: ClipboardCheck,
+  12: Printer,
 };
 
 interface StepNavigationProps {

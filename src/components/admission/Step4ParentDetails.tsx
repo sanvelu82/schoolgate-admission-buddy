@@ -30,6 +30,9 @@ export const Step4ParentDetails = ({ data, onChange }: Props) => (
             <p className="text-xs text-red-500 mt-1">Must be exactly 10 digits</p>
           )}
         </FormField>
+        <FormField label="Email Address">
+          <Input type="email" value={data.fatherEmail ?? ""} onChange={(e) => onChange({ fatherEmail: e.target.value })} placeholder="father@example.com" />
+        </FormField>
       </CardContent>
     </Card>
 
@@ -52,6 +55,9 @@ export const Step4ParentDetails = ({ data, onChange }: Props) => (
           {data.motherMobile && data.motherMobile.length < 10 && (
             <p className="text-xs text-red-500 mt-1">Must be exactly 10 digits</p>
           )}
+        </FormField>
+        <FormField label="Email Address">
+          <Input type="email" value={data.motherEmail ?? ""} onChange={(e) => onChange({ motherEmail: e.target.value })} placeholder="mother@example.com" />
         </FormField>
       </CardContent>
     </Card>
