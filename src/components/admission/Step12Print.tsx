@@ -91,6 +91,7 @@ const FRONT_EXPIRY_BOX = {
 
 const PHOTO_CORNER_RADIUS = "1px";
 const QR_CORNER_RADIUS = "1px";
+const PARENT_NAME_BASE_SIZE_PT = 10.25;
 
 const ROUNDED_ID_FONT_FAMILY = '"Arial Rounded MT Bold", "Arial Rounded MT", Arial, sans-serif';
 const PHOTOSHOP_TRACKING_200 = "0.2em";
@@ -190,7 +191,7 @@ function ParentIdCardFront({
 				)}
 			</div>
 			{/* Given Name */}
-			<div style={{ ...TEXT, top: `${PARENT_NAME_BOX.y}px`, left: `${PARENT_NAME_BOX.x}px`, width: `${PARENT_NAME_BOX.width}px`, opacity: 0.97, fontSize: `${fitTextToWidth(displayName, PARENT_NAME_BOX.width, 10.90, "'Univers Next Typewriter Pro', monospace")}pt`, fontWeight: 700, whiteSpace: "nowrap", transform: `scale(${PARENT_NAME_BOX.scaleX}, ${PARENT_NAME_BOX.scaleY})`, transformOrigin: "top left" }}>
+			<div style={{ ...TEXT, top: `${PARENT_NAME_BOX.y}px`, left: `${PARENT_NAME_BOX.x}px`, width: `${PARENT_NAME_BOX.width}px`, opacity: 0.97, fontSize: `${fitTextToWidth(displayName, PARENT_NAME_BOX.width, PARENT_NAME_BASE_SIZE_PT, "'Univers Next Typewriter Pro', monospace")}pt`, fontWeight: 700, whiteSpace: "nowrap", transform: `scale(${PARENT_NAME_BOX.scaleX}, ${PARENT_NAME_BOX.scaleY})`, transformOrigin: "top left" }}>
 				{displayName}
 			</div>
 
@@ -215,8 +216,8 @@ function ParentIdCardFront({
 			</div>
 
 			{/* QR Code */}
-			<div style={{ position: "absolute", top: "47.89%", left: "66.44%", width: "24.69%", height: "36.24%", overflow: "hidden", borderRadius: QR_CORNER_RADIUS, boxShadow: "0 0 0 5px #ffffff" }}>
-				<QRCodeSVG value={qrData} width="100%" height="100%" level="M" style={{ width: "100%", height: "100%", display: "block" }} />
+			<div style={{ position: "absolute", top: "47.89%", left: "66.44%", width: "24.69%", height: "36.24%", padding: "5px", overflow: "hidden", borderRadius: "6px", background: "linear-gradient(180deg, #ffffff 0%, #f3f6fb 100%)", border: "1px solid rgba(15, 23, 42, 0.22)", boxShadow: "0 2px 8px rgba(15, 23, 42, 0.2)" }}>
+				<QRCodeSVG value={qrData} width="100%" height="100%" level="H" includeMargin={true} fgColor="#0f172a" bgColor="#ffffff" style={{ width: "100%", height: "100%", display: "block", borderRadius: QR_CORNER_RADIUS }} />
 			</div>
 
 			{/* Date of issued */}
@@ -239,6 +240,7 @@ interface ChildInfo {
 	name: string;
 	photo: string | null;
 	grade: string;
+	completionYear: string;
 }
 
 const TEMPLATE_WIDTH = 3451;
@@ -461,7 +463,19 @@ function toChildInfo(student: ParentChildStudent): ChildInfo {
 		name: (student.studentFullName || "").toUpperCase(),
 		photo: student.studentPhoto,
 		grade: student.classApplyingFor,
+		completionYear: student.completionYear,
 	};
+}
+
+function parseCompletionYear(value: string) {
+	const trimmed = (value || "").trim();
+	if (!trimmed) return 0;
+
+	const numberValue = Number(trimmed);
+	if (!Number.isFinite(numberValue)) return 0;
+
+	if (trimmed.length <= 2) return 2000 + numberValue;
+	return numberValue;
 }
 
 // ─── Main Step12Print Component ───────────────────────────────────────────────
@@ -484,7 +498,16 @@ export const Step12Print = ({ data, admissionPdf, admissionNumber, onNewRegistra
 	const today      = new Date();
 	const pad        = (n: number) => String(n).padStart(2, "0");
 	const issuedDate = `${today.getFullYear()} ${pad(today.getMonth() + 1)} ${pad(today.getDate())}`;
-	const expiryDate = `${today.getFullYear() + 1} ${pad(today.getMonth() + 1)} ${pad(today.getDate())}`;
+	const expiryYear = useMemo(() => {
+		const firstChildYear = parseCompletionYear(children[0]?.completionYear || "");
+		if (firstChildYear > 0) return firstChildYear;
+
+		const currentStudentYear = parseCompletionYear(data.completionYear);
+		if (currentStudentYear > 0) return currentStudentYear;
+
+		return today.getFullYear() + 1;
+	}, [children, data.completionYear, today]);
+	const expiryDate = `${expiryYear} 04 30`;
 	const address    = formatAddress(data);
 
 	const hasFatherPhoto = !!data.fatherPhoto;
@@ -502,7 +525,7 @@ export const Step12Print = ({ data, admissionPdf, admissionNumber, onNewRegistra
 				const sorted = rows
 					.slice()
 					.sort((a, b) => {
-						const gradeDiff = getGradeRank(a.classApplyingFor) - getGradeRank(b.classApplyingFor);
+						const gradeDiff = getGradeRank(b.classApplyingFor) - getGradeRank(a.classApplyingFor);
 						if (gradeDiff !== 0) return gradeDiff;
 						return (a.studentFullName || "").localeCompare(b.studentFullName || "");
 					})
@@ -524,6 +547,7 @@ export const Step12Print = ({ data, admissionPdf, admissionNumber, onNewRegistra
 					name: (data.studentFullName || "").toUpperCase(),
 					photo: data.studentPhoto,
 					grade: data.classApplyingFor,
+					completionYear: data.completionYear,
 				},
 			]);
 		};
@@ -535,7 +559,7 @@ export const Step12Print = ({ data, admissionPdf, admissionNumber, onNewRegistra
 		return () => {
 			active = false;
 		};
-	}, [data.fatherMobile, data.motherMobile, data.registrationNumber, data.admissionNumber, data.studentFullName, data.studentPhoto, data.classApplyingFor]);
+	}, [data.fatherMobile, data.motherMobile, data.registrationNumber, data.admissionNumber, data.studentFullName, data.studentPhoto, data.classApplyingFor, data.completionYear]);
 
 	const childCountText = useMemo(() => {
 		if (isLoadingChildren) return "Loading children...";

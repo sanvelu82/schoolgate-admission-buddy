@@ -239,7 +239,7 @@ export async function getStudentsByParentId(parentIdNumber: string): Promise<Stu
 
 export type ParentChildStudent = Pick<
   StudentFormData,
-  "admissionNumber" | "registrationNumber" | "studentFullName" | "studentPhoto" | "classApplyingFor"
+  "admissionNumber" | "registrationNumber" | "studentFullName" | "studentPhoto" | "classApplyingFor" | "completionYear"
 >;
 
 // Fetch all students linked to the same parent (father/mother phone) for ID card back side.
@@ -273,6 +273,7 @@ export async function getChildrenByParentPhones(
         studentFullName: row.studentFullName,
         studentPhoto: row.studentPhoto,
         classApplyingFor: row.classApplyingFor,
+        completionYear: row.completionYear,
       });
     });
   });
