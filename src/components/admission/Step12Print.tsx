@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
+import { getFontEmbedCSS, toBlob, toPng } from "html-to-image";
+import html2canvas from "html2canvas";
 import { CLASS_OPTIONS, StudentFormData } from "@/lib/admissionTypes";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -64,7 +66,7 @@ const FRONT_PHONE_BOX = {
 const FRONT_ADDRESS_BOX = {
 	x: 1237.43,
 	y: 1314.76,
-	width: 950.73,
+	width: 966.9,
 	height: 193.85,
 };
 
@@ -91,7 +93,7 @@ const FRONT_EXPIRY_BOX = {
 
 const PHOTO_CORNER_RADIUS = "1px";
 const QR_CORNER_RADIUS = "1px";
-const PARENT_NAME_BASE_SIZE_PT = 10.25;
+const TRANSPARENT_PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
 
 const ROUNDED_ID_FONT_FAMILY = '"Arial Rounded MT Bold", "Arial Rounded MT", Arial, sans-serif';
 const PHOTOSHOP_TRACKING_200 = "0.2em";
@@ -142,9 +144,10 @@ function ParentIdCardFront({
 	const qrData = parentId;
 	const displayName = name ? capitalizeWords(name) : "\u2014";
 	const displayAddress = address || "\u2014";
+	const addressLineHeight = 1.1;
 	const addressFontSize = fitTextToLineCount(
 		displayAddress,
-		toCardX(FRONT_ADDRESS_BOX.width),
+		Math.max(0, toCardX(FRONT_ADDRESS_BOX.width) * 0.82),
 		3,
 		7.0,
 		"'Univers Next Typewriter Pro', monospace"
@@ -175,23 +178,24 @@ function ParentIdCardFront({
 			<img
 				src={FRONT_TEMPLATE}
 				alt=""
+				crossOrigin="anonymous"
 				style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "fill", display: "block", userSelect: "none" }}
 				draggable={false}
 			/>
 
 			{/* Parent ID number — top left, above the photo */}
-			<div style={{ ...TEXT, top: scaleToCardY(FRONT_CARD_NUMBER_BOX.y), left: scaleToCardX(FRONT_CARD_NUMBER_BOX.x), width: scaleToCardX(FRONT_CARD_NUMBER_BOX.width), minHeight: scaleToCardY(FRONT_CARD_NUMBER_BOX.height), display: "flex", alignItems: "center", fontSize: "13px", fontWeight: 700, fontFamily: ROUNDED_ID_FONT_FAMILY, letterSpacing: PHOTOSHOP_TRACKING_200 }}>
+			<div style={{ ...TEXT, top: scaleToCardY(FRONT_CARD_NUMBER_BOX.y), left: scaleToCardX(FRONT_PARENT_PHOTO_BOX.x), width: scaleToCardX(FRONT_PARENT_PHOTO_BOX.width), height: scaleToCardY(FRONT_CARD_NUMBER_BOX.height), display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", fontSize: "14.40pt", fontWeight: 700, fontFamily: ROUNDED_ID_FONT_FAMILY, letterSpacing: PHOTOSHOP_TRACKING_200 }}>
 				{parentId}
 			</div>
 
 			{/* Parent photo */}
 			<div style={{ position: "absolute", top: scaleToCardY(FRONT_PARENT_PHOTO_BOX.y), left: scaleToCardX(FRONT_PARENT_PHOTO_BOX.x), width: scaleToCardX(FRONT_PARENT_PHOTO_BOX.width), height: scaleToCardY(FRONT_PARENT_PHOTO_BOX.height), overflow: "hidden", borderRadius: PHOTO_CORNER_RADIUS, boxShadow: "0 0 0 3px rgba(0,0,0,0.51)", backgroundColor: "white" }}>
 				{photoUrl && (
-					<img src={photoUrl} alt="Parent" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+					<img src={photoUrl} alt="Parent" crossOrigin="anonymous" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
 				)}
 			</div>
 			{/* Given Name */}
-			<div style={{ ...TEXT, top: `${PARENT_NAME_BOX.y}px`, left: `${PARENT_NAME_BOX.x}px`, width: `${PARENT_NAME_BOX.width}px`, opacity: 0.97, fontSize: `${fitTextToWidth(displayName, PARENT_NAME_BOX.width, PARENT_NAME_BASE_SIZE_PT, "'Univers Next Typewriter Pro', monospace")}pt`, fontWeight: 700, whiteSpace: "nowrap", transform: `scale(${PARENT_NAME_BOX.scaleX}, ${PARENT_NAME_BOX.scaleY})`, transformOrigin: "top left" }}>
+			<div style={{ ...TEXT, top: `${PARENT_NAME_BOX.y}px`, left: `${PARENT_NAME_BOX.x}px`, width: `${PARENT_NAME_BOX.width}px`, opacity: 0.97, fontSize: `${fitTextToWidth(displayName, PARENT_NAME_BOX.width, 10.40, "'Univers Next Typewriter Pro', monospace")}pt`, fontWeight: 700, whiteSpace: "nowrap", transform: `scale(${PARENT_NAME_BOX.scaleX}, ${PARENT_NAME_BOX.scaleY})`, transformOrigin: "top left" }}>
 				{displayName}
 			</div>
 
@@ -206,7 +210,7 @@ function ParentIdCardFront({
 			</div>
 
 			{/* Address (multi-line) */}
-			<div style={{ ...TEXT, top: scaleToCardY(FRONT_ADDRESS_BOX.y), left: scaleToCardX(FRONT_ADDRESS_BOX.x), width: scaleToCardX(FRONT_ADDRESS_BOX.width), minHeight: scaleToCardY(FRONT_ADDRESS_BOX.height), fontSize: `${addressFontSize}pt`, whiteSpace: "pre-wrap", wordBreak: "break-word", overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical" }}>
+			<div style={{ ...TEXT, top: scaleToCardY(FRONT_ADDRESS_BOX.y), left: scaleToCardX(FRONT_ADDRESS_BOX.x), width: scaleToCardX(FRONT_ADDRESS_BOX.width), minHeight: scaleToCardY(FRONT_ADDRESS_BOX.height), fontSize: `${addressFontSize}pt`, lineHeight: addressLineHeight, whiteSpace: "pre-wrap", wordBreak: "break-word", overflow: "visible" }}>
 				{displayAddress}
 			</div>
 
@@ -216,8 +220,8 @@ function ParentIdCardFront({
 			</div>
 
 			{/* QR Code */}
-			<div style={{ position: "absolute", top: "47.89%", left: "66.44%", width: "24.69%", height: "36.24%", padding: "5px", overflow: "hidden", borderRadius: "6px", background: "linear-gradient(180deg, #ffffff 0%, #f3f6fb 100%)", border: "1px solid rgba(15, 23, 42, 0.22)", boxShadow: "0 2px 8px rgba(15, 23, 42, 0.2)" }}>
-				<QRCodeSVG value={qrData} width="100%" height="100%" level="H" includeMargin={true} fgColor="#0f172a" bgColor="#ffffff" style={{ width: "100%", height: "100%", display: "block", borderRadius: QR_CORNER_RADIUS }} />
+			<div style={{ position: "absolute", top: "47.89%", left: "66.44%", width: "24.69%", height: "36.24%", overflow: "hidden", borderRadius: QR_CORNER_RADIUS, boxShadow: "0 0 0 5px #ffffff" }}>
+				<QRCodeSVG value={qrData} width="100%" height="100%" level="M" includeMargin={false} style={{ width: "100%", height: "100%", display: "block", transform: "scale(1.03)", transformOrigin: "center" }} />
 			</div>
 
 			{/* Date of issued */}
@@ -317,13 +321,13 @@ function fitTextToLineCount(text: string, maxWidthPx: number, maxLines: number, 
 	if (!text) return baseFontSizePt;
 
 	let nextFontSize = baseFontSizePt;
-	while (nextFontSize > 4.5) {
+	while (nextFontSize > 3) {
 		const lineCount = countWrappedLines(text, maxWidthPx, nextFontSize, fontFamily, letterSpacingEm);
 		if (lineCount <= maxLines) return nextFontSize;
 		nextFontSize -= 0.25;
 	}
 
-	return 4.5;
+	return 3;
 }
 
 const BACK_SLOT_PHOTO_BOXES = [
@@ -365,6 +369,7 @@ function ParentIdCardBack({ children }: { children: ChildInfo[] }) {
 			<img
 				src={BACK_TEMPLATE}
 				alt=""
+				crossOrigin="anonymous"
 				style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "fill", display: "block", userSelect: "none" }}
 				draggable={false}
 			/>
@@ -392,7 +397,7 @@ function ParentIdCardBack({ children }: { children: ChildInfo[] }) {
 						}}
 					>
 						{child.photo && (
-							<img src={child.photo} alt={child.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+							<img src={child.photo} alt={child.name} crossOrigin="anonymous" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
 						)}
 					</div>
 
@@ -478,6 +483,228 @@ function parseCompletionYear(value: string) {
 	return numberValue;
 }
 
+const CARD_EXPORT_SCALE = 5;
+let fontEmbedCssCache: string | null = null;
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => resolve(String(reader.result || ""));
+		reader.onerror = () => reject(new Error("Unable to read image blob"));
+		reader.readAsDataURL(blob);
+	});
+}
+
+async function inlineImagesInNode(node: HTMLElement) {
+	const images = Array.from(node.querySelectorAll("img"));
+
+	await Promise.all(images.map(async (img) => {
+		const src = img.getAttribute("src");
+		if (!src || src.startsWith("data:")) return;
+
+		try {
+			const response = await fetch(src, { mode: "cors" });
+			if (!response.ok) {
+				img.setAttribute("src", TRANSPARENT_PIXEL);
+				return;
+			}
+			const blob = await response.blob();
+			const dataUrl = await blobToDataUrl(blob);
+			img.setAttribute("src", dataUrl);
+		} catch {
+			// If an image cannot be fetched/inlined, use a transparent pixel to keep export working.
+			img.setAttribute("src", TRANSPARENT_PIXEL);
+		}
+	}));
+}
+
+async function getFontEmbedCss(element: HTMLElement) {
+	if (fontEmbedCssCache) return fontEmbedCssCache;
+	fontEmbedCssCache = await getFontEmbedCSS(element);
+	return fontEmbedCssCache;
+}
+
+async function dataUrlToBlob(dataUrl: string) {
+	const response = await fetch(dataUrl);
+	if (!response.ok) throw new Error("Unable to convert data URL to blob");
+	return response.blob();
+}
+
+function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+	return new Promise((resolve, reject) => {
+		canvas.toBlob((blob) => {
+			if (blob) resolve(blob);
+			else reject(new Error("Unable to create PNG blob from canvas"));
+		}, "image/png");
+	});
+}
+
+async function createExportClone(element: HTMLElement) {
+	const clone = element.cloneNode(true) as HTMLElement;
+	clone.style.position = "fixed";
+	clone.style.left = "-10000px";
+	clone.style.top = "0";
+	clone.style.margin = "0";
+	clone.style.pointerEvents = "none";
+	clone.style.zIndex = "-1";
+	document.body.appendChild(clone);
+
+	await inlineImagesInNode(clone);
+
+	return clone;
+}
+
+async function renderCardToPngBlob(element: HTMLElement) {
+	if (document.fonts?.ready) {
+		await document.fonts.ready;
+	}
+
+	const exportNode = await createExportClone(element);
+	const fontEmbedCSS = await getFontEmbedCss(element);
+
+	try {
+		try {
+			const blob = await toBlob(exportNode, {
+				cacheBust: true,
+				pixelRatio: CARD_EXPORT_SCALE,
+				backgroundColor: "#ffffff",
+				skipFonts: false,
+				fontEmbedCSS,
+				imagePlaceholder: TRANSPARENT_PIXEL,
+			});
+
+			if (blob) return blob;
+		} catch {
+			// Try CSS-faithful PNG fallback below.
+		}
+
+		try {
+			const dataUrl = await toPng(exportNode, {
+				cacheBust: true,
+				pixelRatio: CARD_EXPORT_SCALE,
+				backgroundColor: "#ffffff",
+				skipFonts: false,
+				fontEmbedCSS,
+				imagePlaceholder: TRANSPARENT_PIXEL,
+			});
+			return await dataUrlToBlob(dataUrl);
+		} catch {
+			// Last fallback to canvas renderer below.
+		}
+
+		const canvas = await html2canvas(exportNode, {
+			backgroundColor: "#ffffff",
+			scale: CARD_EXPORT_SCALE,
+			foreignObjectRendering: true,
+			useCORS: true,
+			logging: false,
+		});
+
+		return await canvasToBlob(canvas);
+	} finally {
+		exportNode.remove();
+	}
+}
+
+async function renderCardToPngDataUrlFallback(element: HTMLElement) {
+	if (document.fonts?.ready) {
+		await document.fonts.ready;
+	}
+
+	const exportNode = await createExportClone(element);
+	const fontEmbedCSS = await getFontEmbedCss(element);
+
+	try {
+		return toPng(exportNode, {
+			cacheBust: true,
+			pixelRatio: 3,
+			backgroundColor: "#ffffff",
+			skipFonts: false,
+			fontEmbedCSS,
+			imagePlaceholder: TRANSPARENT_PIXEL,
+		});
+	} finally {
+		exportNode.remove();
+	}
+}
+
+function printPngBlob(imageBlob: Blob, title: string, printWin: Window) {
+	const imageUrl = URL.createObjectURL(imageBlob);
+
+	printWin.document.write(`<!DOCTYPE html>
+<html>
+<head>
+	<meta charset="utf-8"/>
+	<title>${title}</title>
+	<style>
+		@page { size: 86mm 54mm; margin: 0; }
+		body { margin: 0; background: #fff; display: flex; align-items: center; justify-content: center; width: 86mm; height: 54mm; overflow: hidden; }
+		img { width: 86mm; height: 54mm; image-rendering: auto; display: block; }
+	</style>
+</head>
+<body><img src="${imageUrl}" alt="${title}" /></body>
+</html>`);
+	printWin.document.close();
+	printWin.focus();
+	setTimeout(() => {
+		printWin.print();
+		printWin.close();
+		URL.revokeObjectURL(imageUrl);
+	}, 500);
+}
+
+function downloadPngBlob(imageBlob: Blob, fileName: string) {
+	const imageUrl = URL.createObjectURL(imageBlob);
+	const link = document.createElement("a");
+	link.href = imageUrl;
+	link.download = fileName;
+	link.rel = "noopener";
+	link.style.display = "none";
+	document.body.appendChild(link);
+	link.click();
+	document.body.removeChild(link);
+	setTimeout(() => URL.revokeObjectURL(imageUrl), 30000);
+}
+
+function downloadPngDataUrl(imageDataUrl: string, fileName: string) {
+	const link = document.createElement("a");
+	link.href = imageDataUrl;
+	link.download = fileName;
+	link.rel = "noopener";
+	link.style.display = "none";
+	document.body.appendChild(link);
+	link.click();
+	document.body.removeChild(link);
+}
+
+function openPngPreviewWithDownload(previewWin: Window, imageUrl: string, fileName: string, title: string) {
+	previewWin.document.write(`<!DOCTYPE html>
+<html>
+<head>
+	<meta charset="utf-8" />
+	<title>${title}</title>
+	<style>
+		body { margin: 0; padding: 16px; font-family: Arial, sans-serif; background: #f8fafc; color: #0f172a; }
+		.wrap { max-width: 980px; margin: 0 auto; }
+		.actions { display: flex; gap: 12px; margin-bottom: 12px; }
+		a.btn { display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 14px; border-radius: 8px; text-decoration: none; border: 1px solid #2563eb; background: #2563eb; color: #fff; font-weight: 600; }
+		.note { font-size: 12px; color: #475569; margin: 8px 0 14px; }
+		img { width: 600px; height: 378px; border-radius: 10px; box-shadow: 0 6px 20px rgba(15,23,42,0.15); background: #fff; display: block; }
+	</style>
+</head>
+<body>
+	<div class="wrap">
+		<div class="actions">
+			<a class="btn" href="${imageUrl}" download="${fileName}">Download PNG</a>
+		</div>
+		<p class="note">If download is blocked by browser settings, right-click the image and choose Save image as...</p>
+		<img src="${imageUrl}" alt="${title}" />
+	</div>
+</body>
+</html>`);
+	previewWin.document.close();
+}
+
 // ─── Main Step12Print Component ───────────────────────────────────────────────
 
 export const Step12Print = ({ data, admissionPdf, admissionNumber, onNewRegistration }: Props) => {
@@ -485,6 +712,8 @@ export const Step12Print = ({ data, admissionPdf, admissionNumber, onNewRegistra
 		data.fatherPhoto ? "father" : "mother"
 	);
 	const printRef = useRef<HTMLDivElement>(null);
+	const frontPrintRef = useRef<HTMLDivElement>(null);
+	const backPrintRef = useRef<HTMLDivElement>(null);
 	const [children, setChildren] = useState<ChildInfo[]>([]);
 	const [isLoadingChildren, setIsLoadingChildren] = useState(false);
 
@@ -569,7 +798,7 @@ export const Step12Print = ({ data, admissionPdf, admissionNumber, onNewRegistra
 	const handlePrintAdmissionForm = () => {
 		if (!admissionPdf) return;
 		try { printAdmissionApplicationPdf(admissionPdf); }
-		catch { window.alert("Unable to open print preview."); }
+		catch { console.error("Unable to open print preview."); }
 	};
 
 	const handleDownloadAdmissionForm = () => {
@@ -577,32 +806,51 @@ export const Step12Print = ({ data, admissionPdf, admissionNumber, onNewRegistra
 		downloadAdmissionApplicationPdf(admissionPdf, admissionNumber);
 	};
 
-	const handlePrintIdCard = () => {
-		if (!printRef.current) return;
-		const printWin = window.open("", "_blank", "width=1400,height=900");
+	const handlePrintIdCard = async (side: "front" | "back") => {
+		const targetRef = side === "front" ? frontPrintRef.current : backPrintRef.current;
+		if (!targetRef) return;
+		const cardElement = targetRef.querySelector<HTMLElement>(side === "front" ? ".id-card-front" : ".id-card-back") || targetRef;
+		const printWin = window.open("", "_blank", "width=1000,height=800");
 		if (!printWin) return;
 
-		const styles = Array.from(document.head.querySelectorAll("style, link[rel='stylesheet']"))
-			.map((el) => el.outerHTML)
-			.join("\n");
+		try {
+			const imageBlob = await renderCardToPngBlob(cardElement);
+			printPngBlob(imageBlob, `Parent ID Card ${side === "front" ? "Front" : "Back"}`, printWin);
+		} catch {
+			printWin.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"/><title>Parent ID Card ${side === "front" ? "Front" : "Back"}</title><style>@page { size: A4 landscape; margin: 8mm; } body { margin: 0; background: #fff; display: flex; align-items: center; justify-content: center; padding: 16px; }</style></head><body>${cardElement.outerHTML}</body></html>`);
+			printWin.document.close();
+			printWin.focus();
+			setTimeout(() => { printWin.print(); printWin.close(); }, 500);
+		}
+	};
 
-		printWin.document.write(`<!DOCTYPE html>
-<html>
-<head>
-	<meta charset="utf-8"/>
-	<title>Parent ID Card</title>
-	${styles}
-	<style>
-		@page { size: A4 landscape; margin: 8mm; }
-		body { margin: 0; background: #fff; display: flex; flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 16px; padding: 16px; }
-		.id-print-label { display: none !important; }
-	</style>
-</head>
-<body>${printRef.current.innerHTML}</body>
-</html>`);
-		printWin.document.close();
-		printWin.focus();
-		setTimeout(() => { printWin.print(); printWin.close(); }, 500);
+	const handleDownloadIdCardPng = async (side: "front" | "back") => {
+		const targetRef = side === "front" ? frontPrintRef.current : backPrintRef.current;
+		if (!targetRef) return;
+		const cardElement = targetRef.querySelector<HTMLElement>(side === "front" ? ".id-card-front" : ".id-card-back") || targetRef;
+		const fileName = `parent-id-${side}.png`;
+		const title = `Parent ID Card ${side === "front" ? "Front" : "Back"}`;
+		const previewWin = window.open("", "_blank", "width=1100,height=820");
+		if (!previewWin) return;
+
+		previewWin.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8" /><title>${title}</title><style>body{margin:0;padding:24px;font-family:Arial,sans-serif;background:#f8fafc;color:#0f172a}</style></head><body>Preparing PNG preview...</body></html>`);
+		previewWin.document.close();
+
+		try {
+			const imageBlob = await renderCardToPngBlob(cardElement);
+			const imageUrl = URL.createObjectURL(imageBlob);
+			openPngPreviewWithDownload(previewWin, imageUrl, fileName, title);
+			setTimeout(() => URL.revokeObjectURL(imageUrl), 600000);
+		} catch {
+			try {
+				const imageDataUrl = await renderCardToPngDataUrlFallback(cardElement);
+				openPngPreviewWithDownload(previewWin, imageDataUrl, fileName, title);
+			} catch {
+				previewWin.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8" /><title>${title}</title><style>body{margin:0;padding:24px;font-family:Arial,sans-serif;background:#fff;color:#991b1b}</style></head><body>Unable to generate PNG for this card. Please try Print Front/Back Side.</body></html>`);
+				previewWin.document.close();
+				console.error("Unable to download ID card PNG.");
+			}
+		}
 	};
 
 	return (
@@ -684,7 +932,7 @@ export const Step12Print = ({ data, admissionPdf, admissionNumber, onNewRegistra
 
 					{/* Card preview — this div's innerHTML is copied into the print window */}
 					<div ref={printRef} className="flex flex-wrap gap-8 items-start overflow-x-auto pb-2">
-						<div className="flex flex-col items-center gap-2">
+						<div ref={frontPrintRef} className="flex flex-col items-center gap-2">
 							<span className="id-print-label text-xs font-semibold text-slate-500 uppercase tracking-wide">Front Side</span>
 							<ParentIdCardFront
 								parentId={data.parentIdNumber || "SVVP---"}
@@ -698,7 +946,7 @@ export const Step12Print = ({ data, admissionPdf, admissionNumber, onNewRegistra
 								expiryDate={expiryDate}
 							/>
 						</div>
-						<div className="flex flex-col items-center gap-2">
+						<div ref={backPrintRef} className="flex flex-col items-center gap-2">
 							<span className="id-print-label text-xs font-semibold text-slate-500 uppercase tracking-wide">Back Side</span>
 							<ParentIdCardBack children={children} />
 						</div>
@@ -706,9 +954,20 @@ export const Step12Print = ({ data, admissionPdf, admissionNumber, onNewRegistra
 
 					<p className="text-xs text-slate-500">{childCountText}</p>
 
-					<Button onClick={handlePrintIdCard} className="bg-blue-600 hover:bg-blue-700 text-white mt-2">
-						<Printer className="h-4 w-4 mr-2" /> Print ID Card
-					</Button>
+					<div className="flex gap-3 mt-2 flex-wrap">
+						<Button onClick={() => handlePrintIdCard("front")} className="bg-blue-600 hover:bg-blue-700 text-white">
+							<Printer className="h-4 w-4 mr-2" /> Print Front Side
+						</Button>
+						<Button onClick={() => handlePrintIdCard("back")} variant="outline" className="border-blue-300 text-blue-800 hover:bg-blue-50">
+							<Printer className="h-4 w-4 mr-2" /> Print Back Side
+						</Button>
+						<Button onClick={() => handleDownloadIdCardPng("front")} variant="outline" className="border-emerald-300 text-emerald-800 hover:bg-emerald-50">
+							<Download className="h-4 w-4 mr-2" /> Download Front PNG
+						</Button>
+						<Button onClick={() => handleDownloadIdCardPng("back")} variant="outline" className="border-emerald-300 text-emerald-800 hover:bg-emerald-50">
+							<Download className="h-4 w-4 mr-2" /> Download Back PNG
+						</Button>
+					</div>
 				</CardContent>
 			</Card>
 
