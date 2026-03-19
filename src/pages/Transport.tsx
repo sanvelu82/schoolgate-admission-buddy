@@ -14,7 +14,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import {
-  Bus, MapPin, Users, Route, Plus, Pencil, Trash2, Clock,
+  Bus, MapPin, Users, Route as RouteIcon, Plus, Pencil, Trash2, Clock,
   LayoutDashboard, ChevronsUpDown, Check,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -117,7 +117,7 @@ const Transport = () => {
           }
           : null;
       })
-      .filter((s): s is BusStop => Boolean(s))
+          .filter((s): s is Exclude<typeof s, null> => s !== null)
       .sort((a, b) => (a[field] as number) - (b[field] as number));
 
   // ── Bus handlers ────────────────────────────────────────────────────────────
@@ -286,6 +286,7 @@ const Transport = () => {
   const openAddRoute = () => {
     setEditingRouteId(null);
     setRouteForm(EMPTY_ROUTE);
+    setPendingCheckpointPair(null);
     setRouteDialogOpen(true);
   };
 
@@ -297,12 +298,13 @@ const Transport = () => {
       routeName: route.routeName,
       stopIds: route.stopIds,
       uTurnStopIds: route.uTurnStopIds || [],
-      checkpoints: route.checkpoints || [],
+      checkpoints: sanitizeCheckpoints(route.stopIds, route.checkpoints || []),
       loopToStart: route.loopToStart || false,
       departureTime: route.departureTime,
       tripType: route.tripType,
       isActive: route.isActive,
     });
+    setPendingCheckpointPair(null);
     setRouteDialogOpen(true);
   };
 
@@ -311,15 +313,20 @@ const Transport = () => {
     if (!routeForm.routeName.trim()) { toast.error("Route name is required"); return; }
     if (routeForm.stopIds.length === 0) { toast.error("Select at least one stop"); return; }
     setRouteLoading(true);
+    const payload: Omit<Route, "id"> = {
+      ...routeForm,
+      checkpoints: sanitizeCheckpoints(routeForm.stopIds, routeForm.checkpoints || []),
+    };
     try {
       if (editingRouteId) {
-        await updateRoute(editingRouteId, routeForm);
+        await updateRoute(editingRouteId, payload);
         toast.success("Route updated");
       } else {
-        await addRoute(routeForm);
+        await addRoute(payload);
         toast.success("Route created");
       }
       setRouteDialogOpen(false);
+      setPendingCheckpointPair(null);
     } catch { toast.error("Failed to save route"); }
     finally { setRouteLoading(false); }
   };
@@ -370,6 +377,10 @@ const Transport = () => {
   );
 
   const startCheckpointPick = (fromStopId: string, toStopId: string) => {
+    if (!isAdjacentPair(routeForm.stopIds, fromStopId, toStopId)) {
+      toast.error("Checkpoint must be between adjacent stops");
+      return;
+    }
     setPendingCheckpointPair({ fromStopId, toStopId });
   };
 
@@ -379,8 +390,8 @@ const Transport = () => {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       fromStopId: pendingCheckpointPair.fromStopId,
       toStopId: pendingCheckpointPair.toStopId,
-      lat,
-      lng,
+      lat: parseFloat(lat.toFixed(6)),
+      lng: parseFloat(lng.toFixed(6)),
     };
     setRouteForm((prev) => ({
       ...prev,
@@ -452,7 +463,7 @@ const Transport = () => {
     }
   };
 
-  const getComparisonRoutesForMap = (): Array<{ stops: RouteStop[]; uTurnStopIds?: string[]; loopToStart?: boolean }> => (
+  const getComparisonRoutesForMap = (): Array<{ stops: RouteStop[]; uTurnStopIds?: string[]; loopToStart?: boolean; checkpoints?: RouteCheckpoint[] }> => (
     routes
       .filter((r) => r.id !== editingRouteId)
       .map((r) => ({
@@ -477,6 +488,7 @@ const Transport = () => {
           .filter((s): s is RouteStop => Boolean(s)),
         uTurnStopIds: r.uTurnStopIds || [],
         loopToStart: r.loopToStart || false,
+        checkpoints: r.checkpoints || [],
       }))
       .filter((route) => route.stops.length >= 2)
   );
@@ -485,7 +497,7 @@ const Transport = () => {
 
   const statCards = [
     { label: "Total Buses", value: buses.length, icon: Bus, iconBg: "bg-blue-100", iconColor: "text-blue-600" },
-    { label: "Active Buses", value: buses.filter((b) => b.isActive).length, icon: Route, iconBg: "bg-pink-100", iconColor: "text-pink-600" },
+    { label: "Active Buses", value: buses.filter((b) => b.isActive).length, icon: RouteIcon, iconBg: "bg-pink-100", iconColor: "text-pink-600" },
     { label: "Drivers Assigned", value: staff.filter((s) => s.role === "driver" && s.assignedBusId).length, icon: Users, iconBg: "bg-violet-100", iconColor: "text-violet-600" },
     { label: "Stops Covered", value: stops.length, icon: MapPin, iconBg: "bg-emerald-100", iconColor: "text-emerald-600" },
   ];
@@ -809,7 +821,7 @@ const Transport = () => {
         {routes.length === 0 ? (
           <Card className="border-0 shadow-sm">
             <CardContent className="flex flex-col items-center justify-center py-16 text-center">
-              <Route className="h-12 w-12 text-violet-200 mb-3" />
+              <RouteIcon className="h-12 w-12 text-violet-200 mb-3" />
               <p className="font-medium">No routes created yet</p>
               <p className="text-sm text-muted-foreground mt-1">Click <strong>Add Route</strong> to create a new bus route.</p>
             </CardContent>
@@ -899,7 +911,7 @@ const Transport = () => {
           { key: "dashboard", label: "Dashboard",     icon: LayoutDashboard },
           { key: "buses",     label: "Manage Buses",  icon: Bus },
           { key: "stops",     label: "Manage Stops",  icon: MapPin },
-          { key: "routes",    label: "Manage Routes", icon: Route },
+          { key: "routes",    label: "Manage Routes", icon: RouteIcon },
         ].map(({ key, label, icon: Icon }) => (
           <button
             key={key}
@@ -1142,7 +1154,13 @@ const Transport = () => {
       </Dialog>
 
       {/* ── Route Dialog ── */}
-      <Dialog open={routeDialogOpen} onOpenChange={setRouteDialogOpen}>
+      <Dialog
+        open={routeDialogOpen}
+        onOpenChange={(open) => {
+          setRouteDialogOpen(open);
+          if (!open) setPendingCheckpointPair(null);
+        }}
+      >
         <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editingRouteId ? "Edit Route" : "Add Route"}</DialogTitle>
@@ -1275,7 +1293,7 @@ const Transport = () => {
                             className="ml-2 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 hover:bg-emerald-200"
                             onClick={() => startCheckpointPick(stopId, nextStop.id!)}
                           >
-                            + Checkpoint [{stop.name} -> {nextStop.name}]
+                            + Checkpoint [{stop.name} to {nextStop.name}]
                           </button>
                         )}
                       </div>
@@ -1303,7 +1321,7 @@ const Transport = () => {
                   return (
                     <div key={cp.id} className="flex items-center justify-between rounded border bg-background px-2 py-1 text-xs">
                       <span>
-                        CP{idx + 1}: {fromStop?.name || "?"} -> {toStop?.name || "?"}
+                        CP{idx + 1}: {fromStop?.name || "?"} to {toStop?.name || "?"}
                         <span className="ml-2 text-muted-foreground">({cp.lat.toFixed(5)}, {cp.lng.toFixed(5)})</span>
                       </span>
                       <Button size="icon" variant="ghost" className="h-5 w-5 text-red-500" onClick={() => removeCheckpoint(cp.id)}>×</Button>
@@ -1338,12 +1356,15 @@ const Transport = () => {
                           : routeForm.tripType === "evening"
                             ? (assignment?.eveningTime || "--:--")
                             : (assignment?.morningTime || assignment?.eveningTime || "--:--"),
-                        isUTurn: routeForm.stopIds[idx - 1] === stopId || routeForm.stopIds[idx + 1] === stopId,
+                        isUTurn: (routeForm.uTurnStopIds || []).includes(stopId),
                       } as RouteStop;
                     })
                     .filter((s): s is RouteStop => Boolean(s))
                   }
                   uTurnStopIds={routeForm.uTurnStopIds || []}
+                  checkpoints={routeForm.checkpoints || []}
+                  pendingCheckpointPair={pendingCheckpointPair || undefined}
+                  onMapClick={(lat, lng) => addCheckpointAt(lat, lng)}
                   loopToStart={Boolean(routeForm.loopToStart)}
                   compareWithRoutes={getComparisonRoutesForMap()}
                   editable
