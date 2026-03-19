@@ -51,7 +51,7 @@ const Dashboard = () => {
         </div>
         <div className="text-right hidden sm:block">
           <p className="text-xs text-muted-foreground">Academic Year</p>
-          <p className="text-sm font-semibold text-foreground">2025 – 2026</p>
+          <p className="text-sm font-semibold text-foreground">Current Year</p>
         </div>
       </div>
 
