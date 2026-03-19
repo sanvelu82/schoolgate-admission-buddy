@@ -48,86 +48,63 @@ const Login = () => {
       <div className="w-full max-w-5xl">
         <div className="bg-white rounded-2xl shadow-2xl overflow-hidden">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-0">
-            {/* Left Side - Illustration */}
-            <div className="hidden lg:flex bg-gradient-to-b from-purple-600 via-purple-500 to-purple-700 relative overflow-hidden items-center justify-center p-8">
-              {/* Decorative Elements */}
-              <div className="absolute top-0 right-0 w-96 h-96 bg-purple-400/20 rounded-full -mr-48 -mt-48"></div>
-              <div className="absolute bottom-0 left-0 w-72 h-72 bg-purple-400/10 rounded-full -ml-36 -mb-36"></div>
+            {/* Left Side - Clean School Banner */}
+            <div className="hidden lg:flex relative overflow-hidden p-10 text-white bg-[linear-gradient(160deg,#0f3d5f_0%,#0f5b85_50%,#136f63_100%)]">
+              <div className="absolute inset-0 bg-[radial-gradient(circle_at_18%_20%,rgba(255,255,255,0.22),transparent_36%),radial-gradient(circle_at_82%_84%,rgba(255,255,255,0.14),transparent_34%)]" />
 
-              {/* SVG Illustration */}
-              <svg
-                viewBox="0 0 400 400"
-                className="w-full h-full max-w-sm relative z-10"
-                xmlns="http://www.w3.org/2000/svg"
-              >
-                {/* Main decorative shape */}
-                <path
-                  d="M50 150 Q100 100, 150 120 Q200 80, 250 140 Q280 100, 300 180 Q320 240, 280 300 Q240 340, 150 330 Q80 320, 50 250 Z"
-                  fill="rgba(255,255,255,0.1)"
-                  stroke="rgba(255,255,255,0.3)"
-                  strokeWidth="2"
-                />
+              <div className="relative z-10 flex h-full w-full flex-col justify-between">
+                <div>
+                  <p className="inline-flex rounded-full border border-white/30 bg-white/10 px-4 py-1.5 text-[11px] uppercase tracking-[0.18em] text-cyan-100">
+                    School Management Portal
+                  </p>
 
-                {/* Student Figure 1 */}
-                <g transform="translate(80, 180)">
-                  {/* Head */}
-                  <circle cx="0" cy="-30" r="12" stroke="rgba(255,255,255,0.8)" strokeWidth="1.5" fill="none" />
-                  {/* Body */}
-                  <line x1="0" y1="-18" x2="0" y2="20" stroke="rgba(255,255,255,0.8)" strokeWidth="1.5" />
-                  {/* Arms */}
-                  <line x1="0" y1="-10" x2="-15" y2="0" stroke="rgba(255,255,255,0.8)" strokeWidth="1.5" />
-                  <line x1="0" y1="-10" x2="15" y2="0" stroke="rgba(255,255,255,0.8)" strokeWidth="1.5" />
-                  {/* Legs */}
-                  <line x1="0" y1="20" x2="-8" y2="35" stroke="rgba(255,255,255,0.8)" strokeWidth="1.5" />
-                  <line x1="0" y1="20" x2="8" y2="35" stroke="rgba(255,255,255,0.8)" strokeWidth="1.5" />
-                  {/* Book */}
-                  <rect x="-12" y="5" width="10" height="15" stroke="rgba(255,255,255,0.8)" strokeWidth="1.5" fill="none" />
-                </g>
+                  <h2 className="mt-6 text-4xl font-bold leading-tight tracking-[0.01em]">
+                    One Platform.
+                    <br />
+                    Every School Task.
+                  </h2>
 
-                {/* Student Figure 2 */}
-                <g transform="translate(200, 160)">
-                  {/* Head */}
-                  <circle cx="0" cy="-30" r="12" stroke="rgba(255,255,255,0.8)" strokeWidth="1.5" fill="none" />
-                  {/* Body */}
-                  <line x1="0" y1="-18" x2="0" y2="20" stroke="rgba(255,255,255,0.8)" strokeWidth="1.5" />
-                  {/* Arms */}
-                  <line x1="0" y1="-10" x2="-15" y2="0" stroke="rgba(255,255,255,0.8)" strokeWidth="1.5" />
-                  <line x1="0" y1="-10" x2="15" y2="5" stroke="rgba(255,255,255,0.8)" strokeWidth="1.5" />
-                  {/* Legs */}
-                  <line x1="0" y1="20" x2="-8" y2="35" stroke="rgba(255,255,255,0.8)" strokeWidth="1.5" />
-                  <line x1="0" y1="20" x2="8" y2="35" stroke="rgba(255,255,255,0.8)" strokeWidth="1.5" />
-                  {/* Raised Hand */}
-                  <circle cx="15" cy="-5" r="3" stroke="rgba(255,255,255,0.8)" strokeWidth="1.5" fill="none" />
-                </g>
+                  <p className="mt-5 max-w-sm text-sm leading-6 text-cyan-50/95">
+                    Login to manage admissions, fees, attendance, and QR-based stock distribution with confidence.
+                  </p>
+                </div>
 
-                {/* Math symbols - scattered decoratively */}
-                <text x="120" y="80" fontSize="24" fill="rgba(255,255,255,0.3)" fontFamily="serif">
-                  ∫
-                </text>
-                <text x="260" y="120" fontSize="20" fill="rgba(255,255,255,0.2)" fontFamily="serif">
-                  √
-                </text>
-                <text x="90" y="250" fontSize="18" fill="rgba(255,255,255,0.2)" fontFamily="serif">
-                  π
-                </text>
-                <text x="280" y="280" fontSize="22" fill="rgba(255,255,255,0.25)" fontFamily="serif">
-                  Σ
-                </text>
-              </svg>
+                <div className="rounded-2xl border border-white/25 bg-white/10 p-5 backdrop-blur-sm">
+                  <div className="flex items-center gap-4">
+                    <img
+                      src="https://i.ibb.co/qYxNQQPx/Picture2.png"
+                      alt="SRI VINAYAGA VIDYALAYA"
+                      className="h-12 w-auto object-contain"
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                    />
+                    <div>
+                      <p className="text-xs tracking-[0.14em] uppercase text-cyan-100">SRI VINAYAGA VIDYALAYA</p>
+                      <p className="mt-1 text-sm text-white/95">Education Management Information System</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
 
             {/* Right Side - Login Form */}
             <div className="flex flex-col justify-center p-8 lg:p-12">
               {/* Logo and Header */}
-              <div className="text-center mb-8">
+              <div className="text-center mb-8 px-2">
                 <div className="flex justify-center mb-4">
-                  <div className="w-20 h-20 bg-gradient-to-br from-blue-500 to-blue-600 rounded-full flex items-center justify-center shadow-lg">
-                    <div className="text-3xl font-bold text-white">🎓</div>
-                  </div>
+                  <img
+                    src="https://i.ibb.co/qYxNQQPx/Picture2.png"
+                    alt="SRI VINAYAGA VIDYALAYA Logo"
+                    className="h-20 w-auto max-w-[240px] object-contain"
+                    loading="eager"
+                    referrerPolicy="no-referrer"
+                  />
                 </div>
-                <h1 className="text-3xl font-bold text-slate-900 tracking-tight">
-                  School Education Department
-                </h1>
+                <div className="flex justify-center">
+                  <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-[0.12em] whitespace-nowrap text-center inline-block">
+                    SRI VINAYAGA VIDYALAYA
+                  </h1>
+                </div>
                 <p className="text-slate-600 mt-2 font-medium">
                   Education Management Information System
                 </p>
