@@ -6,6 +6,7 @@ import {
   IndianRupee,
   ClipboardCheck,
   Bus,
+  Boxes,
   BookText,
   GraduationCap,
   Car,
@@ -38,6 +39,7 @@ const menuItems = [
   { title: "Fee Management", url: "/fees",         icon: IndianRupee },
   { title: "Attendance",     url: "/attendance",   icon: ClipboardCheck },
   { title: "Transport",      url: "/transport",    icon: Bus },
+  { title: "Stock",          url: "/stock",        icon: Boxes },
   { title: "Fee Structure",  url: "/fee-structure",icon: BookText },
 ];
 

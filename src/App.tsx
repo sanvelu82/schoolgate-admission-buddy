@@ -1,9 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Route, Routes, Navigate } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { AuthProvider } from "@/contexts/AuthContext";
+import ProtectedRoute from "@/components/ProtectedRoute";
 import AppLayout from "@/components/AppLayout";
+import Login from "./pages/Login";
+import ForgotPassword from "./pages/ForgotPassword";
 import Dashboard from "./pages/Dashboard";
 import Admission from "./pages/Index";
 import Students from "./pages/Students";
@@ -12,6 +16,7 @@ import FeeStructure from "./pages/FeeStructure";
 import Attendance from "./pages/Attendance";
 import Transport from "./pages/Transport";
 import Faculty from "./pages/Faculty";
+import StockManagement from "./pages/StockManagement";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -21,24 +26,40 @@ const App = () => (
     <TooltipProvider>
       <Toaster />
       <Sonner />
-      <BrowserRouter>
-        <Routes>
-          <Route element={<AppLayout />}>
-            <Route path="/" element={<Dashboard />} />
-            <Route path="/admission" element={<Admission />} />
-            <Route path="/students" element={<Students />} />
-            <Route path="/fees" element={<FeeManagement />} />
-            <Route path="/fee-structure" element={<FeeStructure />} />
-            <Route path="/attendance" element={<Attendance />} />
-            <Route path="/transport" element={<Transport />} />
-            <Route path="/faculty" element={<Faculty />} />
-            <Route path="/faculty/teachers" element={<Faculty role="teacher" />} />
-            <Route path="/faculty/drivers" element={<Faculty role="driver" />} />
-            <Route path="/faculty/staff" element={<Faculty role="support" />} />
-          </Route>
-          <Route path="*" element={<NotFound />} />
-        </Routes>
-      </BrowserRouter>
+      <AuthProvider>
+        <BrowserRouter>
+          <Routes>
+            {/* Public Routes */}
+            <Route path="/login" element={<Login />} />
+            <Route path="/forgot-password" element={<ForgotPassword />} />
+
+            {/* Protected Routes */}
+            <Route
+              element={
+                <ProtectedRoute>
+                  <AppLayout />
+                </ProtectedRoute>
+              }
+            >
+              <Route path="/" element={<Dashboard />} />
+              <Route path="/admission" element={<Admission />} />
+              <Route path="/students" element={<Students />} />
+              <Route path="/fees" element={<FeeManagement />} />
+              <Route path="/fee-structure" element={<FeeStructure />} />
+              <Route path="/attendance" element={<Attendance />} />
+              <Route path="/transport" element={<Transport />} />
+              <Route path="/stock" element={<StockManagement />} />
+              <Route path="/faculty" element={<Faculty />} />
+              <Route path="/faculty/teachers" element={<Faculty role="teacher" />} />
+              <Route path="/faculty/drivers" element={<Faculty role="driver" />} />
+              <Route path="/faculty/staff" element={<Faculty role="support" />} />
+            </Route>
+
+            {/* Catch All */}
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </BrowserRouter>
+      </AuthProvider>
     </TooltipProvider>
   </QueryClientProvider>
 );

@@ -1,7 +1,11 @@
 import {
-  UserPlus, Users, IndianRupee, Bell, Bus, GraduationCap, Car, HeartHandshake, LayoutDashboard,
+  UserPlus, Users, IndianRupee, Bell, Bus, Boxes, PackagePlus, ScanLine, Send, GraduationCap, Car, HeartHandshake, LayoutDashboard, LogOut, Key,
 } from "lucide-react";
-import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { useState } from "react";
+import { NavLink, useLocation } from "react-router-dom";
+import { authService } from "@/lib/authService";
+import { useAuth } from "@/contexts/AuthContext";
+import { toast } from "sonner";
 import {
   NavigationMenu,
   NavigationMenuContent,
@@ -9,6 +13,14 @@ import {
   NavigationMenuList,
   NavigationMenuTrigger,
 } from "@/components/ui/navigation-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import ChangePasswordDialog from "./ChangePasswordDialog";
 import { cn } from "@/lib/utils";
 
 const studentItems = [
@@ -23,9 +35,18 @@ const facultyItems = [
   { title: "Support Staff", url: "/faculty/staff", icon: HeartHandshake, desc: "Aunty, helpers & support", color: "bg-violet-100 text-violet-600" },
 ];
 
+const stockItems = [
+  { title: "Dashboard", url: "/stock?tab=dashboard", icon: LayoutDashboard, desc: "Stock overview and alerts", color: "bg-amber-100 text-amber-600" },
+  { title: "Create Stock", url: "/stock?tab=create", icon: PackagePlus, desc: "Create new inventory items", color: "bg-pink-100 text-pink-600" },
+  { title: "Add Stock", url: "/stock?tab=add", icon: Boxes, desc: "Increase available quantity", color: "bg-emerald-100 text-emerald-600" },
+  { title: "Bulk Class", url: "/stock?tab=bulk", icon: Send, desc: "Issue stock to an entire class", color: "bg-blue-100 text-blue-600" },
+  { title: "Individual + QR", url: "/stock?tab=individual", icon: ScanLine, desc: "Scan QR and issue to one student", color: "bg-violet-100 text-violet-600" },
+];
+
 function NavDropdownItem({ title, url, icon: Icon, desc, color }: typeof studentItems[0]) {
   const location = useLocation();
-  const isActive = location.pathname === url;
+  const currentPathWithSearch = `${location.pathname}${location.search}`;
+  const isActive = currentPathWithSearch === url || location.pathname === url;
   return (
     <NavLink
       to={url}
@@ -47,9 +68,25 @@ function NavDropdownItem({ title, url, icon: Icon, desc, color }: typeof student
 
 export function TopNav() {
   const location = useLocation();
-  const navigate = useNavigate();
+  const { user } = useAuth();
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const isStudentActive = studentItems.some((i) => location.pathname === i.url);
   const isFacultyActive = facultyItems.some((i) => location.pathname === i.url) || location.pathname === "/faculty";
+  const isStockActive = location.pathname === "/stock";
+
+  const handleLogout = () => {
+    authService.logout();
+    toast.success("Logged out successfully");
+    window.location.href = "/login";
+  };
+
+  // Get user initials
+  const userInitials = user?.email
+    ?.split("@")[0]
+    .split(".")
+    .map((part) => part[0].toUpperCase())
+    .join("")
+    .substring(0, 2) || "AD";
 
   return (
     <header className="h-20 bg-white border-b border-slate-100 flex items-center px-8 sticky top-0 z-50 shadow-sm w-full">
@@ -163,6 +200,35 @@ export function TopNav() {
           Transport
         </NavLink>
 
+        <NavigationMenu>
+          <NavigationMenuList>
+            <NavigationMenuItem>
+              <NavigationMenuTrigger
+                className={cn(
+                  "flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-all h-auto bg-transparent hover:bg-slate-50 data-[state=open]:bg-slate-50",
+                  isStockActive ? "text-pink-600 bg-pink-50 hover:bg-pink-50 data-[state=open]:bg-pink-50" : "text-slate-500 hover:text-slate-800"
+                )}
+              >
+                <Boxes className="h-4 w-4" />
+                Stock
+              </NavigationMenuTrigger>
+              <NavigationMenuContent>
+                <div className="w-[460px] p-4">
+                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-1 mb-3">Stock Management</p>
+                  <div className="grid grid-cols-1 gap-0.5">
+                    {stockItems.map((item) => (
+                      <NavDropdownItem key={item.url} {...item} />
+                    ))}
+                  </div>
+                  <div className="mt-3 pt-3 border-t border-slate-100 px-1">
+                    <p className="text-[10px] text-slate-400">Manage stock creation, inward entries, and issue tracking.</p>
+                  </div>
+                </div>
+              </NavigationMenuContent>
+            </NavigationMenuItem>
+          </NavigationMenuList>
+        </NavigationMenu>
+
       </nav>
 
       {/* ── Right side ── */}
@@ -172,16 +238,39 @@ export function TopNav() {
           <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-pink-500" />
         </button>
         <div className="h-6 w-px bg-slate-100 mx-1" />
-        <div className="flex items-center gap-2.5">
-          <div className="h-9 w-9 rounded-full bg-gradient-to-br from-pink-400 to-pink-600 flex items-center justify-center text-white text-xs font-bold shadow-sm">
-            AK
-          </div>
-          <div className="hidden sm:block">
-            <p className="text-slate-700 text-xs font-semibold leading-tight">Admin</p>
-            <p className="text-slate-400 text-[11px] leading-tight">Tamil Nadu</p>
-          </div>
-        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button className="flex items-center gap-2.5 hover:bg-slate-100 px-2 py-1 rounded-lg transition-colors cursor-pointer">
+              <div className="h-9 w-9 rounded-full bg-gradient-to-br from-pink-400 to-pink-600 flex items-center justify-center text-white text-xs font-bold shadow-sm">
+                {userInitials}
+              </div>
+              <div className="hidden sm:block">
+                <p className="text-slate-700 text-xs font-semibold leading-tight">{user?.displayName || "Admin"}</p>
+                <p className="text-slate-400 text-[11px] leading-tight truncate max-w-[120px]">{user?.email || "Tamil Nadu"}</p>
+              </div>
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-56">
+            <div className="px-2 py-1.5">
+              <p className="text-xs font-semibold text-slate-900">{user?.displayName || "Admin User"}</p>
+              <p className="text-xs text-slate-600 truncate">{user?.email}</p>
+            </div>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => setChangePasswordOpen(true)} className="cursor-pointer gap-2">
+              <Key className="h-4 w-4" />
+              Change Password
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={handleLogout} className="text-red-600 focus:text-red-600 focus:bg-red-50 cursor-pointer gap-2">
+              <LogOut className="h-4 w-4" />
+              Logout
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
+
+      {/* Change Password Dialog */}
+      <ChangePasswordDialog open={changePasswordOpen} onOpenChange={setChangePasswordOpen} />
 
     </header>
   );

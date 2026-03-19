@@ -606,28 +606,6 @@ async function renderCardToPngBlob(element: HTMLElement) {
 	}
 }
 
-async function renderCardToPngDataUrlFallback(element: HTMLElement) {
-	if (document.fonts?.ready) {
-		await document.fonts.ready;
-	}
-
-	const exportNode = await createExportClone(element);
-	const fontEmbedCSS = await getFontEmbedCss(element);
-
-	try {
-		return toPng(exportNode, {
-			cacheBust: true,
-			pixelRatio: 3,
-			backgroundColor: "#ffffff",
-			skipFonts: false,
-			fontEmbedCSS,
-			imagePlaceholder: TRANSPARENT_PIXEL,
-		});
-	} finally {
-		exportNode.remove();
-	}
-}
-
 function printPngBlob(imageBlob: Blob, title: string, printWin: Window) {
 	const imageUrl = URL.createObjectURL(imageBlob);
 
@@ -651,58 +629,6 @@ function printPngBlob(imageBlob: Blob, title: string, printWin: Window) {
 		printWin.close();
 		URL.revokeObjectURL(imageUrl);
 	}, 500);
-}
-
-function downloadPngBlob(imageBlob: Blob, fileName: string) {
-	const imageUrl = URL.createObjectURL(imageBlob);
-	const link = document.createElement("a");
-	link.href = imageUrl;
-	link.download = fileName;
-	link.rel = "noopener";
-	link.style.display = "none";
-	document.body.appendChild(link);
-	link.click();
-	document.body.removeChild(link);
-	setTimeout(() => URL.revokeObjectURL(imageUrl), 30000);
-}
-
-function downloadPngDataUrl(imageDataUrl: string, fileName: string) {
-	const link = document.createElement("a");
-	link.href = imageDataUrl;
-	link.download = fileName;
-	link.rel = "noopener";
-	link.style.display = "none";
-	document.body.appendChild(link);
-	link.click();
-	document.body.removeChild(link);
-}
-
-function openPngPreviewWithDownload(previewWin: Window, imageUrl: string, fileName: string, title: string) {
-	previewWin.document.write(`<!DOCTYPE html>
-<html>
-<head>
-	<meta charset="utf-8" />
-	<title>${title}</title>
-	<style>
-		body { margin: 0; padding: 16px; font-family: Arial, sans-serif; background: #f8fafc; color: #0f172a; }
-		.wrap { max-width: 980px; margin: 0 auto; }
-		.actions { display: flex; gap: 12px; margin-bottom: 12px; }
-		a.btn { display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 14px; border-radius: 8px; text-decoration: none; border: 1px solid #2563eb; background: #2563eb; color: #fff; font-weight: 600; }
-		.note { font-size: 12px; color: #475569; margin: 8px 0 14px; }
-		img { width: 600px; height: 378px; border-radius: 10px; box-shadow: 0 6px 20px rgba(15,23,42,0.15); background: #fff; display: block; }
-	</style>
-</head>
-<body>
-	<div class="wrap">
-		<div class="actions">
-			<a class="btn" href="${imageUrl}" download="${fileName}">Download PNG</a>
-		</div>
-		<p class="note">If download is blocked by browser settings, right-click the image and choose Save image as...</p>
-		<img src="${imageUrl}" alt="${title}" />
-	</div>
-</body>
-</html>`);
-	previewWin.document.close();
 }
 
 // ─── Main Step12Print Component ───────────────────────────────────────────────
@@ -824,35 +750,6 @@ export const Step12Print = ({ data, admissionPdf, admissionNumber, onNewRegistra
 		}
 	};
 
-	const handleDownloadIdCardPng = async (side: "front" | "back") => {
-		const targetRef = side === "front" ? frontPrintRef.current : backPrintRef.current;
-		if (!targetRef) return;
-		const cardElement = targetRef.querySelector<HTMLElement>(side === "front" ? ".id-card-front" : ".id-card-back") || targetRef;
-		const fileName = `parent-id-${side}.png`;
-		const title = `Parent ID Card ${side === "front" ? "Front" : "Back"}`;
-		const previewWin = window.open("", "_blank", "width=1100,height=820");
-		if (!previewWin) return;
-
-		previewWin.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8" /><title>${title}</title><style>body{margin:0;padding:24px;font-family:Arial,sans-serif;background:#f8fafc;color:#0f172a}</style></head><body>Preparing PNG preview...</body></html>`);
-		previewWin.document.close();
-
-		try {
-			const imageBlob = await renderCardToPngBlob(cardElement);
-			const imageUrl = URL.createObjectURL(imageBlob);
-			openPngPreviewWithDownload(previewWin, imageUrl, fileName, title);
-			setTimeout(() => URL.revokeObjectURL(imageUrl), 600000);
-		} catch {
-			try {
-				const imageDataUrl = await renderCardToPngDataUrlFallback(cardElement);
-				openPngPreviewWithDownload(previewWin, imageDataUrl, fileName, title);
-			} catch {
-				previewWin.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8" /><title>${title}</title><style>body{margin:0;padding:24px;font-family:Arial,sans-serif;background:#fff;color:#991b1b}</style></head><body>Unable to generate PNG for this card. Please try Print Front/Back Side.</body></html>`);
-				previewWin.document.close();
-				console.error("Unable to download ID card PNG.");
-			}
-		}
-	};
-
 	return (
 		<div className="animate-fade-in space-y-6">
 			<div className="flex items-center justify-between">
@@ -960,12 +857,6 @@ export const Step12Print = ({ data, admissionPdf, admissionNumber, onNewRegistra
 						</Button>
 						<Button onClick={() => handlePrintIdCard("back")} variant="outline" className="border-blue-300 text-blue-800 hover:bg-blue-50">
 							<Printer className="h-4 w-4 mr-2" /> Print Back Side
-						</Button>
-						<Button onClick={() => handleDownloadIdCardPng("front")} variant="outline" className="border-emerald-300 text-emerald-800 hover:bg-emerald-50">
-							<Download className="h-4 w-4 mr-2" /> Download Front PNG
-						</Button>
-						<Button onClick={() => handleDownloadIdCardPng("back")} variant="outline" className="border-emerald-300 text-emerald-800 hover:bg-emerald-50">
-							<Download className="h-4 w-4 mr-2" /> Download Back PNG
 						</Button>
 					</div>
 				</CardContent>
