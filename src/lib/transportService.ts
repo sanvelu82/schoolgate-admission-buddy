@@ -38,10 +38,19 @@ export interface Route {
   stopIds: string[]; // Ordered array of stop IDs
   uTurnStopIds?: string[]; // Stops where bus makes a U-turn and continues to next stop
   loopToStart?: boolean; // Return from final stop back to first stop
+  checkpoints?: RouteCheckpoint[]; // Waypoints between stops to force expected branch path
   departureTime: string; // HH:mm format
   tripType: "morning" | "evening" | "custom";
   isActive: boolean;
   createdAt?: any;
+}
+
+export interface RouteCheckpoint {
+  id: string;
+  fromStopId: string;
+  toStopId: string;
+  lat: number;
+  lng: number;
 }
 
 export interface BusStopAssignment {

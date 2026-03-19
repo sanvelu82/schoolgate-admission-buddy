@@ -23,7 +23,7 @@ import {
   addStop, updateStop, deleteStop,
   subscribeBusStopAssignments, addBusStopAssignment, updateBusStopAssignment, deleteBusStopAssignment,
   subscribeRoutes, addRoute, updateRoute, deleteRoute,
-  type Bus as BusType, type BusStop, type Route, type BusStopAssignment,
+  type Bus as BusType, type BusStop, type Route, type BusStopAssignment, type RouteCheckpoint,
 } from "@/lib/transportService";
 import { subscribeStaff, type StaffMember } from "@/lib/facultyService";
 import { LeafletMap } from "@/components/transport/LeafletMap";
@@ -40,7 +40,7 @@ const EMPTY_STOP: Omit<BusStop, "id"> = {
 };
 
 const EMPTY_ROUTE: Omit<Route, "id"> = {
-  busId: "", busNumber: "", routeName: "", stopIds: [], uTurnStopIds: [], loopToStart: false, departureTime: "07:00", tripType: "morning", isActive: true,
+  busId: "", busNumber: "", routeName: "", stopIds: [], uTurnStopIds: [], checkpoints: [], loopToStart: false, departureTime: "07:00", tripType: "morning", isActive: true,
 };
 
 const Transport = () => {
@@ -81,6 +81,7 @@ const Transport = () => {
   const [editingRouteId, setEditingRouteId] = useState<string | null>(null);
   const [routeLoading, setRouteLoading] = useState(false);
   const [routeStopPickerOpen, setRouteStopPickerOpen] = useState(false);
+  const [pendingCheckpointPair, setPendingCheckpointPair] = useState<{ fromStopId: string; toStopId: string } | null>(null);
 
   useEffect(() => {
     const u1 = subscribeBuses(setBuses);
@@ -296,6 +297,7 @@ const Transport = () => {
       routeName: route.routeName,
       stopIds: route.stopIds,
       uTurnStopIds: route.uTurnStopIds || [],
+      checkpoints: route.checkpoints || [],
       loopToStart: route.loopToStart || false,
       departureTime: route.departureTime,
       tripType: route.tripType,
@@ -356,11 +358,50 @@ const Transport = () => {
     });
   };
 
+  const isAdjacentPair = (stopIds: string[], fromStopId: string, toStopId: string) => {
+    for (let i = 0; i < stopIds.length - 1; i += 1) {
+      if (stopIds[i] === fromStopId && stopIds[i + 1] === toStopId) return true;
+    }
+    return false;
+  };
+
+  const sanitizeCheckpoints = (stopIds: string[], checkpoints: RouteCheckpoint[] = []) => (
+    checkpoints.filter((cp) => isAdjacentPair(stopIds, cp.fromStopId, cp.toStopId))
+  );
+
+  const startCheckpointPick = (fromStopId: string, toStopId: string) => {
+    setPendingCheckpointPair({ fromStopId, toStopId });
+  };
+
+  const addCheckpointAt = (lat: number, lng: number) => {
+    if (!pendingCheckpointPair) return;
+    const checkpoint: RouteCheckpoint = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      fromStopId: pendingCheckpointPair.fromStopId,
+      toStopId: pendingCheckpointPair.toStopId,
+      lat,
+      lng,
+    };
+    setRouteForm((prev) => ({
+      ...prev,
+      checkpoints: [...(prev.checkpoints || []), checkpoint],
+    }));
+    setPendingCheckpointPair(null);
+  };
+
+  const removeCheckpoint = (id: string) => {
+    setRouteForm((prev) => ({
+      ...prev,
+      checkpoints: (prev.checkpoints || []).filter((cp) => cp.id !== id),
+    }));
+  };
+
   const removeStopFromRoute = (index: number) => {
     setRouteForm((prev) => ({
       ...prev,
       stopIds: prev.stopIds.filter((_, i) => i !== index),
       uTurnStopIds: (prev.uTurnStopIds || []).filter((id) => id !== prev.stopIds[index]),
+      checkpoints: sanitizeCheckpoints(prev.stopIds.filter((_, i) => i !== index), prev.checkpoints || []),
     }));
   };
 
@@ -370,7 +411,11 @@ const Transport = () => {
       if (target < 0 || target >= prev.stopIds.length) return prev;
       const next = [...prev.stopIds];
       [next[index], next[target]] = [next[target], next[index]];
-      return { ...prev, stopIds: next };
+      return {
+        ...prev,
+        stopIds: next,
+        checkpoints: sanitizeCheckpoints(next, prev.checkpoints || []),
+      };
     });
   };
 
@@ -1209,6 +1254,8 @@ const Transport = () => {
                   const stop = stops.find((s) => s.id === stopId);
                   const assignment = assignments.find((a) => a.busId === routeForm.busId && a.stopId === stopId);
                   if (!stop) return null;
+                  const nextStopId = routeForm.stopIds[idx + 1];
+                  const nextStop = nextStopId ? stops.find((s) => s.id === nextStopId) : null;
                   return (
                     <div key={`${stopId}-${idx}`} className="group flex items-center justify-between rounded border bg-background px-2 py-1.5">
                       <div className="text-xs">
@@ -1223,6 +1270,14 @@ const Transport = () => {
                               ? (assignment?.eveningTime || "--:--")
                               : (assignment?.morningTime || assignment?.eveningTime || "--:--")}
                         </span>
+                        {nextStop && (
+                          <button
+                            className="ml-2 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 hover:bg-emerald-200"
+                            onClick={() => startCheckpointPick(stopId, nextStop.id!)}
+                          >
+                            + Checkpoint [{stop.name} -> {nextStop.name}]
+                          </button>
+                        )}
                       </div>
                       <div className="flex items-center gap-1 opacity-90 group-hover:opacity-100">
                         <Button size="icon" variant="ghost" className="h-6 w-6" disabled={idx === 0} onClick={() => moveRouteStop(idx, "up")}>↑</Button>
@@ -1234,6 +1289,33 @@ const Transport = () => {
                   );
                 })}
               </div>
+            </div>
+
+            <div className="space-y-1">
+              <Label>Checkpoints ({(routeForm.checkpoints || []).length})</Label>
+              <div className="space-y-1 max-h-32 overflow-y-auto border rounded p-2">
+                {(routeForm.checkpoints || []).length === 0 && (
+                  <p className="text-xs text-muted-foreground">No checkpoints added yet.</p>
+                )}
+                {(routeForm.checkpoints || []).map((cp, idx) => {
+                  const fromStop = stops.find((s) => s.id === cp.fromStopId);
+                  const toStop = stops.find((s) => s.id === cp.toStopId);
+                  return (
+                    <div key={cp.id} className="flex items-center justify-between rounded border bg-background px-2 py-1 text-xs">
+                      <span>
+                        CP{idx + 1}: {fromStop?.name || "?"} -> {toStop?.name || "?"}
+                        <span className="ml-2 text-muted-foreground">({cp.lat.toFixed(5)}, {cp.lng.toFixed(5)})</span>
+                      </span>
+                      <Button size="icon" variant="ghost" className="h-5 w-5 text-red-500" onClick={() => removeCheckpoint(cp.id)}>×</Button>
+                    </div>
+                  );
+                })}
+              </div>
+              {pendingCheckpointPair && (
+                <p className="text-[11px] text-emerald-700">
+                  Click on map to place checkpoint between selected stops.
+                </p>
+              )}
             </div>
 
             {/* Route map visualization */}
