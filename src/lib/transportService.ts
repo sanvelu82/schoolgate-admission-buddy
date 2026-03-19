@@ -30,8 +30,37 @@ export interface BusStop {
   busFee: number;
 }
 
+export interface Route {
+  id?: string;
+  busId: string;
+  busNumber: string;
+  routeName: string; // e.g., "Morning Route", "Evening Route", "Trip 1", "Trip 2"
+  stopIds: string[]; // Ordered array of stop IDs
+  uTurnStopIds?: string[]; // Stops where bus makes a U-turn and continues to next stop
+  loopToStart?: boolean; // Return from final stop back to first stop
+  departureTime: string; // HH:mm format
+  tripType: "morning" | "evening" | "custom";
+  isActive: boolean;
+  createdAt?: any;
+}
+
+export interface BusStopAssignment {
+  id?: string;
+  busId: string;
+  busNumber: string;
+  stopId: string;
+  morningTime: string;
+  eveningTime: string;
+  busFee?: number;
+  morningOrder?: number;
+  eveningOrder?: number;
+  createdAt?: any;
+}
+
 const BUSES = "buses";
 const STOPS = "busStops";
+const ROUTES = "routes";
+const BUS_STOP_ASSIGNMENTS = "busStopAssignments";
 
 // ── Bus CRUD ─────────────────────────────────────────────────────────────────
 
@@ -80,4 +109,64 @@ export function subscribeStops(callback: (stops: BusStop[]) => void): Unsubscrib
 export async function fetchStops(): Promise<BusStop[]> {
   const snap = await getDocs(collection(db, STOPS));
   return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BusStop, "id">) }));
+}
+
+// ── Bus Stop Assignment CRUD ─────────────────────────────────────────────────
+
+export async function addBusStopAssignment(assignment: Omit<BusStopAssignment, "id">): Promise<string> {
+  const ref = await addDoc(collection(db, BUS_STOP_ASSIGNMENTS), {
+    ...assignment,
+    createdAt: serverTimestamp(),
+  });
+  return ref.id;
+}
+
+export async function updateBusStopAssignment(id: string, assignment: Partial<BusStopAssignment>): Promise<void> {
+  await updateDoc(doc(db, BUS_STOP_ASSIGNMENTS, id), assignment);
+}
+
+export async function deleteBusStopAssignment(id: string): Promise<void> {
+  await deleteDoc(doc(db, BUS_STOP_ASSIGNMENTS, id));
+}
+
+export function subscribeBusStopAssignments(callback: (assignments: BusStopAssignment[]) => void): Unsubscribe {
+  const q = query(collection(db, BUS_STOP_ASSIGNMENTS), orderBy("createdAt", "asc"));
+  return onSnapshot(q, (snap) => {
+    callback(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BusStopAssignment, "id">) })));
+  });
+}
+
+// ── Route CRUD ──────────────────────────────────────────────────────────────────
+
+export async function addRoute(route: Omit<Route, "id">): Promise<string> {
+  const ref = await addDoc(collection(db, ROUTES), { ...route, createdAt: serverTimestamp() });
+  return ref.id;
+}
+
+export async function updateRoute(id: string, route: Partial<Route>): Promise<void> {
+  await updateDoc(doc(db, ROUTES, id), route);
+}
+
+export async function deleteRoute(id: string): Promise<void> {
+  await deleteDoc(doc(db, ROUTES, id));
+}
+
+export function subscribeRoutes(callback: (routes: Route[]) => void): Unsubscribe {
+  const q = query(collection(db, ROUTES), orderBy("createdAt", "asc"));
+  return onSnapshot(q, (snap) => {
+    callback(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Route, "id">) })));
+  });
+}
+
+export async function fetchRoutes(): Promise<Route[]> {
+  const snap = await getDocs(collection(db, ROUTES));
+  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Route, "id">) }));
+}
+
+export async function fetchRoutesByBusId(busId: string): Promise<Route[]> {
+  const q = query(collection(db, ROUTES), orderBy("createdAt", "asc"));
+  const snap = await getDocs(q);
+  return snap.docs
+    .map((d) => ({ id: d.id, ...(d.data() as Omit<Route, "id">) }))
+    .filter((route) => route.busId === busId);
 }

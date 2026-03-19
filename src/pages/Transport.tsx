@@ -1,6 +1,5 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, Fragment } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,32 +11,44 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import {
   Bus, MapPin, Users, Route, Plus, Pencil, Trash2, Clock,
-  ChevronUp, ChevronDown, LayoutDashboard, Copy,
+  LayoutDashboard, ChevronsUpDown, Check,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
   subscribeBuses, subscribeStops, addBus, updateBus, deleteBus,
   addStop, updateStop, deleteStop,
-  type Bus as BusType, type BusStop,
+  subscribeBusStopAssignments, addBusStopAssignment, updateBusStopAssignment, deleteBusStopAssignment,
+  subscribeRoutes, addRoute, updateRoute, deleteRoute,
+  type Bus as BusType, type BusStop, type Route, type BusStopAssignment,
 } from "@/lib/transportService";
 import { subscribeStaff, type StaffMember } from "@/lib/facultyService";
 import { LeafletMap } from "@/components/transport/LeafletMap";
+import { RouteMap, type RouteStop } from "@/components/transport/RouteMap";
+import { cn } from "@/lib/utils";
 
-type TransportView = "dashboard" | "buses" | "stops";
+type TransportView = "dashboard" | "buses" | "stops" | "routes";
 
 const EMPTY_BUS: Omit<BusType, "id"> = { busNumber: "", capacity: 40, isActive: true };
 
 const EMPTY_STOP: Omit<BusStop, "id"> = {
-  name: "", lat: 0, lng: 0, morningTime: "", eveningTime: "",
+  name: "", lat: 12.326523, lng: 78.045588, morningTime: "", eveningTime: "",
   landmark: "", busId: "", busNumber: "", morningOrder: 0, eveningOrder: 0, busFee: 0,
+};
+
+const EMPTY_ROUTE: Omit<Route, "id"> = {
+  busId: "", busNumber: "", routeName: "", stopIds: [], uTurnStopIds: [], loopToStart: false, departureTime: "07:00", tripType: "morning", isActive: true,
 };
 
 const Transport = () => {
   const [view, setView] = useState<TransportView>("dashboard");
   const [buses, setBuses] = useState<BusType[]>([]);
   const [stops, setStops] = useState<BusStop[]>([]);
+  const [assignments, setAssignments] = useState<BusStopAssignment[]>([]);
+  const [routes, setRoutes] = useState<Route[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
 
   // Bus dialog
@@ -52,20 +63,33 @@ const Transport = () => {
   const [editingStopId, setEditingStopId] = useState<string | null>(null);
   const [stopLoading, setStopLoading] = useState(false);
 
-  // Stops view state
-  const [selectedBusId, setSelectedBusId] = useState<string>("");
-  const [routeTab, setRouteTab] = useState<"morning" | "evening">("morning");
+  // Assign stop dialog (bus-level assignment)
+  const [assignDialogOpen, setAssignDialogOpen] = useState(false);
+  const [assignBusId, setAssignBusId] = useState<string>("");
+  const [assignStopId, setAssignStopId] = useState<string>("");
+  const [assignMorningTime, setAssignMorningTime] = useState("");
+  const [assignEveningTime, setAssignEveningTime] = useState("");
+  const [assignLoading, setAssignLoading] = useState(false);
+  const [assignStopPickerOpen, setAssignStopPickerOpen] = useState(false);
+  const [editingAssignmentId, setEditingAssignmentId] = useState<string | null>(null);
+
+  const [expandedBusId, setExpandedBusId] = useState<string | null>(null);
+
+  // Route dialog
+  const [routeDialogOpen, setRouteDialogOpen] = useState(false);
+  const [routeForm, setRouteForm] = useState<Omit<Route, "id">>(EMPTY_ROUTE);
+  const [editingRouteId, setEditingRouteId] = useState<string | null>(null);
+  const [routeLoading, setRouteLoading] = useState(false);
+  const [routeStopPickerOpen, setRouteStopPickerOpen] = useState(false);
 
   useEffect(() => {
     const u1 = subscribeBuses(setBuses);
     const u2 = subscribeStops(setStops);
-    const u3 = subscribeStaff(setStaff);
-    return () => { u1(); u2(); u3(); };
+    const u3 = subscribeBusStopAssignments(setAssignments);
+    const u4 = subscribeRoutes(setRoutes);
+    const u5 = subscribeStaff(setStaff);
+    return () => { u1(); u2(); u3(); u4(); u5(); };
   }, []);
-
-  useEffect(() => {
-    if (buses.length > 0 && !selectedBusId) setSelectedBusId(buses[0].id!);
-  }, [buses, selectedBusId]);
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -77,9 +101,22 @@ const Transport = () => {
   };
 
   const getBusStops = (busId: string, field: "morningOrder" | "eveningOrder") =>
-    stops
-      .filter((s) => s.busId === busId)
-      .map((s, i) => ({ ...s, [field]: s[field] ?? i }))
+    assignments
+      .filter((a) => a.busId === busId)
+      .map((a, i) => {
+        const stop = stops.find((s) => s.id === a.stopId);
+        return stop
+          ? {
+            ...stop,
+            morningTime: a.morningTime,
+            eveningTime: a.eveningTime,
+            busFee: stop.busFee,
+            morningOrder: a.morningOrder ?? i,
+            eveningOrder: a.eveningOrder ?? i,
+          }
+          : null;
+      })
+      .filter((s): s is BusStop => Boolean(s))
       .sort((a, b) => (a[field] as number) - (b[field] as number));
 
   // ── Bus handlers ────────────────────────────────────────────────────────────
@@ -120,16 +157,17 @@ const Transport = () => {
 
   // ── Stop handlers ───────────────────────────────────────────────────────────
 
-  const openAddStop = (busId?: string) => {
+  const openAddStop = () => {
     setEditingStopId(null);
-    const bus = buses.find((b) => b.id === busId);
-    const count = busId ? stops.filter((s) => s.busId === busId).length : 0;
     setStopForm({
       ...EMPTY_STOP,
-      busId: busId ?? "",
-      busNumber: bus?.busNumber ?? "",
-      morningOrder: count,
-      eveningOrder: count,
+      busId: "",
+      busNumber: "",
+      morningTime: "",
+      eveningTime: "",
+      morningOrder: 0,
+      eveningOrder: 0,
+      busFee: 0,
     });
     setStopDialogOpen(true);
   };
@@ -169,53 +207,234 @@ const Transport = () => {
     catch { toast.error("Failed to delete stop"); }
   };
 
-  const handleBusSelectForStop = (busId: string) => {
+  const openAssignStop = (busId: string) => {
+    setEditingAssignmentId(null);
+    setAssignBusId(busId);
+    setAssignStopId("");
+    setAssignMorningTime("");
+    setAssignEveningTime("");
+    setAssignStopPickerOpen(false);
+    setAssignDialogOpen(true);
+  };
+
+  const openEditAssignment = (assignment: BusStopAssignment) => {
+    setEditingAssignmentId(assignment.id!);
+    setAssignBusId(assignment.busId);
+    setAssignStopId(assignment.stopId);
+    setAssignMorningTime(assignment.morningTime || "");
+    setAssignEveningTime(assignment.eveningTime || "");
+    setAssignStopPickerOpen(false);
+    setAssignDialogOpen(true);
+  };
+
+  const handleUnassignStop = async (assignmentId: string) => {
+    if (!window.confirm("Remove this stop from bus?")) return;
+    try {
+      await deleteBusStopAssignment(assignmentId);
+      toast.success("Stop unassigned");
+    } catch {
+      toast.error("Failed to unassign stop");
+    }
+  };
+
+  const handleAssignStopToBus = async () => {
+    if (!assignBusId) { toast.error("Bus is required"); return; }
+    if (!assignStopId) { toast.error("Select a stop"); return; }
+
+    const bus = buses.find((b) => b.id === assignBusId);
+    if (!bus) { toast.error("Invalid bus selected"); return; }
+
+    const existingCount = assignments.filter((a) => a.busId === assignBusId).length;
+    const existingAssignment = assignments.find((a) => a.busId === assignBusId && a.stopId === assignStopId);
+
+    setAssignLoading(true);
+    try {
+      if (editingAssignmentId) {
+        await updateBusStopAssignment(editingAssignmentId, {
+          morningTime: assignMorningTime,
+          eveningTime: assignEveningTime,
+        });
+      } else if (existingAssignment?.id) {
+        await updateBusStopAssignment(existingAssignment.id, {
+          morningTime: assignMorningTime,
+          eveningTime: assignEveningTime,
+        });
+      } else {
+        await addBusStopAssignment({
+          busId: assignBusId,
+          busNumber: bus.busNumber,
+          stopId: assignStopId,
+          morningTime: assignMorningTime,
+          eveningTime: assignEveningTime,
+          morningOrder: existingCount,
+          eveningOrder: existingCount,
+        });
+      }
+      toast.success("Stop assigned to bus");
+      setEditingAssignmentId(null);
+      setAssignDialogOpen(false);
+    } catch {
+      toast.error("Failed to assign stop");
+    } finally {
+      setAssignLoading(false);
+    }
+  };
+
+  // ── Route handlers ──────────────────────────────────────────────────────────
+
+  const openAddRoute = () => {
+    setEditingRouteId(null);
+    setRouteForm(EMPTY_ROUTE);
+    setRouteDialogOpen(true);
+  };
+
+  const openEditRoute = (route: Route) => {
+    setEditingRouteId(route.id!);
+    setRouteForm({
+      busId: route.busId,
+      busNumber: route.busNumber,
+      routeName: route.routeName,
+      stopIds: route.stopIds,
+      uTurnStopIds: route.uTurnStopIds || [],
+      loopToStart: route.loopToStart || false,
+      departureTime: route.departureTime,
+      tripType: route.tripType,
+      isActive: route.isActive,
+    });
+    setRouteDialogOpen(true);
+  };
+
+  const handleSaveRoute = async () => {
+    if (!routeForm.busId.trim()) { toast.error("Bus is required"); return; }
+    if (!routeForm.routeName.trim()) { toast.error("Route name is required"); return; }
+    if (routeForm.stopIds.length === 0) { toast.error("Select at least one stop"); return; }
+    setRouteLoading(true);
+    try {
+      if (editingRouteId) {
+        await updateRoute(editingRouteId, routeForm);
+        toast.success("Route updated");
+      } else {
+        await addRoute(routeForm);
+        toast.success("Route created");
+      }
+      setRouteDialogOpen(false);
+    } catch { toast.error("Failed to save route"); }
+    finally { setRouteLoading(false); }
+  };
+
+  const handleDeleteRoute = async (id: string) => {
+    if (!window.confirm("Delete this route?")) return;
+    try { await deleteRoute(id); toast.success("Route deleted"); }
+    catch { toast.error("Failed to delete route"); }
+  };
+
+  const handleBusSelectForRoute = (busId: string) => {
     const bus = buses.find((b) => b.id === busId);
-    setStopForm((prev) => ({ ...prev, busId, busNumber: bus?.busNumber ?? "" }));
+    setRouteForm((prev) => ({ ...prev, busId, busNumber: bus?.busNumber ?? "" }));
   };
 
-  // ── Reorder ─────────────────────────────────────────────────────────────────
+  const getRouteAssignableStops = () => (
+    assignments
+      .filter((a) => a.busId === routeForm.busId)
+      .sort((a, b) => (a.morningOrder ?? 0) - (b.morningOrder ?? 0))
+      .map((assignment) => {
+        const stop = stops.find((s) => s.id === assignment.stopId);
+        return stop
+          ? {
+            stop,
+            assignment,
+          }
+          : null;
+      })
+      .filter((entry): entry is { stop: BusStop; assignment: BusStopAssignment } => Boolean(entry))
+  );
 
-  const moveStop = async (
-    sorted: BusStop[],
-    index: number,
-    direction: "up" | "down",
-    field: "morningOrder" | "eveningOrder",
-  ) => {
-    const targetIndex = direction === "up" ? index - 1 : index + 1;
-    if (targetIndex < 0 || targetIndex >= sorted.length) return;
-    const a = sorted[index];
-    const b = sorted[targetIndex];
-    const oA = a[field] ?? index;
-    const oB = b[field] ?? targetIndex;
-    setStops((prev) =>
-      prev.map((s) => {
-        if (s.id === a.id) return { ...s, [field]: oB };
-        if (s.id === b.id) return { ...s, [field]: oA };
-        return s;
-      }),
-    );
+  const addStopToRoute = (stopId: string) => {
+    setRouteForm((prev) => {
+      if (prev.stopIds.includes(stopId)) return prev;
+      return { ...prev, stopIds: [...prev.stopIds, stopId] };
+    });
+  };
+
+  const removeStopFromRoute = (index: number) => {
+    setRouteForm((prev) => ({
+      ...prev,
+      stopIds: prev.stopIds.filter((_, i) => i !== index),
+      uTurnStopIds: (prev.uTurnStopIds || []).filter((id) => id !== prev.stopIds[index]),
+    }));
+  };
+
+  const moveRouteStop = (index: number, direction: "up" | "down") => {
+    setRouteForm((prev) => {
+      const target = direction === "up" ? index - 1 : index + 1;
+      if (target < 0 || target >= prev.stopIds.length) return prev;
+      const next = [...prev.stopIds];
+      [next[index], next[target]] = [next[target], next[index]];
+      return { ...prev, stopIds: next };
+    });
+  };
+
+  const addUTurnAfter = (index: number) => {
+    setRouteForm((prev) => {
+      const stopId = prev.stopIds[index];
+      if (!stopId) return prev;
+      const set = new Set(prev.uTurnStopIds || []);
+      if (set.has(stopId)) set.delete(stopId);
+      else set.add(stopId);
+      return { ...prev, uTurnStopIds: Array.from(set) };
+    });
+  };
+
+  const isUTurnIndex = (index: number) => {
+    const current = routeForm.stopIds[index];
+    return !!current && (routeForm.uTurnStopIds || []).includes(current);
+  };
+
+  const handleMoveRouteStop = async (stopId: string, lat: number, lng: number) => {
+    const previousStop = stops.find((s) => s.id === stopId);
+    if (!previousStop) return;
+
+    // Optimistic update so route redraws immediately as marker is moved.
+    setStops((prev) => prev.map((s) => (s.id === stopId ? { ...s, lat, lng } : s)));
     try {
-      await Promise.all([
-        updateStop(a.id!, { [field]: oB }),
-        updateStop(b.id!, { [field]: oA }),
-      ]);
-    } catch { toast.error("Failed to reorder stops"); }
+      await updateStop(stopId, { lat, lng });
+    } catch {
+      // Revert local position if DB update fails.
+      setStops((prev) => prev.map((s) => (
+        s.id === stopId ? { ...s, lat: previousStop.lat, lng: previousStop.lng } : s
+      )));
+      toast.error("Failed to update stop location");
+    }
   };
 
-  const syncEveningToMorning = async (busId: string) => {
-    const morningStops = getBusStops(busId, "morningOrder");
-    setStops((prev) =>
-      prev.map((s) => {
-        const ms = morningStops.find((m) => m.id === s.id);
-        return ms ? { ...s, eveningOrder: ms.morningOrder ?? 0 } : s;
-      }),
-    );
-    try {
-      await Promise.all(morningStops.map((s, i) => updateStop(s.id!, { eveningOrder: s.morningOrder ?? i })));
-      toast.success("Evening route synced to morning order");
-    } catch { toast.error("Failed to sync routes"); }
-  };
+  const getComparisonRoutesForMap = (): Array<{ stops: RouteStop[]; uTurnStopIds?: string[]; loopToStart?: boolean }> => (
+    routes
+      .filter((r) => r.id !== editingRouteId)
+      .map((r) => ({
+        stops: r.stopIds
+          .map((stopId, idx) => {
+            const s = stops.find((stop) => stop.id === stopId);
+            if (!s) return null;
+            const assignment = assignments.find((a) => a.busId === r.busId && a.stopId === s.id);
+            return {
+              id: `${r.id}-${s.id}-${idx}`,
+              name: s.name,
+              lat: s.lat,
+              lng: s.lng,
+              time: r.tripType === "morning"
+                ? (assignment?.morningTime || "--:--")
+                : r.tripType === "evening"
+                  ? (assignment?.eveningTime || "--:--")
+                  : (assignment?.morningTime || assignment?.eveningTime || "--:--"),
+              isUTurn: (r.uTurnStopIds || []).includes(stopId),
+            } as RouteStop;
+          })
+          .filter((s): s is RouteStop => Boolean(s)),
+        uTurnStopIds: r.uTurnStopIds || [],
+        loopToStart: r.loopToStart || false,
+      }))
+      .filter((route) => route.stops.length >= 2)
+  );
 
   // ── Stat cards ──────────────────────────────────────────────────────────────
 
@@ -366,29 +585,96 @@ const Transport = () => {
               <tbody>
                 {buses.map((bus) => {
                   const driver = getAssignedDriver(bus);
-                  const busStops = stops.filter((s) => s.busId === bus.id);
+                  const busStops = getBusStops(bus.id!, "morningOrder");
+                  const busAssignments = assignments
+                    .filter((a) => a.busId === bus.id)
+                    .sort((a, b) => (a.morningOrder ?? 0) - (b.morningOrder ?? 0));
                   return (
-                    <tr key={bus.id} className="border-b last:border-0 hover:bg-muted/40">
-                      <td className="py-2 px-3 font-medium">{bus.busNumber}</td>
-                      <td className="py-2 px-3">{bus.capacity}</td>
-                      <td className="py-2 px-3">
-                        {driver ? driver.name : <span className="text-muted-foreground italic text-xs">Unassigned</span>}
-                      </td>
-                      <td className="py-2 px-3">{busStops.length}</td>
-                      <td className="py-2 px-3">
-                        <Badge variant={bus.isActive ? "default" : "secondary"}>
-                          {bus.isActive ? "Active" : "Inactive"}
-                        </Badge>
-                      </td>
-                      <td className="py-2 px-3 text-right">
-                        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEditBus(bus)}>
-                          <Pencil className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button variant="ghost" size="icon" className="h-7 w-7 text-red-500 hover:text-red-600" onClick={() => handleDeleteBus(bus.id!)}>
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </td>
-                    </tr>
+                    <Fragment key={bus.id}>
+                      <tr key={bus.id} className="border-b hover:bg-muted/40">
+                        <td className="py-2 px-3 font-medium">{bus.busNumber}</td>
+                        <td className="py-2 px-3">{bus.capacity}</td>
+                        <td className="py-2 px-3">
+                          {driver ? driver.name : <span className="text-muted-foreground italic text-xs">Unassigned</span>}
+                        </td>
+                        <td className="py-2 px-3">
+                          <div className="space-y-1">
+                            <div className="font-medium">{busStops.length}</div>
+                            {busStops.slice(0, 2).map((stop, idx) => (
+                              <div key={`${stop.id}-${idx}`} className="text-[11px] text-muted-foreground">
+                                [{idx + 1}] {stop.name} - {stop.morningTime || "--:--"}
+                              </div>
+                            ))}
+                            {busStops.length > 2 && (
+                              <div className="text-[11px] text-muted-foreground">+{busStops.length - 2} more</div>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-2 px-3">
+                          <Badge variant={bus.isActive ? "default" : "secondary"}>
+                            {bus.isActive ? "Active" : "Inactive"}
+                          </Badge>
+                        </td>
+                        <td className="py-2 px-3 text-right whitespace-nowrap">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-8 mr-1"
+                            onClick={() => setExpandedBusId(expandedBusId === bus.id ? null : bus.id!)}
+                          >
+                            {expandedBusId === bus.id ? "Hide Stops" : "View Stops"}
+                          </Button>
+                          <Button variant="outline" size="sm" className="h-8 mr-1" onClick={() => openAssignStop(bus.id!)}>
+                            <Plus className="h-3.5 w-3.5 mr-1" /> Assign Stop
+                          </Button>
+                          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEditBus(bus)}>
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button variant="ghost" size="icon" className="h-7 w-7 text-red-500 hover:text-red-600" onClick={() => handleDeleteBus(bus.id!)}>
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </td>
+                      </tr>
+                      {expandedBusId === bus.id && (
+                        <tr className="border-b bg-muted/20">
+                          <td colSpan={6} className="px-3 py-3">
+                            {busAssignments.length === 0 ? (
+                              <div className="text-xs text-muted-foreground italic">No stops assigned yet.</div>
+                            ) : (
+                              <div className="space-y-2">
+                                {busAssignments.map((assignment, idx) => {
+                                  const stop = stops.find((s) => s.id === assignment.stopId);
+                                  if (!stop) return null;
+                                  return (
+                                    <div key={assignment.id} className="flex items-center justify-between rounded-md border bg-background px-3 py-2">
+                                      <div className="text-xs">
+                                        <div className="font-medium">[{idx + 1}] {stop.name}</div>
+                                        <div className="text-muted-foreground mt-0.5">
+                                          🌅 {assignment.morningTime || "--:--"} · 🌇 {assignment.eveningTime || "--:--"} · ₹{stop.busFee || 0}
+                                        </div>
+                                      </div>
+                                      <div className="flex gap-1">
+                                        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEditAssignment(assignment)}>
+                                          <Pencil className="h-3.5 w-3.5" />
+                                        </Button>
+                                        <Button
+                                          variant="ghost"
+                                          size="icon"
+                                          className="h-7 w-7 text-red-500 hover:text-red-600"
+                                          onClick={() => handleUnassignStop(assignment.id!)}
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5" />
+                                        </Button>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -402,146 +688,153 @@ const Transport = () => {
   // ── View: Stops ─────────────────────────────────────────────────────────────
 
   const renderStops = () => {
-    const morningStops = selectedBusId ? getBusStops(selectedBusId, "morningOrder") : [];
-    const eveningStops = selectedBusId ? getBusStops(selectedBusId, "eveningOrder") : [];
-    const busForStops = buses.find((b) => b.id === selectedBusId);
-
-    const StopRow = ({
-      stop, index, total, onUp, onDown,
-    }: {
-      stop: BusStop; index: number; total: number;
-      onUp: () => void; onDown: () => void;
-    }) => (
-      <div className="flex items-center gap-3 p-3 rounded-lg border bg-background hover:bg-muted/30 transition-colors">
-        <div className="flex flex-col gap-0.5 shrink-0">
-          <Button variant="ghost" size="icon" className="h-5 w-5" disabled={index === 0} onClick={onUp}>
-            <ChevronUp className="h-3.5 w-3.5" />
-          </Button>
-          <Button variant="ghost" size="icon" className="h-5 w-5" disabled={index === total - 1} onClick={onDown}>
-            <ChevronDown className="h-3.5 w-3.5" />
-          </Button>
-        </div>
-        <span className="h-6 w-6 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-xs font-bold shrink-0">
-          {index + 1}
-        </span>
-        <div className="flex-1 min-w-0">
-          <div className="font-medium text-sm">{stop.name}</div>
-          {stop.landmark && <div className="text-xs text-muted-foreground">{stop.landmark}</div>}
-        </div>
-        <div className="flex items-center gap-2 text-xs text-muted-foreground shrink-0">
-          {stop.morningTime && routeTab === "morning" && (
-            <span className="flex items-center gap-0.5"><Clock className="h-3 w-3" /> {stop.morningTime}</span>
-          )}
-          {stop.eveningTime && routeTab === "evening" && (
-            <span className="flex items-center gap-0.5"><Clock className="h-3 w-3" /> {stop.eveningTime}</span>
-          )}
-        </div>
-        <div className="flex gap-1 shrink-0">
-          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEditStop(stop)}>
-            <Pencil className="h-3.5 w-3.5" />
-          </Button>
-          <Button variant="ghost" size="icon" className="h-7 w-7 text-red-500 hover:text-red-600" onClick={() => handleDeleteStop(stop.id!)}>
-            <Trash2 className="h-3.5 w-3.5" />
-          </Button>
-        </div>
-      </div>
-    );
+    const getAssignedBusNames = (stopId: string) => {
+      const linked = assignments.filter((a) => a.stopId === stopId);
+      if (linked.length === 0) return ["Unassigned"];
+      return linked.map((a) => a.busNumber);
+    };
 
     return (
       <div className="space-y-4">
-        {buses.length > 0 && (
-          <div className="flex gap-2 flex-wrap">
-            {buses.map((bus) => (
-              <Button
-                key={bus.id} size="sm"
-                variant={selectedBusId === bus.id ? "default" : "outline"}
-                onClick={() => setSelectedBusId(bus.id!)}
-              >
-                <Bus className="h-3.5 w-3.5 mr-1.5" />{bus.busNumber}
-              </Button>
-            ))}
-          </div>
-        )}
+        <Card className="border-0 shadow-sm">
+          <CardHeader className="pb-3 flex flex-row items-center justify-between">
+            <CardTitle className="text-base font-semibold flex items-center gap-2">
+              <MapPin className="h-4 w-4 text-emerald-500" />
+              Master Stops
+            </CardTitle>
+            <Button size="sm" onClick={openAddStop}>
+              <Plus className="h-4 w-4 mr-1" /> Add Stop
+            </Button>
+          </CardHeader>
+          <CardContent>
+            {stops.length === 0 ? (
+              <div className="text-center py-10 text-muted-foreground text-sm">
+                No stops created yet. Add your first stop.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {stops.map((stop) => (
+                  <div key={stop.id} className="flex items-center gap-3 p-3 rounded-lg border bg-background hover:bg-muted/30 transition-colors">
+                    <div className="flex-1 min-w-0">
+                      <div className="font-medium text-sm">{stop.name}</div>
+                      {stop.landmark && <div className="text-xs text-muted-foreground">{stop.landmark}</div>}
+                    </div>
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {getAssignedBusNames(stop.id!).slice(0, 2).map((busName) => (
+                        <Badge key={`${stop.id}-${busName}`} variant={busName === "Unassigned" ? "secondary" : "default"} className="text-xs">
+                          {busName}
+                        </Badge>
+                      ))}
+                      {getAssignedBusNames(stop.id!).length > 2 && (
+                        <Badge variant="outline" className="text-xs">+{getAssignedBusNames(stop.id!).length - 2}</Badge>
+                      )}
+                    </div>
+                    <div className="flex gap-1 shrink-0">
+                      <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEditStop(stop)}>
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button variant="ghost" size="icon" className="h-7 w-7 text-red-500 hover:text-red-600" onClick={() => handleDeleteStop(stop.id!)}>
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    );
+  };
 
-        {buses.length === 0 ? (
+  // ── View: Routes ────────────────────────────────────────────────────────────
+
+  const renderRoutes = () => {
+    const busBusRoutes = (busId: string) => routes.filter((r) => r.busId === busId);
+    const getStopTimeForTrip = (route: Route, stop: BusStop) => {
+      const assignment = assignments.find((a) => a.busId === route.busId && a.stopId === stop.id);
+      if (!assignment) return "--:--";
+      if (route.tripType === "morning") return assignment.morningTime || "--:--";
+      if (route.tripType === "evening") return assignment.eveningTime || "--:--";
+      return assignment.morningTime || assignment.eveningTime || "--:--";
+    };
+
+    return (
+      <div className="space-y-4">
+        {routes.length === 0 ? (
           <Card className="border-0 shadow-sm">
             <CardContent className="flex flex-col items-center justify-center py-16 text-center">
-              <MapPin className="h-12 w-12 text-emerald-200 mb-3" />
-              <p className="font-medium">No buses available</p>
-              <p className="text-sm text-muted-foreground mt-1">
-                Add buses via{" "}
-                <button className="text-primary underline-offset-2 hover:underline" onClick={() => setView("buses")}>
-                  Manage Buses
-                </button>{" "}
-                first.
-              </p>
+              <Route className="h-12 w-12 text-violet-200 mb-3" />
+              <p className="font-medium">No routes created yet</p>
+              <p className="text-sm text-muted-foreground mt-1">Click <strong>Add Route</strong> to create a new bus route.</p>
             </CardContent>
           </Card>
         ) : (
-          <Card className="border-0 shadow-sm">
-            <CardHeader className="pb-3 flex flex-row items-center justify-between">
-              <CardTitle className="text-base font-semibold flex items-center gap-2">
-                <MapPin className="h-4 w-4 text-emerald-500" />
-                Stops — {busForStops?.busNumber ?? ""}
-              </CardTitle>
-              <Button size="sm" onClick={() => openAddStop(selectedBusId)}>
-                <Plus className="h-4 w-4 mr-1" /> Add Stop
-              </Button>
-            </CardHeader>
-            <CardContent>
-              <Tabs value={routeTab} onValueChange={(v) => setRouteTab(v as "morning" | "evening")}>
-                <TabsList>
-                  <TabsTrigger value="morning">🌅 Morning Route</TabsTrigger>
-                  <TabsTrigger value="evening">🌇 Evening Route</TabsTrigger>
-                </TabsList>
-
-                <TabsContent value="morning" className="mt-4">
-                  {morningStops.length === 0 ? (
-                    <div className="text-center py-10 text-muted-foreground text-sm">
-                      No stops yet — click <strong>Add Stop</strong> to begin.
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {morningStops.map((stop, i) => (
-                        <StopRow
-                          key={stop.id} stop={stop} index={i} total={morningStops.length}
-                          onUp={() => moveStop(morningStops, i, "up", "morningOrder")}
-                          onDown={() => moveStop(morningStops, i, "down", "morningOrder")}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </TabsContent>
-
-                <TabsContent value="evening" className="mt-4">
-                  <div className="flex justify-end mb-3">
-                    <Button
-                      variant="outline" size="sm" className="text-xs gap-1.5"
-                      onClick={() => syncEveningToMorning(selectedBusId)}
-                    >
-                      <Copy className="h-3.5 w-3.5" /> Same as Morning Order
-                    </Button>
-                  </div>
-                  {eveningStops.length === 0 ? (
-                    <div className="text-center py-10 text-muted-foreground text-sm">
-                      No stops yet — click <strong>Add Stop</strong> or use <strong>Same as Morning Order</strong>.
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {eveningStops.map((stop, i) => (
-                        <StopRow
-                          key={stop.id} stop={stop} index={i} total={eveningStops.length}
-                          onUp={() => moveStop(eveningStops, i, "up", "eveningOrder")}
-                          onDown={() => moveStop(eveningStops, i, "down", "eveningOrder")}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </TabsContent>
-              </Tabs>
-            </CardContent>
-          </Card>
+          <div className="grid gap-4">
+            {buses.map((bus) => {
+              const busRoutes = busBusRoutes(bus.id!);
+              if (busRoutes.length === 0) return null;
+              return (
+                <Card key={bus.id} className="border-0 shadow-sm">
+                  <CardHeader className="pb-3 flex flex-row items-center justify-between">
+                    <CardTitle className="text-base font-semibold flex items-center gap-2">
+                      <Bus className="h-4 w-4 text-blue-500" />
+                      {bus.busNumber}
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-2">
+                    {busRoutes.map((route) => {
+                      const routeStops = route.stopIds
+                        .map((stopId) => stops.find((s) => s.id === stopId))
+                        .filter((s): s is BusStop => Boolean(s));
+                      return (
+                        <div key={route.id} className="flex items-start gap-3 p-3 bg-slate-50 rounded-lg border border-slate-100">
+                          <div className="flex-1">
+                            <div className="flex items-center gap-2">
+                              <p className="font-semibold text-sm">{route.routeName}</p>
+                              <Badge variant={route.tripType === "morning" ? "default" : route.tripType === "evening" ? "secondary" : "outline"} className="text-xs capitalize">
+                                {route.tripType}
+                              </Badge>
+                              <Badge variant={route.isActive ? "default" : "outline"} className="text-xs">
+                                {route.isActive ? "Active" : "Inactive"}
+                              </Badge>
+                            </div>
+                            <p className="text-xs text-slate-500 mt-1 flex items-center gap-1">
+                              <Clock className="h-3 w-3" /> Departs at {route.departureTime}
+                            </p>
+                            <p className="text-xs text-slate-600 mt-2">
+                              <strong>{routeStops.length}</strong> stop{routeStops.length !== 1 ? "s" : ""}
+                            </p>
+                            {routeStops.length > 0 && (
+                              <div className="mt-2 space-y-1">
+                                {routeStops.map((stop, idx) => (
+                                  <div key={stop.id} className="text-xs text-slate-600 ml-2">
+                                    <span className="font-semibold">[{idx + 1}]</span> {stop.name} - {getStopTimeForTrip(route, stop)}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                          <div className="flex gap-1 shrink-0">
+                            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEditRoute(route)}>
+                              <Pencil className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button variant="ghost" size="icon" className="h-7 w-7 text-red-500 hover:text-red-600" onClick={() => handleDeleteRoute(route.id!)}>
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
         )}
+        <Button onClick={openAddRoute} className="gap-2 w-full sm:w-auto">
+          <Plus className="h-4 w-4" /> Add Route
+        </Button>
       </div>
     );
   };
@@ -561,6 +854,7 @@ const Transport = () => {
           { key: "dashboard", label: "Dashboard",     icon: LayoutDashboard },
           { key: "buses",     label: "Manage Buses",  icon: Bus },
           { key: "stops",     label: "Manage Stops",  icon: MapPin },
+          { key: "routes",    label: "Manage Routes", icon: Route },
         ].map(({ key, label, icon: Icon }) => (
           <button
             key={key}
@@ -581,6 +875,7 @@ const Transport = () => {
       {view === "dashboard" && renderDashboard()}
       {view === "buses"     && renderBuses()}
       {view === "stops"     && renderStops()}
+      {view === "routes"    && renderRoutes()}
 
       {/* ── Bus Dialog ── */}
       <Dialog open={busDialogOpen} onOpenChange={setBusDialogOpen}>
@@ -681,60 +976,313 @@ const Transport = () => {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-1">
+              <Label>Landmark <span className="text-muted-foreground font-normal">(optional)</span></Label>
+              <Input
+                value={stopForm.landmark}
+                onChange={(e) => setStopForm((p) => ({ ...p, landmark: e.target.value }))}
+                placeholder="Near landmark"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="flex items-center gap-1">
+                <span className="text-emerald-600 font-semibold text-sm">₹</span> Bus Fee (per year)
+              </Label>
+              <Input
+                type="number"
+                min={0}
+                value={stopForm.busFee || ""}
+                onChange={(e) => setStopForm((p) => ({ ...p, busFee: Number(e.target.value) || 0 }))}
+                placeholder="e.g. 800"
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Assign bus times from <strong>Manage Buses</strong> using Assign Stop.
+            </p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setStopDialogOpen(false)}>Cancel</Button>
+            <Button onClick={handleSaveStop} disabled={stopLoading}>{stopLoading ? "Saving…" : "Save Stop"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Assign Stop Dialog ── */}
+      <Dialog open={assignDialogOpen} onOpenChange={setAssignDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{editingAssignmentId ? "Edit Assigned Stop" : "Assign Stop To Bus"}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-1">
+              <Label>Bus</Label>
+              <Select value={assignBusId} onValueChange={setAssignBusId} disabled={Boolean(editingAssignmentId)}>
+                <SelectTrigger><SelectValue placeholder="Select bus" /></SelectTrigger>
+                <SelectContent>
+                  {buses.map((b) => (
+                    <SelectItem key={b.id} value={b.id!}>{b.busNumber}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1">
+              <Label>Stop (type to filter)</Label>
+              <Popover open={assignStopPickerOpen} onOpenChange={setAssignStopPickerOpen}>
+                <PopoverTrigger asChild>
+                  <Button
+                    variant="outline"
+                    role="combobox"
+                    aria-expanded={assignStopPickerOpen}
+                    disabled={Boolean(editingAssignmentId)}
+                    className="w-full justify-between"
+                  >
+                    {assignStopId
+                      ? stops.find((s) => s.id === assignStopId)?.name
+                      : "Select stop"}
+                    <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0">
+                  <Command>
+                    <CommandInput placeholder="Search stop name..." />
+                    <CommandList>
+                      <CommandEmpty>No stop found.</CommandEmpty>
+                      <CommandGroup>
+                        {stops.map((stop) => (
+                          <CommandItem
+                            key={stop.id}
+                            value={`${stop.name} ${stop.landmark || ""}`}
+                            onSelect={() => {
+                              setAssignStopId(stop.id!);
+                              setAssignStopPickerOpen(false);
+                            }}
+                          >
+                            <Check className={cn("mr-2 h-4 w-4", assignStopId === stop.id ? "opacity-100" : "opacity-0")} />
+                            <div className="flex flex-col">
+                              <span>{stop.name}</span>
+                              <span className="text-[11px] text-muted-foreground">
+                                Assigned buses: {assignments.filter((a) => a.stopId === stop.id).length}
+                              </span>
+                            </div>
+                          </CommandItem>
+                        ))}
+                      </CommandGroup>
+                    </CommandList>
+                  </Command>
+                </PopoverContent>
+              </Popover>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="flex items-center gap-1">
                   <Clock className="h-3.5 w-3.5 text-amber-500" /> Morning Pickup
                 </Label>
-                <Input
-                  type="time" value={stopForm.morningTime}
-                  onChange={(e) => setStopForm((p) => ({ ...p, morningTime: e.target.value }))}
-                />
+                <Input type="time" value={assignMorningTime} onChange={(e) => setAssignMorningTime(e.target.value)} />
               </div>
               <div className="space-y-1">
                 <Label className="flex items-center gap-1">
                   <Clock className="h-3.5 w-3.5 text-indigo-500" /> Evening Drop
                 </Label>
-                <Input
-                  type="time" value={stopForm.eveningTime}
-                  onChange={(e) => setStopForm((p) => ({ ...p, eveningTime: e.target.value }))}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label>Landmark <span className="text-muted-foreground font-normal">(optional)</span></Label>
-                <Input
-                  value={stopForm.landmark}
-                  onChange={(e) => setStopForm((p) => ({ ...p, landmark: e.target.value }))}
-                  placeholder="Near landmark"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label>Assign Bus</Label>
-                <Select value={stopForm.busId} onValueChange={handleBusSelectForStop}>
-                  <SelectTrigger><SelectValue placeholder="Select bus" /></SelectTrigger>
-                  <SelectContent>
-                    {buses.map((b) => (
-                      <SelectItem key={b.id} value={b.id!}>{b.busNumber}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label className="flex items-center gap-1">
-                  <span className="text-emerald-600 font-semibold text-sm">₹</span> Bus Fee (per year)
-                </Label>
-                <Input
-                  type="number" min={0}
-                  value={stopForm.busFee || ""}
-                  onChange={(e) => setStopForm((p) => ({ ...p, busFee: Number(e.target.value) || 0 }))}
-                  placeholder="e.g. 800"
-                />
+                <Input type="time" value={assignEveningTime} onChange={(e) => setAssignEveningTime(e.target.value)} />
               </div>
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setStopDialogOpen(false)}>Cancel</Button>
-            <Button onClick={handleSaveStop} disabled={stopLoading}>{stopLoading ? "Saving…" : "Save Stop"}</Button>
+            <Button variant="outline" onClick={() => setAssignDialogOpen(false)}>Cancel</Button>
+            <Button onClick={handleAssignStopToBus} disabled={assignLoading}>{assignLoading ? "Saving..." : (editingAssignmentId ? "Update" : "Assign")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Route Dialog ── */}
+      <Dialog open={routeDialogOpen} onOpenChange={setRouteDialogOpen}>
+        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{editingRouteId ? "Edit Route" : "Add Route"}</DialogTitle>
+          </DialogHeader>
+          <div className="grid gap-4 py-2">
+            <div className="space-y-1">
+              <Label>Bus *</Label>
+              <Select value={routeForm.busId} onValueChange={handleBusSelectForRoute}>
+                <SelectTrigger><SelectValue placeholder="Select bus" /></SelectTrigger>
+                <SelectContent>
+                  {buses.map((b) => (
+                    <SelectItem key={b.id} value={b.id!}>{b.busNumber}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label>Route Name *</Label>
+              <Input
+                value={routeForm.routeName}
+                onChange={(e) => setRouteForm((p) => ({ ...p, routeName: e.target.value }))}
+                placeholder="e.g. Morning Route, Evening Trip 1"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>Trip Type *</Label>
+              <Select value={routeForm.tripType} onValueChange={(val) => setRouteForm((p) => ({ ...p, tripType: val as "morning" | "evening" | "custom" }))}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="morning">Morning</SelectItem>
+                  <SelectItem value="evening">Evening</SelectItem>
+                  <SelectItem value="custom">Custom</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label>Departure Time *</Label>
+              <Input
+                type="time"
+                value={routeForm.departureTime}
+                onChange={(e) => setRouteForm((p) => ({ ...p, departureTime: e.target.value }))}
+              />
+            </div>
+
+            <div className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                id="loop-to-start"
+                checked={Boolean(routeForm.loopToStart)}
+                onChange={(e) => setRouteForm((p) => ({ ...p, loopToStart: e.target.checked }))}
+              />
+              <Label htmlFor="loop-to-start" className="cursor-pointer font-normal">
+                Return to starting stop
+              </Label>
+            </div>
+            <div className="space-y-1">
+              <Label>Available Stops</Label>
+              <Popover open={routeStopPickerOpen} onOpenChange={setRouteStopPickerOpen}>
+                <PopoverTrigger asChild>
+                  <Button
+                    variant="outline"
+                    role="combobox"
+                    aria-expanded={routeStopPickerOpen}
+                    disabled={!routeForm.busId}
+                    className="w-full justify-between"
+                  >
+                    {routeForm.busId ? "Type and add stop" : "Select bus first"}
+                    <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0">
+                  <Command>
+                    <CommandInput placeholder="Search stop name..." />
+                    <CommandList>
+                      <CommandEmpty>No stop found.</CommandEmpty>
+                      <CommandGroup>
+                        {getRouteAssignableStops().map(({ stop, assignment }) => (
+                          <CommandItem
+                            key={stop.id}
+                            value={`${stop.name} ${stop.landmark || ""}`}
+                            onSelect={() => {
+                              addStopToRoute(stop.id!);
+                              setRouteStopPickerOpen(false);
+                            }}
+                          >
+                            <div className="flex flex-col">
+                              <span>{stop.name}</span>
+                              <span className="text-[11px] text-muted-foreground">
+                                🌅 {assignment.morningTime || "--:--"} · 🌇 {assignment.eveningTime || "--:--"}
+                              </span>
+                            </div>
+                          </CommandItem>
+                        ))}
+                      </CommandGroup>
+                    </CommandList>
+                  </Command>
+                </PopoverContent>
+              </Popover>
+              <p className="text-[11px] text-muted-foreground">Search by typing letters, then select to add.</p>
+            </div>
+
+            <div className="space-y-1">
+              <Label>Selected Route Sequence * ({routeForm.stopIds.length})</Label>
+              <div className="space-y-1 max-h-44 overflow-y-auto border rounded p-2">
+                {routeForm.stopIds.length === 0 && (
+                  <p className="text-xs text-muted-foreground">Add stops from above. Use U-turn toggle without duplicating stops.</p>
+                )}
+                {routeForm.stopIds.map((stopId, idx) => {
+                  const stop = stops.find((s) => s.id === stopId);
+                  const assignment = assignments.find((a) => a.busId === routeForm.busId && a.stopId === stopId);
+                  if (!stop) return null;
+                  return (
+                    <div key={`${stopId}-${idx}`} className="group flex items-center justify-between rounded border bg-background px-2 py-1.5">
+                      <div className="text-xs">
+                        <span className="font-semibold">[{idx + 1}]</span> {stop.name}
+                        {isUTurnIndex(idx) && (
+                          <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">U-TURN</span>
+                        )}
+                        <span className="ml-2 text-muted-foreground">
+                          {routeForm.tripType === "morning"
+                            ? (assignment?.morningTime || "--:--")
+                            : routeForm.tripType === "evening"
+                              ? (assignment?.eveningTime || "--:--")
+                              : (assignment?.morningTime || assignment?.eveningTime || "--:--")}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 opacity-90 group-hover:opacity-100">
+                        <Button size="icon" variant="ghost" className="h-6 w-6" disabled={idx === 0} onClick={() => moveRouteStop(idx, "up")}>↑</Button>
+                        <Button size="icon" variant="ghost" className="h-6 w-6" disabled={idx === routeForm.stopIds.length - 1} onClick={() => moveRouteStop(idx, "down")}>↓</Button>
+                        <Button size="sm" variant="outline" className="h-6 text-[10px]" onClick={() => addUTurnAfter(idx)}>{isUTurnIndex(idx) ? "U-turn Off" : "U-turn"}</Button>
+                        <Button size="icon" variant="ghost" className="h-6 w-6 text-red-500" onClick={() => removeStopFromRoute(idx)}>×</Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Route map visualization */}
+            {routeForm.stopIds.length > 0 && (
+              <div className="space-y-1">
+                <Label>Route Path</Label>
+                <RouteMap
+                  stops={routeForm.stopIds
+                    .map((stopId, idx) => {
+                      const s = stops.find((stop) => stop.id === stopId);
+                      if (!s) return null;
+                      const assignment = assignments.find((a) => a.busId === routeForm.busId && a.stopId === s.id);
+                      return {
+                        id: s.id!,
+                        name: s.name,
+                        lat: s.lat,
+                        lng: s.lng,
+                        time: routeForm.tripType === "morning"
+                          ? (assignment?.morningTime || "--:--")
+                          : routeForm.tripType === "evening"
+                            ? (assignment?.eveningTime || "--:--")
+                            : (assignment?.morningTime || assignment?.eveningTime || "--:--"),
+                        isUTurn: routeForm.stopIds[idx - 1] === stopId || routeForm.stopIds[idx + 1] === stopId,
+                      } as RouteStop;
+                    })
+                    .filter((s): s is RouteStop => Boolean(s))
+                  }
+                  uTurnStopIds={routeForm.uTurnStopIds || []}
+                  loopToStart={Boolean(routeForm.loopToStart)}
+                  compareWithRoutes={getComparisonRoutesForMap()}
+                  editable
+                  onStopMove={handleMoveRouteStop}
+                />
+              </div>
+            )}
+
+            <div className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                id="active"
+                checked={routeForm.isActive}
+                onChange={(e) => setRouteForm((p) => ({ ...p, isActive: e.target.checked }))}
+              />
+              <Label htmlFor="active" className="cursor-pointer font-normal">Active</Label>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRouteDialogOpen(false)}>Cancel</Button>
+            <Button onClick={handleSaveRoute} disabled={routeLoading}>{routeLoading ? "Saving…" : "Save Route"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

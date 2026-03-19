@@ -35,6 +35,13 @@ const facultyItems = [
   { title: "Support Staff", url: "/faculty/staff", icon: HeartHandshake, desc: "Aunty, helpers & support", color: "bg-violet-100 text-violet-600" },
 ];
 
+const transportItems = [
+  { title: "Dashboard", url: "/transport?tab=dashboard", icon: LayoutDashboard, desc: "Transport overview and stats", color: "bg-blue-100 text-blue-600" },
+  { title: "Buses", url: "/transport?tab=buses", icon: Bus, desc: "Add & manage buses", color: "bg-amber-100 text-amber-600" },
+  { title: "Stops", url: "/transport?tab=stops", icon: Send, desc: "Create & assign stops", color: "bg-emerald-100 text-emerald-600" },
+  { title: "Routes", url: "/transport?tab=routes", icon: Car, desc: "Create & manage routes per bus", color: "bg-violet-100 text-violet-600" },
+];
+
 const stockItems = [
   { title: "Dashboard", url: "/stock?tab=dashboard", icon: LayoutDashboard, desc: "Stock overview and alerts", color: "bg-amber-100 text-amber-600" },
   { title: "Create Stock", url: "/stock?tab=create", icon: PackagePlus, desc: "Create new inventory items", color: "bg-pink-100 text-pink-600" },
@@ -72,6 +79,7 @@ export function TopNav() {
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const isStudentActive = studentItems.some((i) => location.pathname === i.url);
   const isFacultyActive = facultyItems.some((i) => location.pathname === i.url) || location.pathname === "/faculty";
+  const isTransportActive = transportItems.some((i) => location.pathname === i.url) || location.pathname === "/transport";
   const isStockActive = location.pathname === "/stock";
 
   const handleLogout = () => {
@@ -186,20 +194,37 @@ export function TopNav() {
           </NavigationMenuList>
         </NavigationMenu>
 
-        {/* Transport direct link */}
-        <NavLink
-          to="/transport"
-          className={({ isActive }) =>
-            cn(
-              "flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-all",
-              isActive ? "text-pink-600 bg-pink-50" : "text-slate-500 hover:text-slate-800 hover:bg-slate-50"
-            )
-          }
-        >
-          <Bus className="h-4 w-4" />
-          Transport
-        </NavLink>
+        {/* Transport megamenu */}
+        <NavigationMenu>
+          <NavigationMenuList>
+            <NavigationMenuItem>
+              <NavigationMenuTrigger
+                className={cn(
+                  "flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-all h-auto bg-transparent hover:bg-slate-50 data-[state=open]:bg-slate-50",
+                  isTransportActive ? "text-pink-600 bg-pink-50 hover:bg-pink-50 data-[state=open]:bg-pink-50" : "text-slate-500 hover:text-slate-800"
+                )}
+              >
+                <Bus className="h-4 w-4" />
+                Transport
+              </NavigationMenuTrigger>
+              <NavigationMenuContent>
+                <div className="w-[460px] p-4">
+                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-1 mb-3">Transport Management</p>
+                  <div className="grid grid-cols-1 gap-0.5">
+                    {transportItems.map((item) => (
+                      <NavDropdownItem key={item.url} {...item} />
+                    ))}
+                  </div>
+                  <div className="mt-3 pt-3 border-t border-slate-100 px-1">
+                    <p className="text-[10px] text-slate-400">Manage buses, stops, and routes for all trips.</p>
+                  </div>
+                </div>
+              </NavigationMenuContent>
+            </NavigationMenuItem>
+          </NavigationMenuList>
+        </NavigationMenu>
 
+        {/* Stock megamenu */}
         <NavigationMenu>
           <NavigationMenuList>
             <NavigationMenuItem>

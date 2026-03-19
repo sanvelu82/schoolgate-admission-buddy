@@ -55,8 +55,8 @@ interface Props {
   onChange: (lat: number, lng: number) => void;
 }
 
-// Default centre: Coimbatore, Tamil Nadu
-const DEFAULT_CENTER: [number, number] = [11.0168, 76.9558];
+// Default centre requested for manage stops
+const DEFAULT_CENTER: [number, number] = [12.326523, 78.045588];
 
 export function LeafletMap({ lat, lng, onChange }: Props) {
   const hasMarker = lat !== 0 && lng !== 0;
@@ -66,12 +66,26 @@ export function LeafletMap({ lat, lng, onChange }: Props) {
       <MapContainer
         center={DEFAULT_CENTER}
         zoom={12}
+        zoomSnap={0}
+        zoomDelta={0.2}
+        wheelPxPerZoomLevel={220}
+        wheelDebounceTime={20}
+        scrollWheelZoom="center"
+        doubleClickZoom="center"
+        touchZoom
+        inertia
+        inertiaDeceleration={2600}
+        inertiaMaxSpeed={1600}
+        zoomAnimation
+        zoomAnimationThreshold={16}
+        fadeAnimation
+        markerZoomAnimation
         style={{ height: "300px", width: "100%", borderRadius: "8px", zIndex: 0 }}
       >
         <MapResizeHandler />
         <TileLayer
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+          url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
         />
         <ClickHandler onPick={onChange} />
         {hasMarker && (
