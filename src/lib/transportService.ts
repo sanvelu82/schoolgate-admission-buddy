@@ -36,9 +36,15 @@ export interface Route {
   busNumber: string;
   routeName: string; // e.g., "Morning Route", "Evening Route", "Trip 1", "Trip 2"
   stopIds: string[]; // Ordered array of stop IDs
+  checkpoints?: RouteCheckpoint[]; // Optional waypoints placed between two stops to force expected road path
+  legMetrics?: RouteLegMetric[]; // Computed per-stop metrics
+  totalDistanceKm?: number; // Computed route distance
+  totalDurationMin?: number; // Computed from stop time intervals
+  encodedPolyline?: string; // Precomputed full route geometry (Google polyline format)
+  geometryPointCount?: number;
+  metricsUpdatedAt?: string;
   uTurnStopIds?: string[]; // Stops where bus makes a U-turn and continues to next stop
   loopToStart?: boolean; // Return from final stop back to first stop
-  checkpoints?: RouteCheckpoint[]; // Waypoints between stops to force expected branch path
   departureTime: string; // HH:mm format
   tripType: "morning" | "evening" | "custom";
   isActive: boolean;
@@ -51,6 +57,14 @@ export interface RouteCheckpoint {
   toStopId: string;
   lat: number;
   lng: number;
+  note?: string;
+}
+
+export interface RouteLegMetric {
+  fromStopId: string;
+  toStopId: string;
+  distanceKm: number;
+  durationMin?: number;
 }
 
 export interface BusStopAssignment {

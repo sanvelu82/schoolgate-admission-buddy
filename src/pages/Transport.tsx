@@ -6,7 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
 } from "@/components/ui/dialog";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -15,7 +15,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import {
   Bus, MapPin, Users, Route as RouteIcon, Plus, Pencil, Trash2, Clock,
-  LayoutDashboard, ChevronsUpDown, Check,
+  LayoutDashboard, ChevronsUpDown, Check, Maximize2, Minimize2,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -23,7 +23,7 @@ import {
   addStop, updateStop, deleteStop,
   subscribeBusStopAssignments, addBusStopAssignment, updateBusStopAssignment, deleteBusStopAssignment,
   subscribeRoutes, addRoute, updateRoute, deleteRoute,
-  type Bus as BusType, type BusStop, type Route, type BusStopAssignment, type RouteCheckpoint,
+  type Bus as BusType, type BusStop, type Route, type BusStopAssignment, type RouteCheckpoint, type RouteLegMetric,
 } from "@/lib/transportService";
 import { subscribeStaff, type StaffMember } from "@/lib/facultyService";
 import { LeafletMap } from "@/components/transport/LeafletMap";
@@ -40,7 +40,7 @@ const EMPTY_STOP: Omit<BusStop, "id"> = {
 };
 
 const EMPTY_ROUTE: Omit<Route, "id"> = {
-  busId: "", busNumber: "", routeName: "", stopIds: [], uTurnStopIds: [], checkpoints: [], loopToStart: false, departureTime: "07:00", tripType: "morning", isActive: true,
+  busId: "", busNumber: "", routeName: "", stopIds: [], checkpoints: [], legMetrics: [], uTurnStopIds: [], loopToStart: false, departureTime: "07:00", tripType: "morning", isActive: true,
 };
 
 const Transport = () => {
@@ -81,7 +81,39 @@ const Transport = () => {
   const [editingRouteId, setEditingRouteId] = useState<string | null>(null);
   const [routeLoading, setRouteLoading] = useState(false);
   const [routeStopPickerOpen, setRouteStopPickerOpen] = useState(false);
-  const [pendingCheckpointPair, setPendingCheckpointPair] = useState<{ fromStopId: string; toStopId: string } | null>(null);
+  const [pendingCheckpointSegment, setPendingCheckpointSegment] = useState<{ fromStopId: string; toStopId: string } | null>(null);
+  const [routeFullscreen, setRouteFullscreen] = useState(false);
+  const [routeSidebarWidth, setRouteSidebarWidth] = useState(320);
+  const [isResizingRouteSidebar, setIsResizingRouteSidebar] = useState(false);
+  const [routeMetricsPreview, setRouteMetricsPreview] = useState<{
+    legMetrics: RouteLegMetric[];
+    totalDistanceKm: number;
+    totalDurationMin?: number;
+  }>({
+    legMetrics: [],
+    totalDistanceKm: 0,
+    totalDurationMin: undefined,
+  });
+
+  const setBrowserFullscreen = async (enable: boolean) => {
+    try {
+      if (enable) {
+        if (!document.fullscreenElement) {
+          await document.documentElement.requestFullscreen();
+        }
+      } else if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      toast.error("Browser fullscreen was blocked");
+    }
+  };
+
+  const handleToggleRouteFullscreen = async () => {
+    const next = !routeFullscreen;
+    setRouteFullscreen(next);
+    await setBrowserFullscreen(next);
+  };
 
   useEffect(() => {
     const u1 = subscribeBuses(setBuses);
@@ -91,6 +123,44 @@ const Transport = () => {
     const u5 = subscribeStaff(setStaff);
     return () => { u1(); u2(); u3(); u4(); u5(); };
   }, []);
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      if (!document.fullscreenElement) {
+        setRouteFullscreen(false);
+      }
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
+  }, []);
+
+  useEffect(() => {
+    if (!isResizingRouteSidebar) return;
+
+    const onMouseMove = (event: MouseEvent) => {
+      const maxWidth = Math.floor(window.innerWidth * 0.55);
+      const minWidth = 260;
+      const nextWidth = window.innerWidth - event.clientX - 24;
+      const clamped = Math.max(minWidth, Math.min(maxWidth, nextWidth));
+      setRouteSidebarWidth(clamped);
+    };
+
+    const onMouseUp = () => {
+      setIsResizingRouteSidebar(false);
+    };
+
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+
+    return () => {
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, [isResizingRouteSidebar]);
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -104,20 +174,18 @@ const Transport = () => {
   const getBusStops = (busId: string, field: "morningOrder" | "eveningOrder") =>
     assignments
       .filter((a) => a.busId === busId)
-      .map((a, i) => {
+      .flatMap((a, i) => {
         const stop = stops.find((s) => s.id === a.stopId);
-        return stop
-          ? {
-            ...stop,
-            morningTime: a.morningTime,
-            eveningTime: a.eveningTime,
-            busFee: stop.busFee,
-            morningOrder: a.morningOrder ?? i,
-            eveningOrder: a.eveningOrder ?? i,
-          }
-          : null;
+        if (!stop) return [];
+        return [{
+          ...stop,
+          morningTime: a.morningTime,
+          eveningTime: a.eveningTime,
+          busFee: stop.busFee,
+          morningOrder: a.morningOrder ?? i,
+          eveningOrder: a.eveningOrder ?? i,
+        }];
       })
-          .filter((s): s is Exclude<typeof s, null> => s !== null)
       .sort((a, b) => (a[field] as number) - (b[field] as number));
 
   // ── Bus handlers ────────────────────────────────────────────────────────────
@@ -286,7 +354,8 @@ const Transport = () => {
   const openAddRoute = () => {
     setEditingRouteId(null);
     setRouteForm(EMPTY_ROUTE);
-    setPendingCheckpointPair(null);
+    setPendingCheckpointSegment(null);
+    setRouteFullscreen(false);
     setRouteDialogOpen(true);
   };
 
@@ -297,36 +366,275 @@ const Transport = () => {
       busNumber: route.busNumber,
       routeName: route.routeName,
       stopIds: route.stopIds,
+      checkpoints: route.checkpoints || [],
+      legMetrics: route.legMetrics || [],
+      totalDistanceKm: route.totalDistanceKm,
+      totalDurationMin: route.totalDurationMin,
+      encodedPolyline: route.encodedPolyline,
+      geometryPointCount: route.geometryPointCount,
       uTurnStopIds: route.uTurnStopIds || [],
-      checkpoints: sanitizeCheckpoints(route.stopIds, route.checkpoints || []),
       loopToStart: route.loopToStart || false,
       departureTime: route.departureTime,
       tripType: route.tripType,
       isActive: route.isActive,
     });
-    setPendingCheckpointPair(null);
+    setPendingCheckpointSegment(null);
+    setRouteFullscreen(false);
     setRouteDialogOpen(true);
   };
+
+  const createCheckpointId = () => {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
+    }
+    return `cp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  };
+
+  const sanitizeCheckpointsForStopSequence = (stopIds: string[], checkpoints: RouteCheckpoint[], loopToStart: boolean) => {
+    if (!checkpoints.length) return [];
+    const validSegments = new Set<string>();
+    for (let i = 0; i < stopIds.length - 1; i += 1) {
+      validSegments.add(`${stopIds[i]}|${stopIds[i + 1]}`);
+    }
+    if (loopToStart && stopIds.length > 2) {
+      validSegments.add(`${stopIds[stopIds.length - 1]}|${stopIds[0]}`);
+    }
+    return checkpoints.filter((checkpoint) => validSegments.has(`${checkpoint.fromStopId}|${checkpoint.toStopId}`));
+  };
+
+  const parseTimeToMinutes = (time: string): number | null => {
+    if (!time || !time.includes(":")) return null;
+    const [hh, mm] = time.split(":").map((v) => Number(v));
+    if (Number.isNaN(hh) || Number.isNaN(mm)) return null;
+    return hh * 60 + mm;
+  };
+
+  const getStopTimeForTrip = (stopId: string): string => {
+    const assignment = assignments.find((a) => a.busId === routeForm.busId && a.stopId === stopId);
+    if (!assignment) return "";
+    if (routeForm.tripType === "morning") return assignment.morningTime || "";
+    if (routeForm.tripType === "evening") return assignment.eveningTime || "";
+    return assignment.morningTime || assignment.eveningTime || "";
+  };
+
+  const haversineKm = (aLat: number, aLng: number, bLat: number, bLng: number): number => {
+    const R = 6371;
+    const dLat = ((bLat - aLat) * Math.PI) / 180;
+    const dLng = ((bLng - aLng) * Math.PI) / 180;
+    const x = Math.sin(dLat / 2) ** 2
+      + Math.cos((aLat * Math.PI) / 180) * Math.cos((bLat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(x));
+  };
+
+  const encodePolyline = (points: Array<[number, number]>): string => {
+    let result = "";
+    let lastLat = 0;
+    let lastLng = 0;
+
+    const encode = (value: number) => {
+      let v = value < 0 ? ~(value << 1) : value << 1;
+      while (v >= 0x20) {
+        result += String.fromCharCode((0x20 | (v & 0x1f)) + 63);
+        v >>= 5;
+      }
+      result += String.fromCharCode(v + 63);
+    };
+
+    points.forEach(([lat, lng]) => {
+      const latE5 = Math.round(lat * 1e5);
+      const lngE5 = Math.round(lng * 1e5);
+      encode(latE5 - lastLat);
+      encode(lngE5 - lastLng);
+      lastLat = latE5;
+      lastLng = lngE5;
+    });
+
+    return result;
+  };
+
+  const fetchRoadLegData = async (
+    from: { lat: number; lng: number },
+    to: { lat: number; lng: number },
+  ): Promise<{ distanceKm: number; coordinates: Array<[number, number]> }> => {
+    const coords = `${from.lng},${from.lat};${to.lng},${to.lat}`;
+    const url = `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`;
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error("leg-api-failed");
+      const data = await response.json();
+      const meters = data?.routes?.[0]?.distance;
+      const geometry = data?.routes?.[0]?.geometry?.coordinates;
+      if (typeof meters === "number" && Array.isArray(geometry) && geometry.length > 0) {
+        return {
+          distanceKm: meters / 1000,
+          coordinates: geometry.map((pt: [number, number]) => [pt[1], pt[0]] as [number, number]),
+        };
+      }
+    } catch {
+      // Fallback to straight-line estimate when routing service is unavailable.
+    }
+
+    return {
+      distanceKm: haversineKm(from.lat, from.lng, to.lat, to.lng),
+      coordinates: [[from.lat, from.lng], [to.lat, to.lng]],
+    };
+  };
+
+  const computeRouteMetrics = async (
+    stopIds: string[],
+    checkpoints: RouteCheckpoint[],
+    loopToStart: boolean,
+  ): Promise<{
+    legMetrics: RouteLegMetric[];
+    totalDistanceKm: number;
+    totalDurationMin?: number;
+    encodedPolyline?: string;
+    geometryPointCount?: number;
+  }> => {
+    const orderedStops = stopIds
+      .map((id) => stops.find((s) => s.id === id))
+      .filter((s): s is BusStop => Boolean(s));
+
+    if (orderedStops.length < 2) {
+      return { legMetrics: [], totalDistanceKm: 0, totalDurationMin: undefined };
+    }
+
+    const legPairs: Array<{ from: BusStop; to: BusStop }> = [];
+    for (let i = 0; i < orderedStops.length - 1; i += 1) {
+      legPairs.push({ from: orderedStops[i], to: orderedStops[i + 1] });
+    }
+    if (loopToStart && orderedStops.length > 2) {
+      legPairs.push({ from: orderedStops[orderedStops.length - 1], to: orderedStops[0] });
+    }
+
+    const legMetrics: RouteLegMetric[] = [];
+    const mergedCoordinates: Array<[number, number]> = [];
+    for (const pair of legPairs) {
+      const legCheckpoints = checkpoints.filter(
+        (cp) => cp.fromStopId === pair.from.id && cp.toStopId === pair.to.id,
+      );
+      const viaPoints = [
+        { lat: pair.from.lat, lng: pair.from.lng },
+        ...legCheckpoints.map((cp) => ({ lat: cp.lat, lng: cp.lng })),
+        { lat: pair.to.lat, lng: pair.to.lng },
+      ];
+
+      let distanceKm = 0;
+      for (let i = 0; i < viaPoints.length - 1; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        const leg = await fetchRoadLegData(viaPoints[i], viaPoints[i + 1]);
+        distanceKm += leg.distanceKm;
+        if (mergedCoordinates.length === 0) {
+          mergedCoordinates.push(...leg.coordinates);
+        } else {
+          mergedCoordinates.push(...leg.coordinates.slice(1));
+        }
+      }
+
+      const fromMin = parseTimeToMinutes(getStopTimeForTrip(pair.from.id!));
+      const toMin = parseTimeToMinutes(getStopTimeForTrip(pair.to.id!));
+      let durationMin: number | undefined;
+      if (fromMin !== null && toMin !== null) {
+        let diff = toMin - fromMin;
+        if (diff < 0) diff += 24 * 60;
+        durationMin = diff;
+      }
+
+      legMetrics.push({
+        fromStopId: pair.from.id!,
+        toStopId: pair.to.id!,
+        distanceKm: Number(distanceKm.toFixed(2)),
+        durationMin,
+      });
+    }
+
+    const totalDistanceKm = Number(legMetrics.reduce((sum, leg) => sum + leg.distanceKm, 0).toFixed(2));
+    const totalDurationRaw = legMetrics.reduce((sum, leg) => sum + (leg.durationMin ?? 0), 0);
+    const hasAnyDuration = legMetrics.some((leg) => typeof leg.durationMin === "number");
+
+    return {
+      legMetrics,
+      totalDistanceKm,
+      totalDurationMin: hasAnyDuration ? totalDurationRaw : undefined,
+      encodedPolyline: mergedCoordinates.length > 1 ? encodePolyline(mergedCoordinates) : undefined,
+      geometryPointCount: mergedCoordinates.length,
+    };
+  };
+
+  useEffect(() => {
+    if (!routeDialogOpen) return;
+
+    const stopIds = routeForm.stopIds;
+    const checkpoints = sanitizeCheckpointsForStopSequence(
+      routeForm.stopIds,
+      routeForm.checkpoints || [],
+      Boolean(routeForm.loopToStart),
+    );
+
+    if (stopIds.length < 2) {
+      setRouteMetricsPreview({ legMetrics: [], totalDistanceKm: 0, totalDurationMin: undefined });
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void computeRouteMetrics(stopIds, checkpoints, Boolean(routeForm.loopToStart))
+        .then((result) => {
+          if (cancelled) return;
+          setRouteMetricsPreview({
+            legMetrics: result.legMetrics,
+            totalDistanceKm: result.totalDistanceKm,
+            totalDurationMin: result.totalDurationMin,
+          });
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setRouteMetricsPreview({ legMetrics: [], totalDistanceKm: 0, totalDurationMin: undefined });
+        });
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    routeDialogOpen,
+    routeForm.stopIds,
+    routeForm.checkpoints,
+    routeForm.loopToStart,
+    routeForm.tripType,
+    routeForm.busId,
+    assignments,
+    stops,
+  ]);
 
   const handleSaveRoute = async () => {
     if (!routeForm.busId.trim()) { toast.error("Bus is required"); return; }
     if (!routeForm.routeName.trim()) { toast.error("Route name is required"); return; }
     if (routeForm.stopIds.length === 0) { toast.error("Select at least one stop"); return; }
-    setRouteLoading(true);
-    const payload: Omit<Route, "id"> = {
+    const sanitizedCheckpoints = sanitizeCheckpointsForStopSequence(routeForm.stopIds, routeForm.checkpoints || [], Boolean(routeForm.loopToStart));
+    const metrics = await computeRouteMetrics(routeForm.stopIds, sanitizedCheckpoints, Boolean(routeForm.loopToStart));
+    const routePayload = {
       ...routeForm,
-      checkpoints: sanitizeCheckpoints(routeForm.stopIds, routeForm.checkpoints || []),
+      checkpoints: sanitizedCheckpoints,
+      legMetrics: metrics.legMetrics,
+      totalDistanceKm: metrics.totalDistanceKm,
+      totalDurationMin: metrics.totalDurationMin,
+      encodedPolyline: metrics.encodedPolyline,
+      geometryPointCount: metrics.geometryPointCount,
+      metricsUpdatedAt: new Date().toISOString(),
     };
+    setRouteForm(routePayload);
+    setRouteLoading(true);
     try {
       if (editingRouteId) {
-        await updateRoute(editingRouteId, payload);
+        await updateRoute(editingRouteId, routePayload);
         toast.success("Route updated");
       } else {
-        await addRoute(payload);
+        await addRoute(routePayload);
         toast.success("Route created");
       }
       setRouteDialogOpen(false);
-      setPendingCheckpointPair(null);
     } catch { toast.error("Failed to save route"); }
     finally { setRouteLoading(false); }
   };
@@ -361,50 +669,13 @@ const Transport = () => {
   const addStopToRoute = (stopId: string) => {
     setRouteForm((prev) => {
       if (prev.stopIds.includes(stopId)) return prev;
-      return { ...prev, stopIds: [...prev.stopIds, stopId] };
+      const nextStopIds = [...prev.stopIds, stopId];
+      return {
+        ...prev,
+        stopIds: nextStopIds,
+        checkpoints: sanitizeCheckpointsForStopSequence(nextStopIds, prev.checkpoints || [], Boolean(prev.loopToStart)),
+      };
     });
-  };
-
-  const isAdjacentPair = (stopIds: string[], fromStopId: string, toStopId: string) => {
-    for (let i = 0; i < stopIds.length - 1; i += 1) {
-      if (stopIds[i] === fromStopId && stopIds[i + 1] === toStopId) return true;
-    }
-    return false;
-  };
-
-  const sanitizeCheckpoints = (stopIds: string[], checkpoints: RouteCheckpoint[] = []) => (
-    checkpoints.filter((cp) => isAdjacentPair(stopIds, cp.fromStopId, cp.toStopId))
-  );
-
-  const startCheckpointPick = (fromStopId: string, toStopId: string) => {
-    if (!isAdjacentPair(routeForm.stopIds, fromStopId, toStopId)) {
-      toast.error("Checkpoint must be between adjacent stops");
-      return;
-    }
-    setPendingCheckpointPair({ fromStopId, toStopId });
-  };
-
-  const addCheckpointAt = (lat: number, lng: number) => {
-    if (!pendingCheckpointPair) return;
-    const checkpoint: RouteCheckpoint = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      fromStopId: pendingCheckpointPair.fromStopId,
-      toStopId: pendingCheckpointPair.toStopId,
-      lat: parseFloat(lat.toFixed(6)),
-      lng: parseFloat(lng.toFixed(6)),
-    };
-    setRouteForm((prev) => ({
-      ...prev,
-      checkpoints: [...(prev.checkpoints || []), checkpoint],
-    }));
-    setPendingCheckpointPair(null);
-  };
-
-  const removeCheckpoint = (id: string) => {
-    setRouteForm((prev) => ({
-      ...prev,
-      checkpoints: (prev.checkpoints || []).filter((cp) => cp.id !== id),
-    }));
   };
 
   const removeStopFromRoute = (index: number) => {
@@ -412,7 +683,11 @@ const Transport = () => {
       ...prev,
       stopIds: prev.stopIds.filter((_, i) => i !== index),
       uTurnStopIds: (prev.uTurnStopIds || []).filter((id) => id !== prev.stopIds[index]),
-      checkpoints: sanitizeCheckpoints(prev.stopIds.filter((_, i) => i !== index), prev.checkpoints || []),
+      checkpoints: sanitizeCheckpointsForStopSequence(
+        prev.stopIds.filter((_, i) => i !== index),
+        prev.checkpoints || [],
+        Boolean(prev.loopToStart),
+      ),
     }));
   };
 
@@ -425,9 +700,46 @@ const Transport = () => {
       return {
         ...prev,
         stopIds: next,
-        checkpoints: sanitizeCheckpoints(next, prev.checkpoints || []),
+        checkpoints: sanitizeCheckpointsForStopSequence(next, prev.checkpoints || [], Boolean(prev.loopToStart)),
       };
     });
+  };
+
+  const startAddCheckpointBetween = (fromStopId: string, toStopId: string) => {
+    setPendingCheckpointSegment({ fromStopId, toStopId });
+    toast.info("Click on route map to place checkpoint");
+  };
+
+  const handleMapClickForCheckpoint = (lat: number, lng: number) => {
+    if (!pendingCheckpointSegment) return;
+    setRouteForm((prev) => {
+      const nextCheckpoint: RouteCheckpoint = {
+        id: createCheckpointId(),
+        fromStopId: pendingCheckpointSegment.fromStopId,
+        toStopId: pendingCheckpointSegment.toStopId,
+        lat,
+        lng,
+      };
+      return { ...prev, checkpoints: [...(prev.checkpoints || []), nextCheckpoint] };
+    });
+    setPendingCheckpointSegment(null);
+    toast.success("Checkpoint added");
+  };
+
+  const handleDeleteCheckpoint = (checkpointId: string) => {
+    setRouteForm((prev) => ({
+      ...prev,
+      checkpoints: (prev.checkpoints || []).filter((checkpoint) => checkpoint.id !== checkpointId),
+    }));
+  };
+
+  const handleMoveCheckpoint = (checkpointId: string, lat: number, lng: number) => {
+    setRouteForm((prev) => ({
+      ...prev,
+      checkpoints: (prev.checkpoints || []).map((checkpoint) => (
+        checkpoint.id === checkpointId ? { ...checkpoint, lat, lng } : checkpoint
+      )),
+    }));
   };
 
   const addUTurnAfter = (index: number) => {
@@ -444,6 +756,13 @@ const Transport = () => {
   const isUTurnIndex = (index: number) => {
     const current = routeForm.stopIds[index];
     return !!current && (routeForm.uTurnStopIds || []).includes(current);
+  };
+
+  const getLegMetric = (fromStopId: string, toStopId: string) => {
+    const source = routeMetricsPreview.legMetrics.length > 0
+      ? routeMetricsPreview.legMetrics
+      : (routeForm.legMetrics || []);
+    return source.find((leg) => leg.fromStopId === fromStopId && leg.toStopId === toStopId);
   };
 
   const handleMoveRouteStop = async (stopId: string, lat: number, lng: number) => {
@@ -859,6 +1178,12 @@ const Transport = () => {
                             <p className="text-xs text-slate-500 mt-1 flex items-center gap-1">
                               <Clock className="h-3 w-3" /> Departs at {route.departureTime}
                             </p>
+                            <p className="text-xs text-slate-600 mt-1">
+                              Distance: <strong>{(route.totalDistanceKm ?? 0).toFixed(2)} km</strong>
+                              {typeof route.totalDurationMin === "number" && (
+                                <span> · Duration: <strong>{route.totalDurationMin} min</strong></span>
+                              )}
+                            </p>
                             <p className="text-xs text-slate-600 mt-2">
                               <strong>{routeStops.length}</strong> stop{routeStops.length !== 1 ? "s" : ""}
                             </p>
@@ -939,6 +1264,9 @@ const Transport = () => {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{editingBusId ? "Edit Bus" : "Add Bus"}</DialogTitle>
+            <DialogDescription className="sr-only">
+              Configure bus number, capacity, and active status.
+            </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-2">
             <div className="grid grid-cols-2 gap-4">
@@ -981,6 +1309,9 @@ const Transport = () => {
         <DialogContent className="sm:max-w-2xl max-h-[92vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editingStopId ? "Edit Stop" : "Add Stop"}</DialogTitle>
+            <DialogDescription className="sr-only">
+              Set stop location, name, landmark, and bus fee details.
+            </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="space-y-2">
@@ -1069,6 +1400,9 @@ const Transport = () => {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{editingAssignmentId ? "Edit Assigned Stop" : "Assign Stop To Bus"}</DialogTitle>
+            <DialogDescription className="sr-only">
+              Assign a master stop to a bus and set pickup and drop timings.
+            </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="space-y-1">
@@ -1156,16 +1490,37 @@ const Transport = () => {
       {/* ── Route Dialog ── */}
       <Dialog
         open={routeDialogOpen}
-        onOpenChange={(open) => {
+        onOpenChange={async (open) => {
           setRouteDialogOpen(open);
-          if (!open) setPendingCheckpointPair(null);
+          if (!open) {
+            setPendingCheckpointSegment(null);
+            setRouteFullscreen(false);
+            await setBrowserFullscreen(false);
+          }
         }}
       >
-        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>{editingRouteId ? "Edit Route" : "Add Route"}</DialogTitle>
+        <DialogContent className={routeFullscreen ? "w-screen max-w-none h-screen overflow-hidden rounded-none" : "sm:max-w-2xl max-h-[90vh] overflow-y-auto"}>
+          <DialogHeader className="flex flex-row items-center justify-between space-y-0">
+            <div>
+              <DialogTitle>{editingRouteId ? "Edit Route" : "Add Route"}</DialogTitle>
+              <DialogDescription className="sr-only">
+                Build route sequence, checkpoints, and map path for the selected bus.
+              </DialogDescription>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8"
+              onClick={() => { void handleToggleRouteFullscreen(); }}
+            >
+              {routeFullscreen ? <Minimize2 className="h-4 w-4 mr-1" /> : <Maximize2 className="h-4 w-4 mr-1" />}
+              {routeFullscreen ? "Exit Fullscreen" : "Fullscreen"}
+            </Button>
           </DialogHeader>
-          <div className="grid gap-4 py-2">
+          <div className={routeFullscreen ? "grid gap-3 py-2 h-[calc(100vh-132px)] overflow-hidden" : "grid gap-4 py-2"}>
+            {!routeFullscreen && (
+              <>
             <div className="space-y-1">
               <Label>Bus *</Label>
               <Select value={routeForm.busId} onValueChange={handleBusSelectForRoute}>
@@ -1210,7 +1565,14 @@ const Transport = () => {
                 type="checkbox"
                 id="loop-to-start"
                 checked={Boolean(routeForm.loopToStart)}
-                onChange={(e) => setRouteForm((p) => ({ ...p, loopToStart: e.target.checked }))}
+                onChange={(e) => setRouteForm((p) => {
+                  const loopToStart = e.target.checked;
+                  return {
+                    ...p,
+                    loopToStart,
+                    checkpoints: sanitizeCheckpointsForStopSequence(p.stopIds, p.checkpoints || [], loopToStart),
+                  };
+                })}
               />
               <Label htmlFor="loop-to-start" className="cursor-pointer font-normal">
                 Return to starting stop
@@ -1261,127 +1623,393 @@ const Transport = () => {
               </Popover>
               <p className="text-[11px] text-muted-foreground">Search by typing letters, then select to add.</p>
             </div>
-
-            <div className="space-y-1">
-              <Label>Selected Route Sequence * ({routeForm.stopIds.length})</Label>
-              <div className="space-y-1 max-h-44 overflow-y-auto border rounded p-2">
-                {routeForm.stopIds.length === 0 && (
-                  <p className="text-xs text-muted-foreground">Add stops from above. Use U-turn toggle without duplicating stops.</p>
-                )}
-                {routeForm.stopIds.map((stopId, idx) => {
-                  const stop = stops.find((s) => s.id === stopId);
-                  const assignment = assignments.find((a) => a.busId === routeForm.busId && a.stopId === stopId);
-                  if (!stop) return null;
-                  const nextStopId = routeForm.stopIds[idx + 1];
-                  const nextStop = nextStopId ? stops.find((s) => s.id === nextStopId) : null;
-                  return (
-                    <div key={`${stopId}-${idx}`} className="group flex items-center justify-between rounded border bg-background px-2 py-1.5">
-                      <div className="text-xs">
-                        <span className="font-semibold">[{idx + 1}]</span> {stop.name}
-                        {isUTurnIndex(idx) && (
-                          <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">U-TURN</span>
-                        )}
-                        <span className="ml-2 text-muted-foreground">
-                          {routeForm.tripType === "morning"
-                            ? (assignment?.morningTime || "--:--")
-                            : routeForm.tripType === "evening"
-                              ? (assignment?.eveningTime || "--:--")
-                              : (assignment?.morningTime || assignment?.eveningTime || "--:--")}
-                        </span>
-                        {nextStop && (
-                          <button
-                            className="ml-2 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 hover:bg-emerald-200"
-                            onClick={() => startCheckpointPick(stopId, nextStop.id!)}
-                          >
-                            + Checkpoint [{stop.name} to {nextStop.name}]
-                          </button>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-1 opacity-90 group-hover:opacity-100">
-                        <Button size="icon" variant="ghost" className="h-6 w-6" disabled={idx === 0} onClick={() => moveRouteStop(idx, "up")}>↑</Button>
-                        <Button size="icon" variant="ghost" className="h-6 w-6" disabled={idx === routeForm.stopIds.length - 1} onClick={() => moveRouteStop(idx, "down")}>↓</Button>
-                        <Button size="sm" variant="outline" className="h-6 text-[10px]" onClick={() => addUTurnAfter(idx)}>{isUTurnIndex(idx) ? "U-turn Off" : "U-turn"}</Button>
-                        <Button size="icon" variant="ghost" className="h-6 w-6 text-red-500" onClick={() => removeStopFromRoute(idx)}>×</Button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <Label>Checkpoints ({(routeForm.checkpoints || []).length})</Label>
-              <div className="space-y-1 max-h-32 overflow-y-auto border rounded p-2">
-                {(routeForm.checkpoints || []).length === 0 && (
-                  <p className="text-xs text-muted-foreground">No checkpoints added yet.</p>
-                )}
-                {(routeForm.checkpoints || []).map((cp, idx) => {
-                  const fromStop = stops.find((s) => s.id === cp.fromStopId);
-                  const toStop = stops.find((s) => s.id === cp.toStopId);
-                  return (
-                    <div key={cp.id} className="flex items-center justify-between rounded border bg-background px-2 py-1 text-xs">
-                      <span>
-                        CP{idx + 1}: {fromStop?.name || "?"} to {toStop?.name || "?"}
-                        <span className="ml-2 text-muted-foreground">({cp.lat.toFixed(5)}, {cp.lng.toFixed(5)})</span>
-                      </span>
-                      <Button size="icon" variant="ghost" className="h-5 w-5 text-red-500" onClick={() => removeCheckpoint(cp.id)}>×</Button>
-                    </div>
-                  );
-                })}
-              </div>
-              {pendingCheckpointPair && (
-                <p className="text-[11px] text-emerald-700">
-                  Click on map to place checkpoint between selected stops.
-                </p>
-              )}
-            </div>
-
-            {/* Route map visualization */}
-            {routeForm.stopIds.length > 0 && (
-              <div className="space-y-1">
-                <Label>Route Path</Label>
-                <RouteMap
-                  stops={routeForm.stopIds
-                    .map((stopId, idx) => {
-                      const s = stops.find((stop) => stop.id === stopId);
-                      if (!s) return null;
-                      const assignment = assignments.find((a) => a.busId === routeForm.busId && a.stopId === s.id);
-                      return {
-                        id: s.id!,
-                        name: s.name,
-                        lat: s.lat,
-                        lng: s.lng,
-                        time: routeForm.tripType === "morning"
-                          ? (assignment?.morningTime || "--:--")
-                          : routeForm.tripType === "evening"
-                            ? (assignment?.eveningTime || "--:--")
-                            : (assignment?.morningTime || assignment?.eveningTime || "--:--"),
-                        isUTurn: (routeForm.uTurnStopIds || []).includes(stopId),
-                      } as RouteStop;
-                    })
-                    .filter((s): s is RouteStop => Boolean(s))
-                  }
-                  uTurnStopIds={routeForm.uTurnStopIds || []}
-                  checkpoints={routeForm.checkpoints || []}
-                  pendingCheckpointPair={pendingCheckpointPair || undefined}
-                  onMapClick={(lat, lng) => addCheckpointAt(lat, lng)}
-                  loopToStart={Boolean(routeForm.loopToStart)}
-                  compareWithRoutes={getComparisonRoutesForMap()}
-                  editable
-                  onStopMove={handleMoveRouteStop}
-                />
-              </div>
+              </>
             )}
 
-            <div className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                id="active"
-                checked={routeForm.isActive}
-                onChange={(e) => setRouteForm((p) => ({ ...p, isActive: e.target.checked }))}
-              />
-              <Label htmlFor="active" className="cursor-pointer font-normal">Active</Label>
-            </div>
+            {routeFullscreen ? (
+              <div className="flex h-full min-h-0">
+                <div className="flex-1 h-full min-h-0 pr-2">
+                  <div className="space-y-1 h-full flex flex-col">
+                    <Label>Route Path</Label>
+                    <div className="flex-1 min-h-0">
+                      <RouteMap
+                        key={`route-map-full-${routeFullscreen ? "1" : "0"}-${routeForm.stopIds.join("|")}`}
+                        stops={routeForm.stopIds
+                          .map((stopId, idx) => {
+                            const s = stops.find((stop) => stop.id === stopId);
+                            if (!s) return null;
+                            const assignment = assignments.find((a) => a.busId === routeForm.busId && a.stopId === s.id);
+                            return {
+                              id: s.id!,
+                              name: s.name,
+                              lat: s.lat,
+                              lng: s.lng,
+                              time: routeForm.tripType === "morning"
+                                ? (assignment?.morningTime || "--:--")
+                                : routeForm.tripType === "evening"
+                                  ? (assignment?.eveningTime || "--:--")
+                                  : (assignment?.morningTime || assignment?.eveningTime || "--:--"),
+                              isUTurn: routeForm.stopIds[idx - 1] === stopId || routeForm.stopIds[idx + 1] === stopId,
+                            } as RouteStop;
+                          })
+                          .filter((s): s is RouteStop => Boolean(s))
+                        }
+                        uTurnStopIds={routeForm.uTurnStopIds || []}
+                        loopToStart={Boolean(routeForm.loopToStart)}
+                        checkpoints={sanitizeCheckpointsForStopSequence(routeForm.stopIds, routeForm.checkpoints || [], Boolean(routeForm.loopToStart))}
+                        activeCheckpointSegment={pendingCheckpointSegment}
+                        compareWithRoutes={getComparisonRoutesForMap()}
+                        editable
+                        mapHeight="calc(100vh - 220px)"
+                        onStopMove={handleMoveRouteStop}
+                        onMapClickForCheckpoint={handleMapClickForCheckpoint}
+                        onCheckpointMove={handleMoveCheckpoint}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  className="w-1.5 h-full rounded bg-border/80 hover:bg-primary/40 cursor-col-resize"
+                  onMouseDown={() => setIsResizingRouteSidebar(true)}
+                />
+
+                <div
+                  className="h-full min-h-0 pl-2"
+                  style={{ width: `${routeSidebarWidth}px`, minWidth: "260px", maxWidth: "55vw" }}
+                >
+                  <div className="space-y-2 h-full overflow-y-auto pr-1">
+                    <div className="space-y-1">
+                      <Label>Available Stops</Label>
+                      <Popover open={routeStopPickerOpen} onOpenChange={setRouteStopPickerOpen}>
+                        <PopoverTrigger asChild>
+                          <Button
+                            variant="outline"
+                            role="combobox"
+                            aria-expanded={routeStopPickerOpen}
+                            disabled={!routeForm.busId}
+                            className="w-full justify-between"
+                          >
+                            {routeForm.busId ? "Type and add stop" : "Select bus first"}
+                            <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                          </Button>
+                        </PopoverTrigger>
+                        <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0">
+                          <Command>
+                            <CommandInput placeholder="Search stop name..." />
+                            <CommandList>
+                              <CommandEmpty>No stop found.</CommandEmpty>
+                              <CommandGroup>
+                                {getRouteAssignableStops().map(({ stop, assignment }) => (
+                                  <CommandItem
+                                    key={stop.id}
+                                    value={`${stop.name} ${stop.landmark || ""}`}
+                                    onSelect={() => {
+                                      addStopToRoute(stop.id!);
+                                      setRouteStopPickerOpen(false);
+                                    }}
+                                  >
+                                    <div className="flex flex-col">
+                                      <span>{stop.name}</span>
+                                      <span className="text-[11px] text-muted-foreground">
+                                        🌅 {assignment.morningTime || "--:--"} · 🌇 {assignment.eveningTime || "--:--"}
+                                      </span>
+                                    </div>
+                                  </CommandItem>
+                                ))}
+                              </CommandGroup>
+                            </CommandList>
+                          </Command>
+                        </PopoverContent>
+                      </Popover>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        id="loop-to-start-fullscreen"
+                        checked={Boolean(routeForm.loopToStart)}
+                        onChange={(e) => setRouteForm((p) => {
+                          const loopToStart = e.target.checked;
+                          return {
+                            ...p,
+                            loopToStart,
+                            checkpoints: sanitizeCheckpointsForStopSequence(p.stopIds, p.checkpoints || [], loopToStart),
+                          };
+                        })}
+                      />
+                      <Label htmlFor="loop-to-start-fullscreen" className="cursor-pointer font-normal text-xs">
+                        Return to starting stop
+                      </Label>
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label>Selected Route Sequence * ({routeForm.stopIds.length})</Label>
+                      <div className="space-y-1 max-h-[42vh] overflow-y-auto border rounded p-2">
+                        {routeForm.stopIds.length === 0 && (
+                          <p className="text-xs text-muted-foreground">Add stops from above. Use U-turn toggle without duplicating stops.</p>
+                        )}
+                        {routeForm.stopIds.map((stopId, idx) => {
+                          const stop = stops.find((s) => s.id === stopId);
+                          const assignment = assignments.find((a) => a.busId === routeForm.busId && a.stopId === stopId);
+                          const nextStopId = routeForm.stopIds[idx + 1];
+                          const leg = nextStopId ? getLegMetric(stopId, nextStopId) : undefined;
+                          if (!stop) return null;
+                          return (
+                            <div key={`${stopId}-${idx}`} className="group flex flex-col gap-1 rounded border bg-background px-2 py-1.5">
+                              <div className="text-xs">
+                                <span className="font-semibold">[{idx + 1}]</span> {stop.name}
+                                {isUTurnIndex(idx) && (
+                                  <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">U-TURN</span>
+                                )}
+                                <span className="ml-2 text-muted-foreground">
+                                  {routeForm.tripType === "morning"
+                                    ? (assignment?.morningTime || "--:--")
+                                    : routeForm.tripType === "evening"
+                                      ? (assignment?.eveningTime || "--:--")
+                                      : (assignment?.morningTime || assignment?.eveningTime || "--:--")}
+                                </span>
+                              </div>
+                              {leg && (
+                                <div className="text-[11px] text-muted-foreground">
+                                  to next: {leg.distanceKm.toFixed(2)} km
+                                  {typeof leg.durationMin === "number" && ` · ${leg.durationMin} min`}
+                                </div>
+                              )}
+                              <div className="flex items-center gap-1 flex-wrap opacity-90 group-hover:opacity-100">
+                                <Button size="icon" variant="ghost" className="h-6 w-6" disabled={idx === 0} onClick={() => moveRouteStop(idx, "up")}>↑</Button>
+                                <Button size="icon" variant="ghost" className="h-6 w-6" disabled={idx === routeForm.stopIds.length - 1} onClick={() => moveRouteStop(idx, "down")}>↓</Button>
+                                <Button size="sm" variant="outline" className="h-6 text-[10px]" onClick={() => addUTurnAfter(idx)}>{isUTurnIndex(idx) ? "U-turn Off" : "U-turn"}</Button>
+                                {idx < routeForm.stopIds.length - 1 && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-6 text-[10px] border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                                    onClick={() => startAddCheckpointBetween(stopId, routeForm.stopIds[idx + 1])}
+                                  >
+                                    Checkpoint
+                                  </Button>
+                                )}
+                                <Button size="icon" variant="ghost" className="h-6 w-6 text-red-500" onClick={() => removeStopFromRoute(idx)}>×</Button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {routeForm.loopToStart && routeForm.stopIds.length > 2 && (
+                      <div className="flex items-center gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                          onClick={() => startAddCheckpointBetween(routeForm.stopIds[routeForm.stopIds.length - 1], routeForm.stopIds[0])}
+                        >
+                          Add loop checkpoint (last to first)
+                        </Button>
+                      </div>
+                    )}
+
+                    {(routeForm.checkpoints || []).length > 0 && (
+                      <div className="space-y-1">
+                        <Label>Checkpoints ({(routeForm.checkpoints || []).length})</Label>
+                        <div className="space-y-1 max-h-[26vh] overflow-y-auto border rounded p-2">
+                          {(routeForm.checkpoints || []).map((checkpoint, idx) => {
+                            const fromStop = stops.find((s) => s.id === checkpoint.fromStopId);
+                            const toStop = stops.find((s) => s.id === checkpoint.toStopId);
+                            return (
+                              <div key={checkpoint.id} className="flex items-center justify-between rounded border bg-background px-2 py-1.5">
+                                <div className="text-xs">
+                                  <span className="font-semibold text-emerald-700">CP {idx + 1}</span>
+                                  <span className="ml-2 text-slate-700">{fromStop?.name || "Unknown"} to {toStop?.name || "Unknown"}</span>
+                                </div>
+                                <Button size="icon" variant="ghost" className="h-6 w-6 text-red-500" onClick={() => handleDeleteCheckpoint(checkpoint.id)}>×</Button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {pendingCheckpointSegment && (
+                      <div className="flex items-center justify-between rounded border border-emerald-200 bg-emerald-50 px-2 py-1.5">
+                        <p className="text-xs text-emerald-800 font-medium">
+                          Checkpoint mode: click map to place point.
+                        </p>
+                        <Button size="sm" variant="outline" className="h-6 text-[10px]" onClick={() => setPendingCheckpointSegment(null)}>
+                          Cancel
+                        </Button>
+                      </div>
+                    )}
+
+                    <div className="rounded border bg-muted/30 px-2 py-1.5 text-[11px] text-muted-foreground">
+                      Total: {(routeMetricsPreview.legMetrics.length > 0 ? routeMetricsPreview.totalDistanceKm : (routeForm.totalDistanceKm ?? 0)).toFixed(2)} km
+                      {typeof (routeMetricsPreview.legMetrics.length > 0 ? routeMetricsPreview.totalDurationMin : routeForm.totalDurationMin) === "number"
+                        && ` · ${routeMetricsPreview.legMetrics.length > 0 ? routeMetricsPreview.totalDurationMin : routeForm.totalDurationMin} min`}
+                    </div>
+
+                    <p className="text-[11px] text-muted-foreground">Drag the divider left/right to resize this panel.</p>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="space-y-1">
+                  <Label>Selected Route Sequence * ({routeForm.stopIds.length})</Label>
+                  <div className="space-y-1 max-h-44 overflow-y-auto border rounded p-2">
+                    {routeForm.stopIds.length === 0 && (
+                      <p className="text-xs text-muted-foreground">Add stops from above. Use U-turn toggle without duplicating stops.</p>
+                    )}
+                    {routeForm.stopIds.map((stopId, idx) => {
+                      const stop = stops.find((s) => s.id === stopId);
+                      const assignment = assignments.find((a) => a.busId === routeForm.busId && a.stopId === stopId);
+                      const nextStopId = routeForm.stopIds[idx + 1];
+                      const leg = nextStopId ? getLegMetric(stopId, nextStopId) : undefined;
+                      if (!stop) return null;
+                      return (
+                        <div key={`${stopId}-${idx}`} className="group flex items-center justify-between rounded border bg-background px-2 py-1.5">
+                          <div className="text-xs">
+                            <span className="font-semibold">[{idx + 1}]</span> {stop.name}
+                            {isUTurnIndex(idx) && (
+                              <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">U-TURN</span>
+                            )}
+                            <span className="ml-2 text-muted-foreground">
+                              {routeForm.tripType === "morning"
+                                ? (assignment?.morningTime || "--:--")
+                                : routeForm.tripType === "evening"
+                                  ? (assignment?.eveningTime || "--:--")
+                                  : (assignment?.morningTime || assignment?.eveningTime || "--:--")}
+                            </span>
+                            {leg && (
+                              <span className="ml-2 text-muted-foreground">
+                                · {leg.distanceKm.toFixed(2)} km{typeof leg.durationMin === "number" ? ` / ${leg.durationMin} min` : ""}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1 opacity-90 group-hover:opacity-100">
+                            <Button size="icon" variant="ghost" className="h-6 w-6" disabled={idx === 0} onClick={() => moveRouteStop(idx, "up")}>↑</Button>
+                            <Button size="icon" variant="ghost" className="h-6 w-6" disabled={idx === routeForm.stopIds.length - 1} onClick={() => moveRouteStop(idx, "down")}>↓</Button>
+                            <Button size="sm" variant="outline" className="h-6 text-[10px]" onClick={() => addUTurnAfter(idx)}>{isUTurnIndex(idx) ? "U-turn Off" : "U-turn"}</Button>
+                            {idx < routeForm.stopIds.length - 1 && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-6 text-[10px] border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                                onClick={() => startAddCheckpointBetween(stopId, routeForm.stopIds[idx + 1])}
+                              >
+                                Checkpoint
+                              </Button>
+                            )}
+                            <Button size="icon" variant="ghost" className="h-6 w-6 text-red-500" onClick={() => removeStopFromRoute(idx)}>×</Button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {routeForm.loopToStart && routeForm.stopIds.length > 2 && (
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                      onClick={() => startAddCheckpointBetween(routeForm.stopIds[routeForm.stopIds.length - 1], routeForm.stopIds[0])}
+                    >
+                      Add loop checkpoint (last stop to first stop)
+                    </Button>
+                  </div>
+                )}
+
+                {(routeForm.checkpoints || []).length > 0 && (
+                  <div className="space-y-1">
+                    <Label>Checkpoints ({(routeForm.checkpoints || []).length})</Label>
+                    <div className="space-y-1 max-h-36 overflow-y-auto border rounded p-2">
+                      {(routeForm.checkpoints || []).map((checkpoint, idx) => {
+                        const fromStop = stops.find((s) => s.id === checkpoint.fromStopId);
+                        const toStop = stops.find((s) => s.id === checkpoint.toStopId);
+                        return (
+                          <div key={checkpoint.id} className="flex items-center justify-between rounded border bg-background px-2 py-1.5">
+                            <div className="text-xs">
+                              <span className="font-semibold text-emerald-700">CP {idx + 1}</span>
+                              <span className="ml-2 text-slate-700">{fromStop?.name || "Unknown"} to {toStop?.name || "Unknown"}</span>
+                              <span className="ml-2 text-muted-foreground">({checkpoint.lat.toFixed(5)}, {checkpoint.lng.toFixed(5)})</span>
+                            </div>
+                            <Button size="icon" variant="ghost" className="h-6 w-6 text-red-500" onClick={() => handleDeleteCheckpoint(checkpoint.id)}>×</Button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">Green checkpoints force expected road path only where needed between two stops.</p>
+                  </div>
+                )}
+
+                {pendingCheckpointSegment && (
+                  <div className="flex items-center justify-between rounded border border-emerald-200 bg-emerald-50 px-2 py-1.5">
+                    <p className="text-xs text-emerald-800 font-medium">
+                      Checkpoint mode: click map to place point for selected segment.
+                    </p>
+                    <Button size="sm" variant="outline" className="h-6 text-[10px]" onClick={() => setPendingCheckpointSegment(null)}>
+                      Cancel
+                    </Button>
+                  </div>
+                )}
+
+                {/* Route map visualization */}
+                {routeForm.stopIds.length > 0 && (
+                  <div className="space-y-1">
+                    <Label>Route Path</Label>
+                    <RouteMap
+                      key={`route-map-normal-${routeFullscreen ? "1" : "0"}-${routeForm.stopIds.join("|")}`}
+                      stops={routeForm.stopIds
+                        .map((stopId, idx) => {
+                          const s = stops.find((stop) => stop.id === stopId);
+                          if (!s) return null;
+                          const assignment = assignments.find((a) => a.busId === routeForm.busId && a.stopId === s.id);
+                          return {
+                            id: s.id!,
+                            name: s.name,
+                            lat: s.lat,
+                            lng: s.lng,
+                            time: routeForm.tripType === "morning"
+                              ? (assignment?.morningTime || "--:--")
+                              : routeForm.tripType === "evening"
+                                ? (assignment?.eveningTime || "--:--")
+                                : (assignment?.morningTime || assignment?.eveningTime || "--:--"),
+                            isUTurn: routeForm.stopIds[idx - 1] === stopId || routeForm.stopIds[idx + 1] === stopId,
+                          } as RouteStop;
+                        })
+                        .filter((s): s is RouteStop => Boolean(s))
+                      }
+                      uTurnStopIds={routeForm.uTurnStopIds || []}
+                      loopToStart={Boolean(routeForm.loopToStart)}
+                      checkpoints={sanitizeCheckpointsForStopSequence(routeForm.stopIds, routeForm.checkpoints || [], Boolean(routeForm.loopToStart))}
+                      activeCheckpointSegment={pendingCheckpointSegment}
+                      compareWithRoutes={getComparisonRoutesForMap()}
+                      editable
+                      onStopMove={handleMoveRouteStop}
+                      onMapClickForCheckpoint={handleMapClickForCheckpoint}
+                      onCheckpointMove={handleMoveCheckpoint}
+                    />
+                  </div>
+                )}
+              </>
+            )}
+
+            {!routeFullscreen && (
+              <div className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  id="active"
+                  checked={routeForm.isActive}
+                  onChange={(e) => setRouteForm((p) => ({ ...p, isActive: e.target.checked }))}
+                />
+                <Label htmlFor="active" className="cursor-pointer font-normal">Active</Label>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setRouteDialogOpen(false)}>Cancel</Button>

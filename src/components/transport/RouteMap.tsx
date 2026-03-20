@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Tooltip, CircleMarker, useMap, useMapEvents } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import type { RouteCheckpoint } from "@/lib/transportService";
 
 // Fix Leaflet default marker icon
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -15,6 +16,7 @@ L.Icon.Default.mergeOptions({
 const START_COLOR = "#16a34a";
 const END_COLOR = "#dc2626";
 const MID_COLOR = "#2563eb";
+const CHECKPOINT_COLOR = "#16a34a";
 
 function getStopColor(index: number, total: number) {
   if (index === 0) return START_COLOR;
@@ -50,11 +52,42 @@ function createStopIcon(index: number, total: number) {
   });
 }
 
+function createCheckpointIcon() {
+  return L.divIcon({
+    className: "",
+    html: `
+      <div style="
+        width: 18px;
+        height: 18px;
+        border-radius: 9999px;
+        background: ${CHECKPOINT_COLOR};
+        border: 2px solid #ffffff;
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.28);
+      "></div>
+    `,
+    iconSize: [18, 18],
+    iconAnchor: [9, 9],
+    popupAnchor: [0, -10],
+  });
+}
+
 function MapResizeHandler() {
   const map = useMap();
   useEffect(() => {
-    const t = setTimeout(() => map.invalidateSize(), 120);
-    return () => clearTimeout(t);
+    const runInvalidateBurst = () => {
+      map.invalidateSize();
+      setTimeout(() => map.invalidateSize(), 80);
+      setTimeout(() => map.invalidateSize(), 220);
+      setTimeout(() => map.invalidateSize(), 500);
+    };
+    const t = setTimeout(runInvalidateBurst, 100);
+    window.addEventListener("resize", runInvalidateBurst);
+    document.addEventListener("fullscreenchange", runInvalidateBurst);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("resize", runInvalidateBurst);
+      document.removeEventListener("fullscreenchange", runInvalidateBurst);
+    };
   }, [map]);
   return null;
 }
@@ -73,11 +106,19 @@ function FitBounds({ points }: { points: Array<{ lat: number; lng: number }> }) 
   return null;
 }
 
-function MapClickCapture({ enabled, onMapClick }: { enabled: boolean; onMapClick?: (lat: number, lng: number) => void }) {
+function MapClickHandler({
+  enabled,
+  onMapClick,
+}: {
+  enabled: boolean;
+  onMapClick?: (lat: number, lng: number) => void;
+}) {
   useMapEvents({
     click(event) {
       if (!enabled || !onMapClick) return;
-      onMapClick(event.latlng.lat, event.latlng.lng);
+      const lat = parseFloat(event.latlng.lat.toFixed(6));
+      const lng = parseFloat(event.latlng.lng.toFixed(6));
+      onMapClick(lat, lng);
     },
   });
   return null;
@@ -92,24 +133,18 @@ export interface RouteStop {
   isUTurn?: boolean;
 }
 
-export interface RouteCheckpoint {
-  id: string;
-  fromStopId: string;
-  toStopId: string;
-  lat: number;
-  lng: number;
-}
-
 interface Props {
   stops: RouteStop[];
   uTurnStopIds?: string[];
-  checkpoints?: RouteCheckpoint[];
-  pendingCheckpointPair?: { fromStopId: string; toStopId: string };
-  onMapClick?: (lat: number, lng: number) => void;
   loopToStart?: boolean;
+  checkpoints?: RouteCheckpoint[];
+  activeCheckpointSegment?: { fromStopId: string; toStopId: string } | null;
+  mapHeight?: number | string;
   editable?: boolean;
   onStopMove?: (stopId: string, lat: number, lng: number) => void | Promise<void>;
-  compareWithRoutes?: Array<{ stops: RouteStop[]; uTurnStopIds?: string[]; checkpoints?: RouteCheckpoint[]; loopToStart?: boolean }>;
+  onMapClickForCheckpoint?: (lat: number, lng: number) => void;
+  onCheckpointMove?: (checkpointId: string, lat: number, lng: number) => void | Promise<void>;
+  compareWithRoutes?: Array<{ stops: RouteStop[]; uTurnStopIds?: string[]; loopToStart?: boolean; checkpoints?: RouteCheckpoint[] }>;
 }
 
 // Default centre: Coimbatore, Tamil Nadu
@@ -186,31 +221,24 @@ async function fetchRoadGeometry(
   stops: RouteStop[],
   signal: AbortSignal,
   uTurnStopIds: string[] = [],
-  checkpoints: RouteCheckpoint[] = [],
   loopToStart = false,
+  checkpoints: RouteCheckpoint[] = [],
 ): Promise<Array<[number, number]>> {
   if (stops.length < 2) return [];
 
   const uTurnSet = new Set(uTurnStopIds);
-  const merged: Array<[number, number]> = [];
-  const getSegmentCheckpoints = (fromStopId: string, toStopId: string) => (
-    checkpoints.filter((cp) => cp.fromStopId === fromStopId && cp.toStopId === toStopId)
-  );
+  const checkpointsBySegment = new Map<string, RouteCheckpoint[]>();
+  checkpoints.forEach((checkpoint) => {
+    const key = `${checkpoint.fromStopId}|${checkpoint.toStopId}`;
+    const group = checkpointsBySegment.get(key) || [];
+    group.push(checkpoint);
+    checkpointsBySegment.set(key, group);
+  });
 
+  const merged: Array<[number, number]> = [];
   for (let i = 0; i < stops.length - 1; i += 1) {
     const from = stops[i];
     const to = stops[i + 1];
-    const legCheckpoints = getSegmentCheckpoints(from.id, to.id);
-    const viaPoints: RouteStop[] = [
-      from,
-      ...legCheckpoints.map((cp, cpIndex) => ({
-        id: `cp-${cp.id}-${cpIndex}`,
-        name: "Checkpoint",
-        lat: cp.lat,
-        lng: cp.lng,
-      })),
-      to,
-    ];
 
     if (uTurnSet.has(from.id) || isSamePoint(from, to)) {
       const arc = buildUTurnArc(from);
@@ -221,9 +249,28 @@ async function fetchRoadGeometry(
       }
     }
 
-    for (let j = 0; j < viaPoints.length - 1; j += 1) {
+    const segmentCheckpoints = checkpointsBySegment.get(`${from.id}|${to.id}`) || [];
+    const viaPoints = [
+      { lat: from.lat, lng: from.lng },
+      ...segmentCheckpoints.map((cp) => ({ lat: cp.lat, lng: cp.lng })),
+      { lat: to.lat, lng: to.lng },
+    ];
+
+    for (let legIndex = 0; legIndex < viaPoints.length - 1; legIndex += 1) {
+      const legFrom = {
+        id: `leg-from-${i}-${legIndex}`,
+        name: "Leg From",
+        lat: viaPoints[legIndex].lat,
+        lng: viaPoints[legIndex].lng,
+      } as RouteStop;
+      const legTo = {
+        id: `leg-to-${i}-${legIndex}`,
+        name: "Leg To",
+        lat: viaPoints[legIndex + 1].lat,
+        lng: viaPoints[legIndex + 1].lng,
+      } as RouteStop;
       // eslint-disable-next-line no-await-in-loop
-      const leg = await fetchRoadLeg(viaPoints[j], viaPoints[j + 1], signal);
+      const leg = await fetchRoadLeg(legFrom, legTo, signal);
       if (merged.length === 0) {
         merged.push(...leg);
       } else {
@@ -235,20 +282,27 @@ async function fetchRoadGeometry(
   if (loopToStart && stops.length > 2) {
     const from = stops[stops.length - 1];
     const to = stops[0];
-    const legCheckpoints = getSegmentCheckpoints(from.id, to.id);
-    const viaPoints: RouteStop[] = [
-      from,
-      ...legCheckpoints.map((cp, cpIndex) => ({
-        id: `loop-cp-${cp.id}-${cpIndex}`,
-        name: "Checkpoint",
-        lat: cp.lat,
-        lng: cp.lng,
-      })),
-      to,
+    const segmentCheckpoints = checkpointsBySegment.get(`${from.id}|${to.id}`) || [];
+    const viaPoints = [
+      { lat: from.lat, lng: from.lng },
+      ...segmentCheckpoints.map((cp) => ({ lat: cp.lat, lng: cp.lng })),
+      { lat: to.lat, lng: to.lng },
     ];
-    for (let j = 0; j < viaPoints.length - 1; j += 1) {
+    for (let legIndex = 0; legIndex < viaPoints.length - 1; legIndex += 1) {
+      const legFrom = {
+        id: `loop-from-${legIndex}`,
+        name: "Loop From",
+        lat: viaPoints[legIndex].lat,
+        lng: viaPoints[legIndex].lng,
+      } as RouteStop;
+      const legTo = {
+        id: `loop-to-${legIndex}`,
+        name: "Loop To",
+        lat: viaPoints[legIndex + 1].lat,
+        lng: viaPoints[legIndex + 1].lng,
+      } as RouteStop;
       // eslint-disable-next-line no-await-in-loop
-      const leg = await fetchRoadLeg(viaPoints[j], viaPoints[j + 1], signal);
+      const leg = await fetchRoadLeg(legFrom, legTo, signal);
       if (merged.length === 0) {
         merged.push(...leg);
       } else {
@@ -282,15 +336,18 @@ function turnAngle(prev: [number, number], curr: [number, number], next: [number
 export function RouteMap({
   stops,
   uTurnStopIds = [],
-  checkpoints = [],
-  pendingCheckpointPair,
-  onMapClick,
   loopToStart = false,
+  checkpoints = [],
+  activeCheckpointSegment = null,
+  mapHeight = 300,
   editable = false,
   onStopMove,
+  onMapClickForCheckpoint,
+  onCheckpointMove,
   compareWithRoutes = [],
 }: Props) {
   const hasStops = stops.length > 0;
+  const [useFallbackTiles, setUseFallbackTiles] = useState(false);
   const [roadCoordinates, setRoadCoordinates] = useState<Array<[number, number]>>([]);
   const [overlapSegments, setOverlapSegments] = useState<Array<[[number, number], [number, number]]>>([]);
   const [routingFailed, setRoutingFailed] = useState(false);
@@ -306,14 +363,14 @@ export function RouteMap({
     [uTurnStopIds],
   );
   const checkpointSignature = useMemo(
-    () => JSON.stringify(checkpoints.map((cp) => [cp.id, cp.fromStopId, cp.toStopId, cp.lat, cp.lng])),
+    () => JSON.stringify(checkpoints.map((c) => [c.id, c.fromStopId, c.toStopId, c.lat, c.lng])),
     [checkpoints],
   );
   const compareSignature = useMemo(
     () => JSON.stringify(compareWithRoutes.map((route) => ({
       u: route.uTurnStopIds || [],
-      c: (route.checkpoints || []).map((cp) => [cp.id, cp.fromStopId, cp.toStopId, cp.lat, cp.lng]),
       l: route.loopToStart || false,
+      c: (route.checkpoints || []).map((cp) => [cp.id, cp.fromStopId, cp.toStopId, cp.lat, cp.lng]),
       s: route.stops.map((s) => [s.id, s.lat, s.lng]),
     }))),
     [compareWithRoutes],
@@ -329,7 +386,7 @@ export function RouteMap({
     }
 
     setIsRouting(true);
-    fetchRoadGeometry(stops, controller.signal, uTurnStopIds, checkpoints, loopToStart)
+    fetchRoadGeometry(stops, controller.signal, uTurnStopIds, loopToStart, checkpoints)
       .then((coords) => {
         setRoadCoordinates(coords);
         if (coords.length > 1) {
@@ -344,7 +401,7 @@ export function RouteMap({
       .finally(() => setIsRouting(false));
 
     return () => controller.abort();
-  }, [stopsSignature, uTurnSignature, checkpointSignature, loopToStart]);
+  }, [stopsSignature, uTurnSignature, loopToStart, checkpointSignature]);
 
   const renderedCoordinates = roadCoordinates;
   const fitPoints = roadCoordinates.length > 1
@@ -369,8 +426,8 @@ export function RouteMap({
             route.stops,
             controller.signal,
             route.uTurnStopIds || [],
-            route.checkpoints || [],
             route.loopToStart || false,
+            route.checkpoints || [],
           )
             .catch(() => [] as Array<[number, number]>);
           routedComparisonGeometries.push(geometry);
@@ -445,14 +502,31 @@ export function RouteMap({
         zoomAnimationThreshold={16}
         fadeAnimation
         markerZoomAnimation
-        style={{ height: "300px", width: "100%", borderRadius: "8px", zIndex: 0 }}
+        style={{
+          height: typeof mapHeight === "number" ? `${mapHeight}px` : mapHeight,
+          minHeight: "320px",
+          width: "100%",
+          borderRadius: "8px",
+          background: "#e2e8f0",
+          zIndex: 0,
+        }}
       >
         <MapResizeHandler />
-        <TileLayer
-          url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
-        />
-        <MapClickCapture enabled={Boolean(pendingCheckpointPair)} onMapClick={onMapClick} />
+        <MapClickHandler enabled={Boolean(editable && activeCheckpointSegment)} onMapClick={onMapClickForCheckpoint} />
+        {!useFallbackTiles ? (
+          <TileLayer
+            url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
+            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+            eventHandlers={{
+              tileerror: () => setUseFallbackTiles(true),
+            }}
+          />
+        ) : (
+          <TileLayer
+            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+          />
+        )}
         {hasStops && <FitBounds points={fitPoints} />}
 
         {/* Route casing for map contrast */}
@@ -504,18 +578,32 @@ export function RouteMap({
           </CircleMarker>
         ))}
 
-        {/* User checkpoints to force expected branch path between adjacent stops */}
-        {checkpoints.map((cp, index) => (
-          <CircleMarker
-            key={`checkpoint-${cp.id}-${index}`}
-            center={[cp.lat, cp.lng]}
-            radius={7}
-            pathOptions={{ color: "#065f46", weight: 2, fillColor: "#10b981", fillOpacity: 0.95 }}
+        {/* Checkpoints that force the route through expected branch */}
+        {checkpoints.map((checkpoint, index) => (
+          <Marker
+            key={`checkpoint-${checkpoint.id}-${index}`}
+            position={[checkpoint.lat, checkpoint.lng]}
+            icon={createCheckpointIcon()}
+            draggable={editable}
+            eventHandlers={{
+              dragend: (event) => {
+                if (!onCheckpointMove) return;
+                const marker = event.target as L.Marker;
+                const pos = marker.getLatLng();
+                const lat = parseFloat(pos.lat.toFixed(6));
+                const lng = parseFloat(pos.lng.toFixed(6));
+                void onCheckpointMove(checkpoint.id, lat, lng);
+              },
+            }}
           >
-            <Tooltip direction="top" offset={[0, -8]}>
+            <Tooltip direction="top" offset={[0, -14]}>
               <span className="text-[11px] font-semibold">Checkpoint {index + 1}</span>
             </Tooltip>
-          </CircleMarker>
+            <Popup>
+              <div className="text-sm font-semibold">Checkpoint {index + 1}</div>
+              <p className="text-xs text-slate-600 mt-1">Expected path guide point</p>
+            </Popup>
+          </Marker>
         ))}
 
         {/* Markers for each stop */}
@@ -584,9 +672,9 @@ export function RouteMap({
           Drag any stop marker to correct split-road routing; coordinates will be saved.
         </p>
       )}
-      {pendingCheckpointPair && (
-        <p className="text-[11px] text-emerald-700 text-center">
-          Click on the map to place a checkpoint for this stop segment.
+      {hasStops && editable && activeCheckpointSegment && (
+        <p className="text-[11px] text-emerald-700 text-center font-medium">
+          Click on map to add checkpoint between selected stops.
         </p>
       )}
     </div>
