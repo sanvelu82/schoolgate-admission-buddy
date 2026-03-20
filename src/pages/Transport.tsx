@@ -94,6 +94,7 @@ const Transport = () => {
     totalDistanceKm: 0,
     totalDurationMin: undefined,
   });
+  const [isRouteMetricsCalculating, setIsRouteMetricsCalculating] = useState(false);
 
   const setBrowserFullscreen = async (enable: boolean) => {
     try {
@@ -573,11 +574,13 @@ const Transport = () => {
 
     if (stopIds.length < 2) {
       setRouteMetricsPreview({ legMetrics: [], totalDistanceKm: 0, totalDurationMin: undefined });
+      setIsRouteMetricsCalculating(false);
       return;
     }
 
     let cancelled = false;
     const timer = setTimeout(() => {
+      setIsRouteMetricsCalculating(true);
       void computeRouteMetrics(stopIds, checkpoints, Boolean(routeForm.loopToStart))
         .then((result) => {
           if (cancelled) return;
@@ -586,16 +589,19 @@ const Transport = () => {
             totalDistanceKm: result.totalDistanceKm,
             totalDurationMin: result.totalDurationMin,
           });
+          setIsRouteMetricsCalculating(false);
         })
         .catch(() => {
           if (cancelled) return;
           setRouteMetricsPreview({ legMetrics: [], totalDistanceKm: 0, totalDurationMin: undefined });
+          setIsRouteMetricsCalculating(false);
         });
     }, 300);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      setIsRouteMetricsCalculating(false);
     };
   }, [
     routeDialogOpen,
@@ -612,21 +618,58 @@ const Transport = () => {
     if (!routeForm.busId.trim()) { toast.error("Bus is required"); return; }
     if (!routeForm.routeName.trim()) { toast.error("Route name is required"); return; }
     if (routeForm.stopIds.length === 0) { toast.error("Select at least one stop"); return; }
-    const sanitizedCheckpoints = sanitizeCheckpointsForStopSequence(routeForm.stopIds, routeForm.checkpoints || [], Boolean(routeForm.loopToStart));
-    const metrics = await computeRouteMetrics(routeForm.stopIds, sanitizedCheckpoints, Boolean(routeForm.loopToStart));
-    const routePayload = {
-      ...routeForm,
-      checkpoints: sanitizedCheckpoints,
-      legMetrics: metrics.legMetrics,
-      totalDistanceKm: metrics.totalDistanceKm,
-      totalDurationMin: metrics.totalDurationMin,
-      encodedPolyline: metrics.encodedPolyline,
-      geometryPointCount: metrics.geometryPointCount,
-      metricsUpdatedAt: new Date().toISOString(),
-    };
-    setRouteForm(routePayload);
     setRouteLoading(true);
     try {
+      const sanitizedCheckpoints = sanitizeCheckpointsForStopSequence(routeForm.stopIds, routeForm.checkpoints || [], Boolean(routeForm.loopToStart));
+
+      const previewLegMetrics = routeMetricsPreview.legMetrics.length > 0
+        ? routeMetricsPreview.legMetrics
+        : (routeForm.legMetrics || []);
+      const previewTotalDistance = routeMetricsPreview.legMetrics.length > 0
+        ? routeMetricsPreview.totalDistanceKm
+        : (routeForm.totalDistanceKm || 0);
+      const previewTotalDuration = routeMetricsPreview.legMetrics.length > 0
+        ? routeMetricsPreview.totalDurationMin
+        : routeForm.totalDurationMin;
+
+      const metricsPromise = computeRouteMetrics(routeForm.stopIds, sanitizedCheckpoints, Boolean(routeForm.loopToStart));
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error("metrics-timeout")), 12000);
+      });
+
+      let metrics: {
+        legMetrics: RouteLegMetric[];
+        totalDistanceKm: number;
+        totalDurationMin?: number;
+        encodedPolyline?: string;
+        geometryPointCount?: number;
+      };
+
+      try {
+        metrics = await Promise.race([metricsPromise, timeoutPromise]);
+      } catch {
+        metrics = {
+          legMetrics: previewLegMetrics,
+          totalDistanceKm: previewTotalDistance,
+          totalDurationMin: previewTotalDuration,
+          encodedPolyline: routeForm.encodedPolyline,
+          geometryPointCount: routeForm.geometryPointCount,
+        };
+        toast.warning("Saved with cached metrics; full geometry update can be retried.");
+      }
+
+      const routePayload = {
+        ...routeForm,
+        checkpoints: sanitizedCheckpoints,
+        legMetrics: metrics.legMetrics,
+        totalDistanceKm: metrics.totalDistanceKm,
+        totalDurationMin: metrics.totalDurationMin,
+        encodedPolyline: metrics.encodedPolyline,
+        geometryPointCount: metrics.geometryPointCount,
+        metricsUpdatedAt: new Date().toISOString(),
+      };
+
+      setRouteForm(routePayload);
       if (editingRouteId) {
         await updateRoute(editingRouteId, routePayload);
         toast.success("Route updated");
@@ -1657,6 +1700,7 @@ const Transport = () => {
                         uTurnStopIds={routeForm.uTurnStopIds || []}
                         loopToStart={Boolean(routeForm.loopToStart)}
                         checkpoints={sanitizeCheckpointsForStopSequence(routeForm.stopIds, routeForm.checkpoints || [], Boolean(routeForm.loopToStart))}
+                        encodedPolyline={routeForm.encodedPolyline}
                         activeCheckpointSegment={pendingCheckpointSegment}
                         compareWithRoutes={getComparisonRoutesForMap()}
                         editable
@@ -1747,6 +1791,9 @@ const Transport = () => {
 
                     <div className="space-y-1">
                       <Label>Selected Route Sequence * ({routeForm.stopIds.length})</Label>
+                      {isRouteMetricsCalculating && (
+                        <p className="text-[11px] text-amber-700">Calculating metrics...</p>
+                      )}
                       <div className="space-y-1 max-h-[42vh] overflow-y-auto border rounded p-2">
                         {routeForm.stopIds.length === 0 && (
                           <p className="text-xs text-muted-foreground">Add stops from above. Use U-turn toggle without duplicating stops.</p>
@@ -1859,6 +1906,9 @@ const Transport = () => {
               <>
                 <div className="space-y-1">
                   <Label>Selected Route Sequence * ({routeForm.stopIds.length})</Label>
+                  {isRouteMetricsCalculating && (
+                    <p className="text-[11px] text-amber-700">Calculating metrics...</p>
+                  )}
                   <div className="space-y-1 max-h-44 overflow-y-auto border rounded p-2">
                     {routeForm.stopIds.length === 0 && (
                       <p className="text-xs text-muted-foreground">Add stops from above. Use U-turn toggle without duplicating stops.</p>
@@ -1987,6 +2037,7 @@ const Transport = () => {
                       uTurnStopIds={routeForm.uTurnStopIds || []}
                       loopToStart={Boolean(routeForm.loopToStart)}
                       checkpoints={sanitizeCheckpointsForStopSequence(routeForm.stopIds, routeForm.checkpoints || [], Boolean(routeForm.loopToStart))}
+                      encodedPolyline={routeForm.encodedPolyline}
                       activeCheckpointSegment={pendingCheckpointSegment}
                       compareWithRoutes={getComparisonRoutesForMap()}
                       editable

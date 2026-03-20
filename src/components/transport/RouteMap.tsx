@@ -138,6 +138,7 @@ interface Props {
   uTurnStopIds?: string[];
   loopToStart?: boolean;
   checkpoints?: RouteCheckpoint[];
+  encodedPolyline?: string;
   activeCheckpointSegment?: { fromStopId: string; toStopId: string } | null;
   mapHeight?: number | string;
   editable?: boolean;
@@ -333,11 +334,48 @@ function turnAngle(prev: [number, number], curr: [number, number], next: [number
   return (Math.acos(clamped) * 180) / Math.PI;
 }
 
+function decodePolyline(encoded: string): Array<[number, number]> {
+  const points: Array<[number, number]> = [];
+  let index = 0;
+  let lat = 0;
+  let lng = 0;
+
+  while (index < encoded.length) {
+    let result = 0;
+    let shift = 0;
+    let b: number;
+    do {
+      b = encoded.charCodeAt(index) - 63;
+      index += 1;
+      result |= (b & 0x1f) << shift;
+      shift += 5;
+    } while (b >= 0x20);
+    const deltaLat = (result & 1) ? ~(result >> 1) : (result >> 1);
+    lat += deltaLat;
+
+    result = 0;
+    shift = 0;
+    do {
+      b = encoded.charCodeAt(index) - 63;
+      index += 1;
+      result |= (b & 0x1f) << shift;
+      shift += 5;
+    } while (b >= 0x20);
+    const deltaLng = (result & 1) ? ~(result >> 1) : (result >> 1);
+    lng += deltaLng;
+
+    points.push([lat / 1e5, lng / 1e5]);
+  }
+
+  return points;
+}
+
 export function RouteMap({
   stops,
   uTurnStopIds = [],
   loopToStart = false,
   checkpoints = [],
+  encodedPolyline,
   activeCheckpointSegment = null,
   mapHeight = 300,
   editable = false,
@@ -366,6 +404,10 @@ export function RouteMap({
     () => JSON.stringify(checkpoints.map((c) => [c.id, c.fromStopId, c.toStopId, c.lat, c.lng])),
     [checkpoints],
   );
+  const encodedPolylineSignature = useMemo(
+    () => encodedPolyline || "",
+    [encodedPolyline],
+  );
   const compareSignature = useMemo(
     () => JSON.stringify(compareWithRoutes.map((route) => ({
       u: route.uTurnStopIds || [],
@@ -385,6 +427,19 @@ export function RouteMap({
       return () => controller.abort();
     }
 
+    if (encodedPolyline) {
+      try {
+        const precomputed = decodePolyline(encodedPolyline);
+        if (precomputed.length > 1) {
+          setRoadCoordinates(precomputed);
+          lastGoodRouteRef.current = precomputed;
+          setRoutingFailed(false);
+        }
+      } catch {
+        // Ignore invalid encoded polyline and continue with live routing.
+      }
+    }
+
     setIsRouting(true);
     fetchRoadGeometry(stops, controller.signal, uTurnStopIds, loopToStart, checkpoints)
       .then((coords) => {
@@ -401,7 +456,7 @@ export function RouteMap({
       .finally(() => setIsRouting(false));
 
     return () => controller.abort();
-  }, [stopsSignature, uTurnSignature, loopToStart, checkpointSignature]);
+  }, [stopsSignature, uTurnSignature, loopToStart, checkpointSignature, encodedPolylineSignature]);
 
   const renderedCoordinates = roadCoordinates;
   const fitPoints = roadCoordinates.length > 1
@@ -657,7 +712,7 @@ export function RouteMap({
           📍 Select stops to view route path on map
         </p>
       )}
-      {hasStops && isRouting && (
+      {hasStops && isRouting && renderedCoordinates.length < 2 && (
         <p className="text-[11px] text-muted-foreground text-center">
           Calculating road route...
         </p>
