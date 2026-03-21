@@ -22,3 +22,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# JVM/Android heap dumps
+*.hprof
+
+schoolgate_app/
