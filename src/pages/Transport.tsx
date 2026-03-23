@@ -15,7 +15,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import {
   Bus, MapPin, Users, Route as RouteIcon, Plus, Pencil, Trash2, Clock,
-  LayoutDashboard, ChevronsUpDown, Check, Maximize2, Minimize2,
+  LayoutDashboard, ChevronsUpDown, Check, Maximize2, Minimize2, Navigation,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -28,9 +28,10 @@ import {
 import { subscribeStaff, type StaffMember } from "@/lib/facultyService";
 import { LeafletMap } from "@/components/transport/LeafletMap";
 import { RouteMap, type RouteStop } from "@/components/transport/RouteMap";
+import { LiveTracking } from "@/components/transport/LiveTracking";
 import { cn } from "@/lib/utils";
 
-type TransportView = "dashboard" | "buses" | "stops" | "routes";
+type TransportView = "dashboard" | "buses" | "stops" | "routes" | "live";
 
 const EMPTY_BUS: Omit<BusType, "id"> = { busNumber: "", capacity: 40, isActive: true };
 
@@ -1280,6 +1281,7 @@ const Transport = () => {
           { key: "buses",     label: "Manage Buses",  icon: Bus },
           { key: "stops",     label: "Manage Stops",  icon: MapPin },
           { key: "routes",    label: "Manage Routes", icon: RouteIcon },
+          { key: "live",      label: "Live Track",    icon: Navigation },
         ].map(({ key, label, icon: Icon }) => (
           <button
             key={key}
@@ -1301,6 +1303,7 @@ const Transport = () => {
       {view === "buses"     && renderBuses()}
       {view === "stops"     && renderStops()}
       {view === "routes"    && renderRoutes()}
+      {view === "live"      && <LiveTracking />}
 
       {/* ── Bus Dialog ── */}
       <Dialog open={busDialogOpen} onOpenChange={setBusDialogOpen}>

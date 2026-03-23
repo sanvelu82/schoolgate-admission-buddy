@@ -2,7 +2,8 @@ import {
   collection, addDoc, getDocs, doc, updateDoc, deleteDoc,
   query, orderBy, serverTimestamp, onSnapshot, type Unsubscribe,
 } from "firebase/firestore";
-import { db } from "./firebase";
+import { onValue, ref } from "firebase/database";
+import { db, rtdb } from "./firebase";
 
 export interface Bus {
   id?: string;
@@ -78,6 +79,15 @@ export interface BusStopAssignment {
   morningOrder?: number;
   eveningOrder?: number;
   createdAt?: any;
+}
+
+export interface BusLocation {
+  busId: string;
+  latitude: number;
+  longitude: number;
+  heading?: number;
+  speed?: number;
+  timestamp?: string;
 }
 
 const BUSES = "buses";
@@ -192,4 +202,62 @@ export async function fetchRoutesByBusId(busId: string): Promise<Route[]> {
   return snap.docs
     .map((d) => ({ id: d.id, ...(d.data() as Omit<Route, "id">) }))
     .filter((route) => route.busId === busId);
+}
+
+// ── Live Location (Realtime Database) ───────────────────────────────────────
+
+function parseBusLocation(busId: string, raw: unknown): BusLocation | null {
+  if (!raw || typeof raw !== "object") return null;
+  const data = raw as Record<string, unknown>;
+  const rawLat = data.latitude ?? data.lat;
+  const rawLng = data.longitude ?? data.lng ?? data.lon;
+  const latitude = typeof rawLat === "number" ? rawLat : Number(rawLat);
+  const longitude = typeof rawLng === "number" ? rawLng : Number(rawLng);
+
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    return null;
+  }
+
+  return {
+    busId: typeof data.busId === "string" && data.busId.trim().length > 0 ? data.busId : busId,
+    latitude,
+    longitude,
+    heading: typeof data.heading === "number" ? data.heading : Number(data.heading || 0),
+    speed: typeof data.speed === "number" ? data.speed : Number(data.speed || 0),
+    timestamp: typeof data.timestamp === "string" ? data.timestamp : undefined,
+  };
+}
+
+export function subscribeBusLocations(
+  callback: (locations: Record<string, BusLocation>) => void,
+  onErrorCallback?: (message: string) => void,
+): () => void {
+  const locationsRef = ref(rtdb, "busLocations");
+  const unsubscribe = onValue(
+    locationsRef,
+    (snapshot) => {
+      const value = snapshot.val();
+      const next: Record<string, BusLocation> = {};
+
+      if (value && typeof value === "object") {
+        Object.entries(value as Record<string, unknown>).forEach(([key, raw]) => {
+          const parsed = parseBusLocation(key, raw);
+          if (parsed) {
+            next[key] = parsed;
+          }
+        });
+      }
+
+      callback(next);
+    },
+    (error) => {
+      console.error("Live tracking RTDB read error:", error);
+      if (onErrorCallback) {
+        onErrorCallback(error instanceof Error ? error.message : String(error));
+      }
+      callback({});
+    },
+  );
+
+  return unsubscribe;
 }
