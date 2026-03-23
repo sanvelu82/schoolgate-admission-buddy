@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { MapContainer, Marker, Polyline, Popup, TileLayer, Tooltip, useMap } from "react-leaflet";
+import { CircleMarker, MapContainer, Marker, Polyline, Popup, TileLayer, Tooltip, useMap } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { Maximize2, Minimize2, Bus as BusIcon, Map as MapIcon, LayoutGrid } from "lucide-react";
@@ -102,6 +102,29 @@ function MapResizeHandler() {
   return null;
 }
 
+function RouteMapTiles() {
+  const [useFallbackTiles, setUseFallbackTiles] = useState(false);
+
+  if (!useFallbackTiles) {
+    return (
+      <TileLayer
+        url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
+        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+        eventHandlers={{
+          tileerror: () => setUseFallbackTiles(true),
+        }}
+      />
+    );
+  }
+
+  return (
+    <TileLayer
+      url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+      attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+    />
+  );
+}
+
 function decodePolyline(encoded: string): Array<[number, number]> {
   if (!encoded) return [];
   const coordinates: Array<[number, number]> = [];
@@ -135,6 +158,47 @@ function decodePolyline(encoded: string): Array<[number, number]> {
   }
 
   return coordinates;
+}
+
+function segmentLength(a: [number, number], b: [number, number]) {
+  const dx = b[1] - a[1];
+  const dy = b[0] - a[0];
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+function turnAngle(prev: [number, number], curr: [number, number], next: [number, number]) {
+  const v1x = curr[1] - prev[1];
+  const v1y = curr[0] - prev[0];
+  const v2x = next[1] - curr[1];
+  const v2y = next[0] - curr[0];
+  const mag1 = Math.sqrt(v1x * v1x + v1y * v1y);
+  const mag2 = Math.sqrt(v2x * v2x + v2y * v2y);
+  if (mag1 === 0 || mag2 === 0) return 0;
+  const dot = (v1x * v2x + v1y * v2y) / (mag1 * mag2);
+  const clamped = Math.max(-1, Math.min(1, dot));
+  return (Math.acos(clamped) * 180) / Math.PI;
+}
+
+function buildJunctionHighlights(points: Array<[number, number]>) {
+  const turnSegments: Array<[[number, number], [number, number]]> = [];
+  const turnPoints: Array<[number, number]> = [];
+  if (points.length < 3) {
+    return { turnSegments, turnPoints };
+  }
+
+  for (let i = 1; i < points.length - 1; i += 1) {
+    const prev = points[i - 1];
+    const curr = points[i];
+    const next = points[i + 1];
+    if (segmentLength(prev, curr) < 0.00005 || segmentLength(curr, next) < 0.00005) continue;
+    const angle = turnAngle(prev, curr, next);
+    if (angle >= 22) {
+      turnSegments.push([curr, next]);
+      turnPoints.push(curr);
+    }
+  }
+
+  return { turnSegments, turnPoints };
 }
 
 function FitLiveBounds({ buses }: { buses: LiveBus[] }) {
@@ -211,12 +275,33 @@ function RoutePolylineLayer({ route }: { route?: Route }) {
   if (!route?.encodedPolyline) return null;
   const points = decodePolyline(route.encodedPolyline);
   if (points.length < 2) return null;
+  const junctionHighlights = buildJunctionHighlights(points);
 
   return (
     <>
-      <Polyline positions={points} pathOptions={{ color: "#ffffff", weight: 10, opacity: 0.85 }} />
+      <Polyline positions={points} pathOptions={{ color: "#ffffff", weight: 10, opacity: 0.92 }} />
       <Polyline positions={points} pathOptions={{ color: "#2563eb", weight: 6, opacity: 0.95 }} />
-      <Polyline positions={points} pathOptions={{ color: "#93c5fd", weight: 2, opacity: 0.75 }} />
+      <Polyline positions={points} pathOptions={{ color: "#60a5fa", weight: 2, opacity: 0.9 }} />
+
+      {junctionHighlights.turnSegments.map((segment, index) => (
+        <Polyline
+          key={`junction-path-${route.id ?? "route"}-${index}`}
+          positions={segment}
+          pathOptions={{ color: "#f59e0b", weight: 8, opacity: 0.92 }}
+        />
+      ))}
+      {junctionHighlights.turnPoints.map((point, index) => (
+        <CircleMarker
+          key={`junction-point-${route.id ?? "route"}-${index}`}
+          center={point}
+          radius={5}
+          pathOptions={{ color: "#ffffff", weight: 2, fillColor: "#f59e0b", fillOpacity: 1 }}
+        >
+          <Tooltip direction="top" offset={[0, -8]}>
+            <span className="text-[11px] font-semibold">Next path this way</span>
+          </Tooltip>
+        </CircleMarker>
+      ))}
     </>
   );
 }
@@ -232,13 +317,20 @@ function RouteStopsLayer({
     <>
       {stops.map((stop, idx) => (
         <Marker key={stop.id} position={[stop.lat, stop.lng]} icon={createStopIcon(idx, stops.length)}>
-          <Tooltip permanent direction="top" offset={[0, -18]}>
-            [{idx + 1}] {stop.name}{stop.time ? ` - ${stop.time}` : ""}
+          <Tooltip
+            permanent
+            direction="top"
+            offset={[0, -24]}
+            className="!bg-white/95 !border !border-slate-200 !text-slate-800 !shadow-sm !rounded-md !px-2 !py-1 !font-medium"
+          >
+            <span className="text-[11px] font-medium">
+              [{idx + 1}] {stop.name} - {stop.time || "--:--"}
+            </span>
           </Tooltip>
           <Popup>
-            <div className="text-sm">
-              <p className="font-semibold">[{idx + 1}] {stop.name}</p>
-              {stop.time && <p>Time: {stop.time}</p>}
+            <div className="text-sm font-semibold">
+              [{idx + 1}] {stop.name}
+              <p className="text-xs text-slate-600 mt-1">Time: {stop.time || "--:--"}</p>
             </div>
           </Popup>
         </Marker>
@@ -261,27 +353,53 @@ function SingleBusMapCard({ item }: { item: LiveBus }) {
       </CardHeader>
       <CardContent className="space-y-2">
         <div className="h-[260px] rounded-md overflow-hidden border">
-          <MapContainer center={center} zoom={15} style={{ height: "100%", width: "100%" }}>
+          <MapContainer
+            center={center}
+            zoom={15}
+            zoomSnap={0}
+            zoomDelta={0.2}
+            wheelPxPerZoomLevel={220}
+            wheelDebounceTime={20}
+            scrollWheelZoom="center"
+            doubleClickZoom="center"
+            touchZoom
+            inertia
+            inertiaDeceleration={2600}
+            inertiaMaxSpeed={1600}
+            zoomAnimation
+            zoomAnimationThreshold={16}
+            fadeAnimation
+            markerZoomAnimation
+            style={{ height: "100%", minHeight: "320px", width: "100%", borderRadius: "8px", background: "#e2e8f0", zIndex: 0 }}
+          >
             <MapResizeHandler />
-            <TileLayer
-              url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
-              attribution='&copy; OpenStreetMap &copy; CARTO'
-            />
+            <RouteMapTiles />
             <RoutePolylineLayer route={item.route} />
             <RouteStopsLayer stops={item.routeStops} />
             <Marker position={center} icon={markerIcon}>
-              <Tooltip permanent direction="top" offset={[0, -14]}>
-                {item.bus.busNumber}
+              <Tooltip
+                permanent
+                direction="top"
+                offset={[0, -24]}
+                className="!bg-white/95 !border !border-slate-200 !text-slate-800 !shadow-sm !rounded-md !px-2 !py-1 !font-medium"
+              >
+                <span className="text-[11px] font-medium">{item.bus.busNumber}</span>
               </Tooltip>
               <Popup>
                 <div className="text-sm">
                   <p className="font-semibold">Bus {item.bus.busNumber}</p>
+                  <p>Route: {item.route?.routeName ?? "N/A"}</p>
                   <p>Speed: {(item.location.speed ?? 0).toFixed(1)} km/h</p>
                 </div>
               </Popup>
             </Marker>
           </MapContainer>
         </div>
+        {item.routeStops.length === 0 && (
+          <p className="text-[11px] text-muted-foreground text-center">
+            📍 Select stops to view route path on map
+          </p>
+        )}
       </CardContent>
     </Card>
   );
@@ -291,12 +409,27 @@ function AllBusesMap({ buses, isFullscreen }: { buses: LiveBus[]; isFullscreen: 
   return (
     <div className={isFullscreen ? "fixed inset-0 z-[80] bg-white p-4" : "h-[72vh]"}>
       <div className="h-full rounded-lg overflow-hidden border">
-        <MapContainer center={DEFAULT_CENTER} zoom={13} style={{ height: "100%", width: "100%" }}>
+        <MapContainer
+          center={DEFAULT_CENTER}
+          zoom={13}
+          zoomSnap={0}
+          zoomDelta={0.2}
+          wheelPxPerZoomLevel={220}
+          wheelDebounceTime={20}
+          scrollWheelZoom="center"
+          doubleClickZoom="center"
+          touchZoom
+          inertia
+          inertiaDeceleration={2600}
+          inertiaMaxSpeed={1600}
+          zoomAnimation
+          zoomAnimationThreshold={16}
+          fadeAnimation
+          markerZoomAnimation
+          style={{ height: "100%", minHeight: "320px", width: "100%", borderRadius: "8px", background: "#e2e8f0", zIndex: 0 }}
+        >
           <MapResizeHandler />
-          <TileLayer
-            url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
-            attribution='&copy; OpenStreetMap &copy; CARTO'
-          />
+          <RouteMapTiles />
           <FitLiveBounds buses={buses} />
 
           {buses.map((item) => (
@@ -313,8 +446,13 @@ function AllBusesMap({ buses, isFullscreen }: { buses: LiveBus[]; isFullscreen: 
               position={[item.location.latitude, item.location.longitude]}
               icon={createBusMarkerIcon("#0f766e", item.location.heading ?? 0)}
             >
-              <Tooltip permanent direction="top" offset={[0, -12]}>
-                {item.bus.busNumber}
+              <Tooltip
+                permanent
+                direction="top"
+                offset={[0, -24]}
+                className="!bg-white/95 !border !border-slate-200 !text-slate-800 !shadow-sm !rounded-md !px-2 !py-1 !font-medium"
+              >
+                <span className="text-[11px] font-medium">{item.bus.busNumber}</span>
               </Tooltip>
               <Popup>
                 <div className="text-sm">
@@ -327,6 +465,11 @@ function AllBusesMap({ buses, isFullscreen }: { buses: LiveBus[]; isFullscreen: 
           ))}
         </MapContainer>
       </div>
+      {buses.every((item) => item.routeStops.length === 0) && (
+        <p className="text-[11px] text-muted-foreground text-center mt-1">
+          📍 Select stops to view route path on map
+        </p>
+      )}
     </div>
   );
 }
