@@ -1,0 +1,1438 @@
+import { initializeApp } from "firebase-admin/app";
+import { getDatabase } from "firebase-admin/database";
+import { FieldValue, getFirestore } from "firebase-admin/firestore";
+import { getMessaging } from "firebase-admin/messaging";
+import { onValueWritten } from "firebase-functions/v2/database";
+import { onCall } from "firebase-functions/v2/https";
+import { logger } from "firebase-functions";
+
+initializeApp();
+
+const firestore = getFirestore();
+const realtimeDb = getDatabase();
+const messaging = getMessaging();
+
+type LatLng = { lat: number; lng: number };
+
+type Stop = {
+  id: string;
+  name: string;
+  lat: number;
+  lng: number;
+};
+
+type StopArrivalRuntime = {
+  lastNotifiedStopIds?: string[];
+  lastProcessedAtMs?: number;
+};
+
+type ParentTokenLookupResult = {
+  tokens: string[];
+  stats: {
+    parentDocs: number;
+    stopMatched: number;
+    busMatched: number;
+    tokenEligibleDocs: number;
+    docsMissingToken: number;
+    usedBusFallback?: boolean;
+    busFallbackTokenEligibleDocs?: number;
+    stopConstraintDocs?: number;
+    stopConstraintMismatchDocs?: number;
+    stopConstraintSample?: string[];
+  };
+};
+
+const BUS_COLLECTION = "buses";
+const ROUTES_COLLECTION = "routes";
+const STOPS_COLLECTION = "busStops";
+const PARENTS_COLLECTION = "parents";
+const STUDENTS_COLLECTION = "students";
+const COUNTERS_COLLECTION = "counters";
+const ADMISSION_COUNTER_DOC = "admissionNumber";
+const PARENT_COUNTER_DOC = "parentIdNumber";
+const RUNTIME_ROOT = "stopArrivalRuntime";
+
+const STOP_ARRIVAL_RADIUS_KM = 0.25;
+const MIN_PROCESS_INTERVAL_MS = 5000;
+const NOTIFICATION_COOLDOWN_MS = 60000;
+const PARENT_ID_PREFIX = "SVVP";
+const PARENT_ID_DIGITS = 4;
+
+type ParentLookupResult = {
+  fatherPhotoUrl: string | null;
+  motherPhotoUrl: string | null;
+  parentIdNumber: string | null;
+};
+
+type ParentLookupWithRef = ParentLookupResult & {
+  ref: FirebaseFirestore.DocumentReference<FirebaseFirestore.DocumentData>;
+};
+
+export const getAdmissionMetaPublic = onCall(
+  {
+    region: "asia-southeast1",
+  },
+  async (request) => {
+    const payload = (request.data ?? {}) as Record<string, unknown>;
+    const batch = String(payload.batch ?? "").trim();
+    const completionYear = String(payload.completionYear ?? "").trim();
+    const classApplyingFor = String(payload.classApplyingFor ?? "").trim();
+
+    const studentsSnap = await firestore.collection(STUDENTS_COLLECTION).get();
+    const admissionNumber = await peekNextAdmissionNumberServer();
+
+    let registrationNumber = "";
+    if (batch && completionYear && classApplyingFor) {
+      const completion = twoDigitYear(completionYear);
+      const matchingCount = studentsSnap.docs.filter((docSnap) => {
+        const row = docSnap.data() as Record<string, unknown>;
+        return (
+          twoDigitYear(String(row.completionYear ?? "")) === completion &&
+          String(row.classApplyingFor ?? "") === classApplyingFor &&
+          String(row.batch ?? "").trim() === batch
+        );
+      }).length;
+      registrationNumber = `${batch}${completion}${leftPadSerial(matchingCount + 1)}`;
+    }
+
+    return {
+      admissionNumber,
+      registrationNumber,
+    };
+  },
+);
+
+export const registerStudentPublic = onCall(
+  {
+    region: "asia-southeast1",
+  },
+  async (request) => {
+    const payload = (request.data ?? {}) as Record<string, unknown>;
+    const student = (payload.student ?? {}) as Record<string, unknown>;
+
+    const studentsSnap = await firestore.collection(STUDENTS_COLLECTION).get();
+    const requestedAdmissionNumber = String(student.admissionNumber ?? "").trim();
+    const admissionNumber = requestedAdmissionNumber || String(await issueNextAdmissionNumberServer());
+
+    if (requestedAdmissionNumber) {
+      await ensureAdmissionCounterAtLeastServer(requestedAdmissionNumber);
+    }
+
+    const batch = String(student.batch ?? "").trim();
+    const completionYear = String(student.completionYear ?? "").trim();
+    const classApplyingFor = String(student.classApplyingFor ?? "").trim();
+    let registrationNumber = String(student.registrationNumber ?? "").trim();
+
+    if (!registrationNumber && batch && completionYear && classApplyingFor) {
+      const completion = twoDigitYear(completionYear);
+      const matchingCount = studentsSnap.docs.filter((docSnap) => {
+        const row = docSnap.data() as Record<string, unknown>;
+        return (
+          twoDigitYear(String(row.completionYear ?? "")) === completion &&
+          String(row.classApplyingFor ?? "") === classApplyingFor &&
+          String(row.batch ?? "").trim() === batch
+        );
+      }).length;
+      registrationNumber = `${batch}${completion}${leftPadSerial(matchingCount + 1)}`;
+    }
+
+    const fatherMobile = normalizePhoneNumber(String(student.fatherMobile ?? ""));
+    const existingParent = fatherMobile ? await lookupParentFromParentsCollectionWithRef(fatherMobile) : null;
+
+    let assignedParentIdNumber = String(student.parentIdNumber ?? "").trim();
+    if (!assignedParentIdNumber) {
+      assignedParentIdNumber = existingParent?.parentIdNumber ?? (await getNextParentIdNumberServer());
+    } else {
+      await ensureParentCounterAtLeastServer(assignedParentIdNumber);
+    }
+
+    const fatherPhoto = readString(student.fatherPhoto) ?? existingParent?.fatherPhotoUrl ?? null;
+    const motherPhoto = readString(student.motherPhoto) ?? existingParent?.motherPhotoUrl ?? null;
+
+    const finalPayload = {
+      ...student,
+      admissionNumber,
+      registrationNumber,
+      fatherMobile,
+      fatherPhoto,
+      motherPhoto,
+      parentIdNumber: assignedParentIdNumber,
+      parentId: fatherMobile || assignedParentIdNumber,
+      createdAt: new Date(),
+      status: "Active",
+    };
+
+    const docRef = await firestore.collection(STUDENTS_COLLECTION).add(finalPayload);
+
+    if (fatherMobile) {
+      await upsertParentForStudentRegistration({
+        phone: fatherMobile,
+        fatherPhotoUrl: fatherPhoto,
+        motherPhotoUrl: motherPhoto,
+        fatherEmail: readString(student.fatherEmail),
+        motherEmail: readString(student.motherEmail),
+        fatherName: readString(student.fatherName),
+        parentIdNumber: assignedParentIdNumber,
+        studentDocId: docRef.id,
+      });
+    }
+
+    return {
+      id: docRef.id,
+      parentIdNumber: assignedParentIdNumber,
+      admissionNumber,
+      registrationNumber,
+    };
+  },
+);
+
+export const getParentChildrenPublic = onCall(
+  {
+    region: "asia-southeast1",
+  },
+  async (request) => {
+    const payload = (request.data ?? {}) as Record<string, unknown>;
+    const fatherMobile = normalizePhoneNumber(String(payload.fatherMobile ?? ""));
+    const motherMobile = normalizePhoneNumber(String(payload.motherMobile ?? ""));
+
+    const phoneCandidates = new Set<string>();
+    if (fatherMobile) {
+      for (const c of buildPhoneCandidates(fatherMobile)) phoneCandidates.add(c);
+    }
+    if (motherMobile) {
+      for (const c of buildPhoneCandidates(motherMobile)) phoneCandidates.add(c);
+    }
+
+    const allCandidates = Array.from(phoneCandidates);
+    if (allCandidates.length === 0) {
+      return { rows: [] };
+    }
+
+    const snapshots = await Promise.all([
+      ...allCandidates.map((candidate) =>
+        firestore.collection(STUDENTS_COLLECTION).where("fatherMobile", "==", candidate).get(),
+      ),
+      ...allCandidates.map((candidate) =>
+        firestore.collection(STUDENTS_COLLECTION).where("motherMobile", "==", candidate).get(),
+      ),
+      ...allCandidates.map((candidate) =>
+        firestore.collection(STUDENTS_COLLECTION).where("parentId", "==", candidate).get(),
+      ),
+    ]);
+
+    const unique = new Map<string, {
+      admissionNumber: string;
+      registrationNumber: string;
+      studentFullName: string;
+      studentPhoto: string;
+      classApplyingFor: string;
+      completionYear: string;
+    }>();
+
+    for (const snap of snapshots) {
+      for (const docSnap of snap.docs) {
+        const row = docSnap.data() as Record<string, unknown>;
+        const key = String(row.registrationNumber ?? row.admissionNumber ?? docSnap.id);
+        unique.set(key, {
+          admissionNumber: String(row.admissionNumber ?? ""),
+          registrationNumber: String(row.registrationNumber ?? ""),
+          studentFullName: String(row.studentFullName ?? ""),
+          studentPhoto: String(row.studentPhoto ?? ""),
+          classApplyingFor: String(row.classApplyingFor ?? ""),
+          completionYear: String(row.completionYear ?? ""),
+        });
+      }
+    }
+
+    return { rows: Array.from(unique.values()) };
+  },
+);
+
+export const getParentMetaPublic = onCall(
+  {
+    region: "asia-southeast1",
+  },
+  async () => {
+    const parentIdNumber = await peekNextParentIdNumberServer();
+    return { parentIdNumber };
+  },
+);
+
+type ParentPhotoLookupPayload = {
+  found: boolean;
+  fatherPhotoUrl: string | null;
+  motherPhotoUrl: string | null;
+  parentIdNumber: string | null;
+  source: "parents" | "students" | "none";
+};
+
+export const lookupParentPhotosPublic = onCall(
+  {
+    region: "asia-southeast1",
+  },
+  async (request): Promise<ParentPhotoLookupPayload> => {
+    const phoneRaw = String((request.data as Record<string, unknown> | undefined)?.phone ?? "");
+    const phone = normalizePhoneNumber(phoneRaw);
+
+    if (!phone || phone.length < 10) {
+      return {
+        found: false,
+        fatherPhotoUrl: null,
+        motherPhotoUrl: null,
+        parentIdNumber: null,
+        source: "none",
+      };
+    }
+
+    const parentMatch = await lookupParentFromParentsCollection(phone);
+    if (parentMatch) {
+      return {
+        found: !!(parentMatch.fatherPhotoUrl || parentMatch.motherPhotoUrl),
+        fatherPhotoUrl: parentMatch.fatherPhotoUrl,
+        motherPhotoUrl: parentMatch.motherPhotoUrl,
+        parentIdNumber: parentMatch.parentIdNumber,
+        source: "parents",
+      };
+    }
+
+    const studentMatch = await lookupParentFromStudentsCollection(phone);
+    if (studentMatch) {
+      return {
+        found: !!(studentMatch.fatherPhotoUrl || studentMatch.motherPhotoUrl),
+        fatherPhotoUrl: studentMatch.fatherPhotoUrl,
+        motherPhotoUrl: studentMatch.motherPhotoUrl,
+        parentIdNumber: studentMatch.parentIdNumber,
+        source: "students",
+      };
+    }
+
+    return {
+      found: false,
+      fatherPhotoUrl: null,
+      motherPhotoUrl: null,
+      parentIdNumber: null,
+      source: "none",
+    };
+  },
+);
+
+export const onBusLocationUpdated = onValueWritten(
+  {
+    ref: "/busLocations/{busKey}",
+    region: "asia-southeast1",
+  },
+  async (event) => {
+    const afterVal = event.data.after.val();
+    if (!afterVal || typeof afterVal !== "object") {
+      return;
+    }
+
+    const busKey = (event.params.busKey ?? "").toString().trim();
+    const latitude = toNumber((afterVal as Record<string, unknown>).latitude);
+    const longitude = toNumber((afterVal as Record<string, unknown>).longitude);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+      return;
+    }
+
+    const resolvedBusId = await resolveBusId(busKey, afterVal as Record<string, unknown>);
+    if (!resolvedBusId) {
+      logger.warn("No bus mapping found for bus location update", { busKey });
+      return;
+    }
+
+    try {
+      await processStopArrivals({
+        busId: resolvedBusId,
+        busPosition: { lat: latitude, lng: longitude },
+        sourceKey: busKey,
+        payloadTimestamp: String((afterVal as Record<string, unknown>).timestamp ?? ""),
+      });
+    } catch (error) {
+      logger.error("Stop arrival processing failed", {
+        busId: resolvedBusId,
+        error: String(error),
+      });
+    }
+  },
+);
+
+async function processStopArrivals({
+  busId,
+  busPosition,
+  sourceKey,
+  payloadTimestamp,
+}: {
+  busId: string;
+  busPosition: LatLng;
+  sourceKey: string;
+  payloadTimestamp: string;
+}): Promise<void> {
+  const busAliases = await getBusAliases(busId);
+  logger.info("Processing bus location", {
+    busId,
+    busLat: busPosition.lat,
+    busLng: busPosition.lng,
+    aliasCount: busAliases.size,
+    sourceKey,
+    payloadTimestamp,
+  });
+  const runtimeRef = realtimeDb.ref(`${RUNTIME_ROOT}/${busId}`);
+  const runtimeSnap = await runtimeRef.get();
+  const runtime = (runtimeSnap.val() as StopArrivalRuntime | null) ?? {};
+  const nowMs = Date.now();
+  const routeStopIds = await getRouteStopIdsForBus(busAliases);
+
+  if (runtime.lastProcessedAtMs && nowMs - runtime.lastProcessedAtMs < MIN_PROCESS_INTERVAL_MS) {
+    return;
+  }
+
+  const stopsSnap = await firestore.collection(STOPS_COLLECTION).get();
+  let linkedByBusField = 0;
+  let linkedByRoute = 0;
+  const stops: Stop[] = stopsSnap.docs
+    .map((doc) => {
+      const data = doc.data() as Record<string, unknown>;
+      const stopBusAlias = normalize(
+        String(
+          data.busId ??
+            data.busID ??
+            data.busNumber ??
+            data.registrationNumber ??
+            data.vehicleNumber ??
+            data.number ??
+            "",
+        ),
+      );
+
+      const linkedViaBusField = !!stopBusAlias && busAliases.has(stopBusAlias);
+      const linkedViaRoute = routeStopIds.has(doc.id);
+
+      if (!linkedViaBusField && !linkedViaRoute) {
+        return null;
+      }
+
+      if (linkedViaBusField) {
+        linkedByBusField += 1;
+      }
+      if (linkedViaRoute) {
+        linkedByRoute += 1;
+      }
+
+      return {
+        id: doc.id,
+        name: String(data.name ?? data.stopName ?? "Stop"),
+        lat: toNumber(data.lat ?? data.latitude) as number,
+        lng: toNumber(data.lng ?? data.longitude ?? data.lon) as number,
+      } satisfies Stop;
+    })
+    .filter((s): s is Stop => s !== null);
+
+  if (stops.length === 0) {
+    logger.warn("No busStops found for bus aliases", {
+      busId,
+      aliasCount: busAliases.size,
+      routeStopIds: routeStopIds.size,
+    });
+    return;
+  }
+
+  logger.info("Loaded candidate stops for bus", {
+    busId,
+    totalCandidateStops: stops.length,
+    linkedByBusField,
+    linkedByRoute,
+    routeStopIds: routeStopIds.size,
+  });
+
+  const nearestStop = stops.reduce<{ id: string; name: string; distanceKm: number } | null>((best, stop) => {
+    if (!Number.isFinite(stop.lat) || !Number.isFinite(stop.lng)) {
+      return best;
+    }
+    const distanceKm = haversineKm(busPosition, stop);
+    if (best === null || distanceKm < best.distanceKm) {
+      return { id: stop.id, name: stop.name, distanceKm };
+    }
+    return best;
+  }, null);
+
+  if (nearestStop) {
+    logger.info("Nearest stop diagnostics", {
+      busId,
+      sourceKey,
+      nearestStopId: nearestStop.id,
+      nearestStopName: nearestStop.name,
+      nearestDistanceMeters: Math.round(nearestStop.distanceKm * 1000),
+      stopArrivalRadiusMeters: Math.round(STOP_ARRIVAL_RADIUS_KM * 1000),
+    });
+  }
+
+  const lastNotifiedIds = new Set(runtime.lastNotifiedStopIds ?? []);
+  const nowNotifiedIds: string[] = [];
+
+  for (const stop of stops) {
+    if (!Number.isFinite(stop.lat) || !Number.isFinite(stop.lng)) {
+      continue;
+    }
+
+    const distanceKm = haversineKm(busPosition, stop);
+    if (distanceKm > STOP_ARRIVAL_RADIUS_KM) {
+      continue;
+    }
+
+    logger.info("Bus is inside stop radius", {
+      busId,
+      stopId: stop.id,
+      stopName: stop.name,
+      distanceMeters: Math.round(distanceKm * 1000),
+    });
+
+    nowNotifiedIds.push(stop.id);
+
+    if (lastNotifiedIds.has(stop.id)) {
+      const lastSentKey = `${busId}:${stop.id}`;
+      const lastSentSnap = await realtimeDb.ref(`${RUNTIME_ROOT}/lastSent/${lastSentKey}`).get();
+      const lastSentAt = (lastSentSnap.val() as number | null) ?? 0;
+      if (nowMs - lastSentAt < NOTIFICATION_COOLDOWN_MS) {
+        continue;
+      }
+    }
+
+    const tokenLookup = await getParentTokensForStop(stop.id, stop.name, busAliases);
+    const parentTokens = tokenLookup.tokens;
+    if (parentTokens.length === 0) {
+      logger.warn("No parent tokens found for near stop", {
+        busId,
+        stopId: stop.id,
+        stopName: stop.name,
+        ...tokenLookup.stats,
+      });
+      continue;
+    }
+
+    const title = `Bus arriving at ${stop.name}`;
+    const body = `Your school bus has arrived at ${stop.name}. Get ready!`;
+
+    try {
+      const sendResult = await messaging.sendEachForMulticast({
+        tokens: parentTokens,
+        notification: { title, body },
+        data: {
+          type: "bus_arrival",
+          busId,
+          stopId: stop.id,
+          stopName: stop.name,
+        },
+        android: {
+          priority: "high",
+          notification: {
+            channelId: "parent_bus_alert_v3",
+            sound: "alert_parent.wav",
+            defaultSound: false,
+            defaultVibrateTimings: true,
+            clickAction: "FLUTTER_NOTIFICATION_CLICK",
+          },
+        },
+        apns: {
+          headers: { "apns-priority": "10" },
+          payload: {
+            aps: {
+              sound: "default",
+              contentAvailable: true,
+            },
+          },
+        },
+      });
+
+      const failedTokenSamples: string[] = [];
+      const failureCodes = new Set<string>();
+      sendResult.responses.forEach((response, index) => {
+        if (response.success) {
+          return;
+        }
+
+        const code = response.error?.code ?? "unknown";
+        failureCodes.add(code);
+        if (failedTokenSamples.length < 3) {
+          failedTokenSamples.push(parentTokens[index]);
+        }
+      });
+
+      await realtimeDb.ref(`${RUNTIME_ROOT}/lastSent/${busId}:${stop.id}`).set(nowMs);
+      logger.info("Bus arrival notification sent", {
+        busId,
+        stopId: stop.id,
+        parentCount: parentTokens.length,
+        fcmSuccessCount: sendResult.successCount,
+        fcmFailureCount: sendResult.failureCount,
+        fcmFailureCodes: Array.from(failureCodes),
+        failedTokenSamples,
+        ...tokenLookup.stats,
+      });
+    } catch (error) {
+      logger.error("Failed to send notification", {
+        busId,
+        stopId: stop.id,
+        error: String(error),
+      });
+    }
+  }
+
+  await runtimeRef.set({
+    lastNotifiedStopIds: nowNotifiedIds,
+    lastProcessedAtMs: nowMs,
+  } satisfies StopArrivalRuntime);
+}
+
+async function getParentTokensForStop(
+  stopId: string,
+  stopName: string,
+  busAliases: Set<string>,
+): Promise<ParentTokenLookupResult> {
+  const parentsSnap = await firestore.collection(PARENTS_COLLECTION).get();
+  const tokenSet = new Set<string>();
+  const normalizedStopId = normalize(stopId);
+  const normalizedStopName = normalize(stopName);
+  const stats = {
+    parentDocs: parentsSnap.size,
+    stopMatched: 0,
+    busMatched: 0,
+    tokenEligibleDocs: 0,
+    docsMissingToken: 0,
+    usedBusFallback: false,
+    busFallbackTokenEligibleDocs: 0,
+    stopConstraintDocs: 0,
+    stopConstraintMismatchDocs: 0,
+    stopConstraintSample: [] as string[],
+  };
+
+  const normalizeSet = (values: unknown[]): Set<string> =>
+    new Set(values.map((v) => normalize(String(v ?? ""))).filter((v) => v.length > 0));
+
+  const normalizeStopSelections = (raw: unknown): Set<string> => {
+    if (!Array.isArray(raw)) {
+      return new Set<string>();
+    }
+
+    const values = new Set<string>();
+    for (const entry of raw) {
+      if (entry == null) {
+        continue;
+      }
+
+      if (typeof entry === "string" || typeof entry === "number") {
+        const normalized = normalize(String(entry));
+        if (normalized) {
+          values.add(normalized);
+        }
+        continue;
+      }
+
+      if (typeof entry === "object") {
+        const obj = entry as Record<string, unknown>;
+        for (const key of ["id", "stopId", "stopID", "name", "stopName", "value", "label"]) {
+          const normalized = normalize(String(obj[key] ?? ""));
+          if (normalized) {
+            values.add(normalized);
+          }
+        }
+      }
+    }
+
+    return values;
+  };
+
+  const hasIntersection = (a: Set<string>, b: Set<string>): boolean => {
+    for (const value of a) {
+      if (b.has(value)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  for (const doc of parentsSnap.docs) {
+    const data = doc.data() as Record<string, unknown>;
+
+    const parentStopIds = normalizeSet([
+      data.stopId,
+      data.stopID,
+      data.assignedStopId,
+      data.assignedStopID,
+      data.pickupStopId,
+      data.pickupStopID,
+      data.pickupStop,
+      data.stop,
+      data.stopName,
+      data.assignedStopName,
+      data.nearestStop,
+      data.nearestStopName,
+    ]);
+
+    const parentStopSelections = normalizeStopSelections(
+      data.assignedStopIds ?? data.assignedStops ?? data.stopIds ?? data.stops,
+    );
+
+    const parentBusIds = normalizeSet([
+      data.busId,
+      data.busID,
+      data.assignedBusId,
+      data.currentBusId,
+      data.assignedBus,
+      data.busNumber,
+      data.registrationNumber,
+      data.vehicleNumber,
+      data.number,
+    ]);
+
+    const alertBusIds = normalizeSet([
+      data.alertBusId,
+      data.alertBusID,
+      data.selectedAlertBusId,
+    ]);
+
+    const selectedStopIds = normalizeStopSelections(
+      Array.isArray(data.selectedAlertStopIds)
+        ? data.selectedAlertStopIds
+        : Array.isArray(data.alertStopIds)
+          ? data.alertStopIds
+          : Array.isArray(data.selectedStops)
+            ? data.selectedStops
+            : Array.isArray(data.selectedStopIds)
+              ? data.selectedStopIds
+              : [],
+    );
+
+    const hasSelectedStopConstraint = selectedStopIds.size > 0;
+    const hasDirectStopConstraint = parentStopIds.size > 0 || parentStopSelections.size > 0;
+    const hasExplicitStopConstraint = hasSelectedStopConstraint || hasDirectStopConstraint;
+    if (hasExplicitStopConstraint) {
+      stats.stopConstraintDocs += 1;
+    }
+
+    const stopMatchesDirect =
+      parentStopIds.has(normalizedStopId) ||
+      parentStopIds.has(normalizedStopName) ||
+      parentStopSelections.has(normalizedStopId) ||
+      parentStopSelections.has(normalizedStopName);
+
+    const stopMatchesSelection =
+      selectedStopIds.has(normalizedStopId) ||
+      selectedStopIds.has(normalizedStopName);
+
+    // If user explicitly selected alert stops, honor only those selections.
+    // Fallback to direct assigned stop fields only when no explicit selection exists.
+    const allowStop = hasSelectedStopConstraint ? stopMatchesSelection : stopMatchesDirect;
+
+    if (!allowStop) {
+      if (hasExplicitStopConstraint) {
+        stats.stopConstraintMismatchDocs += 1;
+        if (stats.stopConstraintSample.length < 6) {
+          for (const value of [...selectedStopIds, ...parentStopSelections, ...parentStopIds]) {
+            if (!value) {
+              continue;
+            }
+            if (!stats.stopConstraintSample.includes(value)) {
+              stats.stopConstraintSample.push(value);
+            }
+            if (stats.stopConstraintSample.length >= 6) {
+              break;
+            }
+          }
+        }
+      }
+      continue;
+    }
+    stats.stopMatched += 1;
+
+    const parentBusMatches = hasIntersection(parentBusIds, busAliases);
+    const alertBusMatches = hasIntersection(alertBusIds, busAliases);
+    const hasBusConstraint = parentBusIds.size > 0 || alertBusIds.size > 0;
+    if (hasBusConstraint && !parentBusMatches && !alertBusMatches) {
+      continue;
+    }
+    stats.busMatched += 1;
+
+    let docHasToken = false;
+
+    const fcmTokens = Array.isArray(data.fcmTokens) ? data.fcmTokens : [];
+    for (const token of fcmTokens) {
+      const t = String(token).trim();
+      if (t) {
+        tokenSet.add(t);
+        docHasToken = true;
+      }
+    }
+
+    const singleToken = String(data.fcmToken ?? "").trim();
+    if (singleToken) {
+      tokenSet.add(singleToken);
+      docHasToken = true;
+    }
+
+    const altTokenFields = ["notificationToken", "deviceToken", "pushToken", "fcm_token", "token"];
+    for (const field of altTokenFields) {
+      const token = String(data[field] ?? "").trim();
+      if (token) {
+        tokenSet.add(token);
+        docHasToken = true;
+      }
+    }
+
+    if (docHasToken) {
+      stats.tokenEligibleDocs += 1;
+    } else {
+      stats.docsMissingToken += 1;
+    }
+  }
+
+  const strictTokens = Array.from(tokenSet);
+  if (strictTokens.length > 0) {
+    return {
+      tokens: strictTokens,
+      stats,
+    };
+  }
+
+  const busFallbackTokens = getBusFallbackTokens(
+    parentsSnap.docs,
+    busAliases,
+    normalizedStopId,
+    normalizedStopName,
+  );
+  if (busFallbackTokens.length > 0) {
+    stats.usedBusFallback = true;
+    stats.busFallbackTokenEligibleDocs = busFallbackTokens.length;
+    return {
+      tokens: busFallbackTokens,
+      stats,
+    };
+  }
+
+  return {
+    tokens: [],
+    stats,
+  };
+}
+
+function getBusFallbackTokens(
+  parentDocs: Array<FirebaseFirestore.QueryDocumentSnapshot<FirebaseFirestore.DocumentData>>,
+  busAliases: Set<string>,
+  normalizedStopId: string,
+  normalizedStopName: string,
+): string[] {
+  const normalizeSet = (values: unknown[]): Set<string> =>
+    new Set(values.map((v) => normalize(String(v ?? ""))).filter((v) => v.length > 0));
+
+  const normalizeStopSelections = (raw: unknown): Set<string> => {
+    if (!Array.isArray(raw)) {
+      return new Set<string>();
+    }
+
+    const values = new Set<string>();
+    for (const entry of raw) {
+      if (entry == null) {
+        continue;
+      }
+
+      if (typeof entry === "string" || typeof entry === "number") {
+        const normalized = normalize(String(entry));
+        if (normalized) {
+          values.add(normalized);
+        }
+        continue;
+      }
+
+      if (typeof entry === "object") {
+        const obj = entry as Record<string, unknown>;
+        for (const key of ["id", "stopId", "stopID", "name", "stopName", "value", "label"]) {
+          const normalized = normalize(String(obj[key] ?? ""));
+          if (normalized) {
+            values.add(normalized);
+          }
+        }
+      }
+    }
+
+    return values;
+  };
+
+  const hasIntersection = (a: Set<string>, b: Set<string>): boolean => {
+    for (const value of a) {
+      if (b.has(value)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const tokenSet = new Set<string>();
+
+  for (const doc of parentDocs) {
+    const data = doc.data() as Record<string, unknown>;
+    const parentBusIds = normalizeSet([
+      data.busId,
+      data.busID,
+      data.assignedBusId,
+      data.currentBusId,
+      data.assignedBus,
+      data.busNumber,
+      data.registrationNumber,
+      data.vehicleNumber,
+      data.number,
+      data.alertBusId,
+      data.alertBusID,
+      data.selectedAlertBusId,
+    ]);
+
+    if (!hasIntersection(parentBusIds, busAliases)) {
+      continue;
+    }
+
+    const selectedStopIds = normalizeStopSelections(
+      Array.isArray(data.selectedAlertStopIds)
+        ? data.selectedAlertStopIds
+        : Array.isArray(data.alertStopIds)
+          ? data.alertStopIds
+          : Array.isArray(data.selectedStops)
+            ? data.selectedStops
+            : Array.isArray(data.selectedStopIds)
+              ? data.selectedStopIds
+              : [],
+    );
+
+    const parentStopIds = normalizeSet([
+      data.stopId,
+      data.stopID,
+      data.assignedStopId,
+      data.assignedStopID,
+      data.pickupStopId,
+      data.pickupStopID,
+      data.pickupStop,
+      data.stop,
+      data.stopName,
+      data.assignedStopName,
+      data.nearestStop,
+      data.nearestStopName,
+    ]);
+
+    const hasSelectedStopConstraint = selectedStopIds.size > 0;
+    const hasDirectStopConstraint = parentStopIds.size > 0;
+    const hasExplicitStopConstraint = hasSelectedStopConstraint || hasDirectStopConstraint;
+    if (hasExplicitStopConstraint) {
+      const matchesSelectedStop =
+        selectedStopIds.has(normalizedStopId) || selectedStopIds.has(normalizedStopName);
+      const matchesAssignedStop =
+        parentStopIds.has(normalizedStopId) || parentStopIds.has(normalizedStopName);
+
+      const allowStop = hasSelectedStopConstraint ? matchesSelectedStop : matchesAssignedStop;
+
+      if (!allowStop) {
+        continue;
+      }
+    }
+
+    const fcmTokens = Array.isArray(data.fcmTokens) ? data.fcmTokens : [];
+    for (const token of fcmTokens) {
+      const t = String(token).trim();
+      if (t) {
+        tokenSet.add(t);
+      }
+    }
+
+    const singleToken = String(data.fcmToken ?? "").trim();
+    if (singleToken) {
+      tokenSet.add(singleToken);
+    }
+
+    for (const field of ["notificationToken", "deviceToken", "pushToken", "fcm_token", "token"]) {
+      const token = String(data[field] ?? "").trim();
+      if (token) {
+        tokenSet.add(token);
+      }
+    }
+  }
+
+  return Array.from(tokenSet);
+}
+
+async function getBusAliases(busId: string): Promise<Set<string>> {
+  const aliases = new Set<string>();
+  const addAlias = (value: unknown): void => {
+    const normalized = normalize(String(value ?? ""));
+    if (normalized) {
+      aliases.add(normalized);
+    }
+  };
+
+  addAlias(busId);
+
+  try {
+    const busDoc = await firestore.collection(BUS_COLLECTION).doc(busId).get();
+    if (busDoc.exists) {
+      const data = busDoc.data() as Record<string, unknown>;
+      addAlias(busDoc.id);
+      addAlias(data.busId);
+      addAlias(data.busID);
+      addAlias(data.busNumber);
+      addAlias(data.registrationNumber);
+      addAlias(data.vehicleNumber);
+      addAlias(data.number);
+    }
+  } catch (error) {
+    logger.warn("Failed to expand bus aliases", { busId, error: String(error) });
+  }
+
+  return aliases;
+}
+
+async function getRouteStopIdsForBus(busAliases: Set<string>): Promise<Set<string>> {
+  const stopIds = new Set<string>();
+
+  try {
+    const routesSnap = await firestore.collection(ROUTES_COLLECTION).get();
+    for (const doc of routesSnap.docs) {
+      const data = doc.data() as Record<string, unknown>;
+      const routeBusAliases = new Set(
+        [
+          data.busId,
+          data.busID,
+          data.assignedBusId,
+          data.currentBusId,
+          data.busNumber,
+          data.registrationNumber,
+          data.vehicleNumber,
+          data.number,
+        ]
+          .map((v) => normalize(String(v ?? "")))
+          .filter((v) => v.length > 0),
+      );
+
+      let busMatched = false;
+      for (const alias of routeBusAliases) {
+        if (busAliases.has(alias)) {
+          busMatched = true;
+          break;
+        }
+      }
+
+      if (!busMatched) {
+        continue;
+      }
+
+      const routeStopIds = Array.isArray(data.stopIds) ? data.stopIds : [];
+      for (const stopId of routeStopIds) {
+        const normalizedStopId = String(stopId ?? "").trim();
+        if (normalizedStopId) {
+          stopIds.add(normalizedStopId);
+        }
+      }
+    }
+  } catch (error) {
+    logger.warn("Failed to read route stop ids", { error: String(error) });
+  }
+
+  return stopIds;
+}
+
+function haversineKm(a: LatLng, b: LatLng): number {
+  const R = 6371;
+  const dLat = degToRad(b.lat - a.lat);
+  const dLng = degToRad(b.lng - a.lng);
+  const x =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(degToRad(a.lat)) * Math.cos(degToRad(b.lat)) *
+      Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
+}
+
+function degToRad(v: number): number {
+  return (v * Math.PI) / 180;
+}
+
+function toNumber(value: unknown): number {
+  if (typeof value === "number") {
+    return value;
+  }
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : Number.NaN;
+}
+
+function normalize(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+function normalizePhoneNumber(value: string): string {
+  const digits = value.replace(/\D/g, "");
+  if (digits.length <= 10) return digits;
+  return digits.slice(-10);
+}
+
+function readString(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function firstString(data: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const value = readString(data[key]);
+    if (value) return value;
+  }
+  return null;
+}
+
+function buildPhoneCandidates(phone: string): string[] {
+  const raw = phone.trim();
+  const digits = raw.replace(/\D/g, "");
+  const last10 = normalizePhoneNumber(raw);
+  const candidates = new Set<string>();
+
+  if (raw) candidates.add(raw);
+  if (digits) candidates.add(digits);
+  if (last10) {
+    candidates.add(last10);
+    candidates.add(`91${last10}`);
+    candidates.add(`+91${last10}`);
+    candidates.add(`+91 ${last10}`);
+  }
+
+  return Array.from(candidates);
+}
+
+async function lookupParentFromParentsCollection(phone: string) {
+  const candidates = buildPhoneCandidates(phone);
+  const fields = ["phone", "mobile"] as const;
+
+  for (const field of fields) {
+    for (const candidate of candidates) {
+      const snap = await firestore
+        .collection(PARENTS_COLLECTION)
+        .where(field, "==", candidate)
+        .limit(1)
+        .get();
+      if (!snap.empty) {
+        const data = snap.docs[0].data() as Record<string, unknown>;
+        return {
+          fatherPhotoUrl: firstString(data, ["fatherPhotoUrl", "fatherPhotoURL", "fatherPhoto", "fatherphoto"]),
+          motherPhotoUrl: firstString(data, ["motherPhotoUrl", "motherPhotoURL", "motherPhoto", "motherphoto"]),
+          parentIdNumber: firstString(data, ["parentIdNumber"]),
+        };
+      }
+    }
+  }
+
+  const normalizedCandidates = new Set(candidates.map((c) => normalizePhoneNumber(c)).filter(Boolean));
+  const parentDocs = await firestore.collection(PARENTS_COLLECTION).get();
+  for (const docSnap of parentDocs.docs) {
+    const data = docSnap.data() as Record<string, unknown>;
+    const values = [
+      data.phone,
+      data.Phone,
+      data.mobile,
+      data.Mobile,
+      data.phoneDigits,
+      data.phoneLast10,
+      data.fatherMobile,
+      data.fathermobile,
+      data.motherMobile,
+      data.mothermobile,
+    ];
+    const matched = values.some((value) => normalizedCandidates.has(normalizePhoneNumber(String(value ?? ""))));
+    if (!matched) continue;
+    return {
+      fatherPhotoUrl: firstString(data, ["fatherPhotoUrl", "fatherPhotoURL", "fatherPhoto", "fatherphoto"]),
+      motherPhotoUrl: firstString(data, ["motherPhotoUrl", "motherPhotoURL", "motherPhoto", "motherphoto"]),
+      parentIdNumber: firstString(data, ["parentIdNumber"]),
+    };
+  }
+
+  return null;
+}
+
+async function lookupParentFromParentsCollectionWithRef(phone: string): Promise<ParentLookupWithRef | null> {
+  const candidates = buildPhoneCandidates(phone);
+  const fields = ["phone", "mobile"] as const;
+
+  for (const field of fields) {
+    for (const candidate of candidates) {
+      const snap = await firestore
+        .collection(PARENTS_COLLECTION)
+        .where(field, "==", candidate)
+        .limit(1)
+        .get();
+      if (!snap.empty) {
+        const docSnap = snap.docs[0];
+        const data = docSnap.data() as Record<string, unknown>;
+        return {
+          ref: docSnap.ref,
+          fatherPhotoUrl: firstString(data, ["fatherPhotoUrl", "fatherPhotoURL", "fatherPhoto", "fatherphoto"]),
+          motherPhotoUrl: firstString(data, ["motherPhotoUrl", "motherPhotoURL", "motherPhoto", "motherphoto"]),
+          parentIdNumber: firstString(data, ["parentIdNumber"]),
+        };
+      }
+    }
+  }
+
+  const normalizedCandidates = new Set(candidates.map((c) => normalizePhoneNumber(c)).filter(Boolean));
+  const parentDocs = await firestore.collection(PARENTS_COLLECTION).get();
+  for (const docSnap of parentDocs.docs) {
+    const data = docSnap.data() as Record<string, unknown>;
+    const values = [
+      data.phone,
+      data.Phone,
+      data.mobile,
+      data.Mobile,
+      data.phoneDigits,
+      data.phoneLast10,
+      data.fatherMobile,
+      data.fathermobile,
+      data.motherMobile,
+      data.mothermobile,
+    ];
+    const matched = values.some((value) => normalizedCandidates.has(normalizePhoneNumber(String(value ?? ""))));
+    if (!matched) continue;
+    return {
+      ref: docSnap.ref,
+      fatherPhotoUrl: firstString(data, ["fatherPhotoUrl", "fatherPhotoURL", "fatherPhoto", "fatherphoto"]),
+      motherPhotoUrl: firstString(data, ["motherPhotoUrl", "motherPhotoURL", "motherPhoto", "motherphoto"]),
+      parentIdNumber: firstString(data, ["parentIdNumber"]),
+    };
+  }
+
+  return null;
+}
+
+async function lookupParentFromStudentsCollection(phone: string) {
+  const candidates = buildPhoneCandidates(phone);
+  const scans = await Promise.all([
+    ...candidates.map((candidate) =>
+      firestore.collection("students").where("fatherMobile", "==", candidate).limit(1).get(),
+    ),
+    ...candidates.map((candidate) =>
+      firestore.collection("students").where("motherMobile", "==", candidate).limit(1).get(),
+    ),
+    ...candidates.map((candidate) =>
+      firestore.collection("students").where("parentId", "==", candidate).limit(1).get(),
+    ),
+  ]);
+
+  for (const snap of scans) {
+    if (snap.empty) continue;
+    const data = snap.docs[0].data() as Record<string, unknown>;
+    return {
+      fatherPhotoUrl: firstString(data, ["fatherPhoto", "fatherPhotoUrl", "fatherPhotoURL"]),
+      motherPhotoUrl: firstString(data, ["motherPhoto", "motherPhotoUrl", "motherPhotoURL"]),
+      parentIdNumber: firstString(data, ["parentIdNumber"]),
+    };
+  }
+
+  return null;
+}
+
+function parseParentIdSerial(parentId: unknown): number {
+  if (typeof parentId !== "string") return 0;
+  const value = parentId.trim().toUpperCase();
+  if (!value.startsWith(PARENT_ID_PREFIX)) return 0;
+  const serialPart = value.slice(PARENT_ID_PREFIX.length);
+  if (!/^\d+$/.test(serialPart)) return 0;
+  return Number(serialPart);
+}
+
+function twoDigitYear(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed.length <= 2) return trimmed.padStart(2, "0");
+  return trimmed.slice(-2);
+}
+
+function leftPadSerial(value: number): string {
+  return String(value).padStart(3, "0");
+}
+
+function parseAdmissionNumber(value: unknown): number {
+  if (typeof value !== "string" && typeof value !== "number") return 0;
+  const text = String(value).trim();
+  if (!/^\d+$/.test(text)) return 0;
+  return Number(text);
+}
+
+async function getLastIssuedAdmissionNumberServer(): Promise<number> {
+  const counterRef = firestore.collection(COUNTERS_COLLECTION).doc(ADMISSION_COUNTER_DOC);
+  const counterSnap = await counterRef.get();
+  const fromCounter = Number(counterSnap.get("lastIssued") ?? 0);
+
+  if (Number.isFinite(fromCounter) && fromCounter >= 700) {
+    return Math.floor(fromCounter);
+  }
+
+  const studentsSnap = await firestore.collection(STUDENTS_COLLECTION).get();
+  let maxExisting = 699;
+  studentsSnap.docs.forEach((docSnap) => {
+    const row = docSnap.data() as Record<string, unknown>;
+    const parsed = parseAdmissionNumber(row.admissionNumber);
+    if (parsed > maxExisting) maxExisting = parsed;
+  });
+
+  await counterRef.set({ lastIssued: maxExisting, updatedAt: new Date() }, { merge: true });
+  return maxExisting;
+}
+
+async function peekNextAdmissionNumberServer(): Promise<number> {
+  const lastIssued = await getLastIssuedAdmissionNumberServer();
+  return lastIssued + 1;
+}
+
+async function issueNextAdmissionNumberServer(): Promise<number> {
+  const counterRef = firestore.collection(COUNTERS_COLLECTION).doc(ADMISSION_COUNTER_DOC);
+  const lastIssued = await getLastIssuedAdmissionNumberServer();
+  const next = lastIssued + 1;
+  await counterRef.set({ lastIssued: next, updatedAt: new Date() }, { merge: true });
+  return next;
+}
+
+async function ensureAdmissionCounterAtLeastServer(value: unknown): Promise<void> {
+  const parsed = parseAdmissionNumber(value);
+  if (parsed <= 0) return;
+  const counterRef = firestore.collection(COUNTERS_COLLECTION).doc(ADMISSION_COUNTER_DOC);
+  const lastIssued = await getLastIssuedAdmissionNumberServer();
+  if (parsed > lastIssued) {
+    await counterRef.set({ lastIssued: parsed, updatedAt: new Date() }, { merge: true });
+  }
+}
+
+async function getLastIssuedParentSerialServer(): Promise<number> {
+  const counterRef = firestore.collection(COUNTERS_COLLECTION).doc(PARENT_COUNTER_DOC);
+  const counterSnap = await counterRef.get();
+  const fromCounter = Number(counterSnap.get("lastIssuedSerial") ?? 0);
+
+  if (Number.isFinite(fromCounter) && fromCounter > 0) {
+    return Math.floor(fromCounter);
+  }
+
+  const [parentSnapshot, studentSnapshot] = await Promise.all([
+    firestore.collection(PARENTS_COLLECTION).get(),
+    firestore.collection(STUDENTS_COLLECTION).get(),
+  ]);
+
+  let maxSerial = 0;
+  parentSnapshot.docs.forEach((docSnap) => {
+    const row = docSnap.data() as Record<string, unknown>;
+    const serial = parseParentIdSerial(row.parentIdNumber);
+    if (serial > maxSerial) maxSerial = serial;
+  });
+
+  studentSnapshot.docs.forEach((docSnap) => {
+    const row = docSnap.data() as Record<string, unknown>;
+    const serial = parseParentIdSerial(row.parentIdNumber);
+    if (serial > maxSerial) maxSerial = serial;
+  });
+
+  await counterRef.set({ lastIssuedSerial: maxSerial, updatedAt: new Date() }, { merge: true });
+  return maxSerial;
+}
+
+async function peekNextParentIdNumberServer(): Promise<string> {
+  const nextSerial = (await getLastIssuedParentSerialServer()) + 1;
+  return `${PARENT_ID_PREFIX}${String(nextSerial).padStart(PARENT_ID_DIGITS, "0")}`;
+}
+
+async function getNextParentIdNumberServer(): Promise<string> {
+  const counterRef = firestore.collection(COUNTERS_COLLECTION).doc(PARENT_COUNTER_DOC);
+  const nextSerial = (await getLastIssuedParentSerialServer()) + 1;
+  await counterRef.set({ lastIssuedSerial: nextSerial, updatedAt: new Date() }, { merge: true });
+  return `${PARENT_ID_PREFIX}${String(nextSerial).padStart(PARENT_ID_DIGITS, "0")}`;
+}
+
+async function ensureParentCounterAtLeastServer(parentId: unknown): Promise<void> {
+  const serial = parseParentIdSerial(parentId);
+  if (serial <= 0) return;
+  const counterRef = firestore.collection(COUNTERS_COLLECTION).doc(PARENT_COUNTER_DOC);
+  const current = await getLastIssuedParentSerialServer();
+  if (serial > current) {
+    await counterRef.set({ lastIssuedSerial: serial, updatedAt: new Date() }, { merge: true });
+  }
+}
+
+async function upsertParentForStudentRegistration(params: {
+  phone: string;
+  fatherPhotoUrl: string | null;
+  motherPhotoUrl: string | null;
+  fatherEmail: string | null;
+  motherEmail: string | null;
+  fatherName: string | null;
+  parentIdNumber: string;
+  studentDocId: string;
+}): Promise<void> {
+  const existing = await lookupParentFromParentsCollectionWithRef(params.phone);
+  const parentPayload: Record<string, unknown> = {
+    phone: params.phone,
+    mobile: params.phone,
+    phoneDigits: params.phone,
+    phoneLast10: params.phone,
+    parentIdNumber: params.parentIdNumber,
+    updatedAt: new Date(),
+  };
+
+  if (params.fatherPhotoUrl) parentPayload.fatherPhotoUrl = params.fatherPhotoUrl;
+  if (params.motherPhotoUrl) parentPayload.motherPhotoUrl = params.motherPhotoUrl;
+  if (params.fatherEmail) parentPayload.fatherEmail = params.fatherEmail;
+  if (params.motherEmail) parentPayload.motherEmail = params.motherEmail;
+  if (params.fatherName) parentPayload.name = params.fatherName;
+
+  if (existing) {
+    await existing.ref.set(parentPayload, { merge: true });
+    await existing.ref.set(
+      {
+        studentIds: FieldValue.arrayUnion(params.studentDocId),
+      },
+      { merge: true },
+    );
+    return;
+  }
+
+  await firestore.collection(PARENTS_COLLECTION).add({
+    ...parentPayload,
+    studentIds: [params.studentDocId],
+    createdAt: new Date(),
+  });
+}
+
+async function resolveBusId(busKey: string, payload: Record<string, unknown>): Promise<string | null> {
+  const rawBusKey = busKey.trim();
+  const normalizedBusKey = normalize(rawBusKey);
+
+  if (rawBusKey) {
+    const directRaw = await firestore.collection(BUS_COLLECTION).doc(rawBusKey).get();
+    if (directRaw.exists) {
+      return directRaw.id;
+    }
+  }
+
+  if (normalizedBusKey && normalizedBusKey !== rawBusKey) {
+    const direct = await firestore.collection(BUS_COLLECTION).doc(normalizedBusKey).get();
+    if (direct.exists) {
+      return direct.id;
+    }
+  }
+
+  const candidates = new Set<string>();
+  const payloadBusIdRaw = String(payload.busId ?? "").trim();
+  const payloadBusIdNormalized = normalize(payloadBusIdRaw);
+
+  if (rawBusKey) candidates.add(rawBusKey);
+  if (normalizedBusKey) candidates.add(normalizedBusKey);
+  if (payloadBusIdRaw) candidates.add(payloadBusIdRaw);
+  if (payloadBusIdNormalized) candidates.add(payloadBusIdNormalized);
+
+  const fields = ["id", "busId", "busID", "busNumber", "registrationNumber", "vehicleNumber", "number"];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    for (const field of fields) {
+      const snap = await firestore.collection(BUS_COLLECTION).where(field, "==", candidate).limit(1).get();
+      if (!snap.empty) {
+        return snap.docs[0].id;
+      }
+    }
+  }
+
+  return null;
+}

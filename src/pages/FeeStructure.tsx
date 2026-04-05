@@ -13,32 +13,12 @@ import {
   type FeeStructure, type StopFee,
 } from "@/lib/feeService";
 import { fetchStops, type BusStop } from "@/lib/transportService";
-
-// Generate academic year options around the current year
-function generateYearOptions(): string[] {
-  const now = new Date().getFullYear();
-  return Array.from({ length: 6 }, (_, i) => {
-    const y = now - 2 + i;
-    return `${y}-${y + 1}`;
-  });
-}
-
-// Decide a sensible default year. In India the academic year April→March:
-// if current month ≥ April (4) we're in year/year+1, else (year-1)/year.
-function defaultAcademicYear(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const start = now.getMonth() >= 3 ? y : y - 1; // month is 0-indexed
-  return `${start}-${start + 1}`;
-}
-
-const YEAR_OPTIONS = generateYearOptions();
+import { CLASS_OPTIONS } from "@/lib/admissionTypes";
 
 const FeeStructurePage = () => {
   const [stops, setStops] = useState<BusStop[]>([]);
   const [structures, setStructures] = useState<FeeStructure[]>([]);
-  const [selectedYear, setSelectedYear] = useState(defaultAcademicYear());
-  const [admissionFee, setAdmissionFee] = useState(0);
+  const [selectedGrade, setSelectedGrade] = useState("");
   const [academicFee, setAcademicFee] = useState(0);
   const [stopFees, setStopFees] = useState<StopFee[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -57,20 +37,18 @@ const FeeStructurePage = () => {
 
   // Whenever the selected year or loaded data changes, populate the form
   const populateForm = useCallback(
-    (year: string, allStops: BusStop[], allStructures: FeeStructure[]) => {
-      const existing = allStructures.find((s) => s.academicYear === year);
+    (grade: string, allStops: BusStop[], allStructures: FeeStructure[]) => {
+      const existing = allStructures.find((s) => s.grade === grade);
       const baseStopFees: StopFee[] = allStops.map((s) => {
         const found = existing?.stopFees?.find((sf) => sf.stopId === s.id);
         return found ?? { stopId: s.id!, stopName: s.name, fee: 0 };
       });
       if (existing) {
         setEditingId(existing.id!);
-        setAdmissionFee(existing.admissionFee);
         setAcademicFee(existing.academicFee);
         setStopFees(baseStopFees);
       } else {
         setEditingId(null);
-        setAdmissionFee(0);
         setAcademicFee(0);
         setStopFees(baseStopFees);
       }
@@ -79,8 +57,8 @@ const FeeStructurePage = () => {
   );
 
   useEffect(() => {
-    populateForm(selectedYear, stops, structures);
-  }, [selectedYear, stops, structures, populateForm]);
+    populateForm(selectedGrade, stops, structures);
+  }, [selectedGrade, stops, structures, populateForm]);
 
   const updateStopFee = (stopId: string, fee: number) =>
     setStopFees((prev) =>
@@ -88,13 +66,13 @@ const FeeStructurePage = () => {
     );
 
   const handleSave = async () => {
-    if (!selectedYear) {
-      toast.error("Academic year is required");
+    if (!selectedGrade) {
+      toast.error("Grade is required");
       return;
     }
     setSaving(true);
     try {
-      const payload = { academicYear: selectedYear, admissionFee, academicFee, stopFees };
+      const payload = { grade: selectedGrade, academicFee, stopFees };
       if (editingId) {
         await updateFeeStructure(editingId, payload);
         toast.success("Fee structure updated");
@@ -114,7 +92,7 @@ const FeeStructurePage = () => {
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Fee Structure</h1>
         <p className="text-sm text-muted-foreground mt-0.5">
-          Define admission fees, academic fees, and bus stop fees by academic year.
+          Define academic fees and bus stop fees class-wise.
         </p>
       </div>
 
@@ -131,37 +109,26 @@ const FeeStructurePage = () => {
             </CardHeader>
             <CardContent className="space-y-5">
 
-              {/* Academic year */}
+              {/* Grade */}
               <div className="space-y-1 max-w-xs">
-                <Label>Academic Year *</Label>
-                <Select value={selectedYear} onValueChange={setSelectedYear}>
+                <Label>Grade / Class *</Label>
+                <Select value={selectedGrade} onValueChange={setSelectedGrade}>
                   <SelectTrigger>
-                    <SelectValue placeholder="Select year" />
+                    <SelectValue placeholder="Select class" />
                   </SelectTrigger>
                   <SelectContent>
-                    {YEAR_OPTIONS.map((y) => (
-                      <SelectItem key={y} value={y}>{y}</SelectItem>
+                    {CLASS_OPTIONS.map((grade) => (
+                      <SelectItem key={grade} value={grade}>{grade}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
 
               {/* General fees */}
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1">
                   <Label className="flex items-center gap-1.5">
-                    <IndianRupee className="h-3.5 w-3.5 text-primary" /> Admission Fee (₹)
-                  </Label>
-                  <Input
-                    type="number"
-                    min={0}
-                    value={admissionFee}
-                    onChange={(e) => setAdmissionFee(Math.max(0, Number(e.target.value)))}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="flex items-center gap-1.5">
-                    <IndianRupee className="h-3.5 w-3.5 text-primary" /> Academic Fee (₹)
+                    <IndianRupee className="h-3.5 w-3.5 text-primary" /> Academic Fee (₹ per year)
                   </Label>
                   <Input
                     type="number"
@@ -175,7 +142,7 @@ const FeeStructurePage = () => {
               {/* Bus stop fees table */}
               <div className="space-y-2">
                 <Label className="flex items-center gap-1.5">
-                  <Bus className="h-3.5 w-3.5 text-blue-500" /> Bus Stop Fees (₹ per term)
+                  <Bus className="h-3.5 w-3.5 text-blue-500" /> Bus Stop Fees (₹ per year)
                 </Label>
                 {stopFees.length === 0 ? (
                   <div className="border rounded-lg py-8 text-center">
@@ -195,7 +162,7 @@ const FeeStructurePage = () => {
                             Stop Name
                           </th>
                           <th className="text-left px-4 py-2.5 text-xs font-medium text-muted-foreground w-44">
-                            Annual Bus Fee (₹)
+                            Yearly Bus Fee (₹)
                           </th>
                         </tr>
                       </thead>
@@ -244,16 +211,15 @@ const FeeStructurePage = () => {
                   {structures.map((s) => (
                     <button
                       key={s.id}
-                      onClick={() => setSelectedYear(s.academicYear)}
+                      onClick={() => setSelectedGrade(s.grade)}
                       className={`w-full text-left px-3 py-2.5 rounded-lg border text-sm transition-colors ${
-                        selectedYear === s.academicYear
+                        selectedGrade === s.grade
                           ? "border-primary bg-primary/5 text-primary font-medium"
                           : "border-border hover:bg-muted"
                       }`}
                     >
-                      <p className="font-medium">{s.academicYear}</p>
+                      <p className="font-medium">{s.grade}</p>
                       <p className="text-xs text-muted-foreground mt-0.5">
-                        Admission: ₹{s.admissionFee.toLocaleString()} ·{" "}
                         Academic: ₹{s.academicFee.toLocaleString()}
                       </p>
                       {!!s.stopFees?.length && (

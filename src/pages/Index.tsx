@@ -123,12 +123,15 @@ const Index = () => {
 
     setIsSubmitting(true);
     try {
-      const { parentIdNumber } = await saveStudent(formData);
+      const { parentIdNumber, admissionNumber, registrationNumber } = await saveStudent(formData);
 
       // Merge the server-assigned parentIdNumber back into formData
-      const finalData: StudentFormData = parentIdNumber
-        ? { ...formData, parentIdNumber }
-        : formData;
+      const finalData: StudentFormData = {
+        ...formData,
+        parentIdNumber: parentIdNumber || formData.parentIdNumber,
+        admissionNumber: admissionNumber || formData.admissionNumber,
+        registrationNumber: registrationNumber || formData.registrationNumber,
+      };
       setFormData(finalData);
 
       let pdfBlob: Blob | null = null;

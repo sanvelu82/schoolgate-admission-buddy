@@ -1,9 +1,11 @@
+import { useEffect } from "react";
 import { StudentFormData } from "@/lib/admissionTypes";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { FormField } from "./FormField";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Plus, Trash2 } from "lucide-react";
+import { getFeeStructureByGrade } from "@/lib/feeService";
 
 interface Props {
   data: StudentFormData;
@@ -15,6 +17,27 @@ export const Step8Fees = ({ data, onChange }: Props) => {
     return acadFee + vanFee + addFees.reduce((sum, f) => sum + f.amount, 0);
   };
 
+  useEffect(() => {
+    if (!data.classApplyingFor) return;
+
+    let active = true;
+    getFeeStructureByGrade(data.classApplyingFor)
+      .then((structure) => {
+        if (!active || !structure) return;
+        const total = calcTotal(structure.academicFee ?? 0, data.vanFee, data.additionalFees);
+        onChange({
+          academicFee: structure.academicFee ?? 0,
+          totalFee: total,
+          finalFee: total - data.rteAmount - (data.scholarshipAmount || 0),
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [data.classApplyingFor]);
+
   const updateFee = (key: "academicFee" | "vanFee", val: string) => {
     const num = Math.max(0, Number(val) || 0);
     const updates = { [key]: num } as Partial<StudentFormData>;
@@ -24,14 +47,18 @@ export const Step8Fees = ({ data, onChange }: Props) => {
       data.additionalFees
     );
     updates.totalFee = newTotal;
-    updates.finalFee = newTotal - data.rteAmount;
+    updates.finalFee = newTotal - data.rteAmount - (data.scholarshipAmount || 0);
     onChange(updates);
   };
 
   const addAdditionalFee = () => {
     const newFees = [...data.additionalFees, { name: "", amount: 0 }];
     const total = calcTotal(data.academicFee, data.vanFee, newFees);
-    onChange({ additionalFees: newFees, totalFee: total, finalFee: total - data.rteAmount });
+    onChange({
+      additionalFees: newFees,
+      totalFee: total,
+      finalFee: total - data.rteAmount - (data.scholarshipAmount || 0),
+    });
   };
 
   const updateAdditionalFee = (idx: number, field: "name" | "amount", val: string) => {
@@ -42,13 +69,29 @@ export const Step8Fees = ({ data, onChange }: Props) => {
       newFees[idx] = { ...newFees[idx], name: val };
     }
     const total = calcTotal(data.academicFee, data.vanFee, newFees);
-    onChange({ additionalFees: newFees, totalFee: total, finalFee: total - data.rteAmount });
+    onChange({
+      additionalFees: newFees,
+      totalFee: total,
+      finalFee: total - data.rteAmount - (data.scholarshipAmount || 0),
+    });
   };
 
   const removeAdditionalFee = (idx: number) => {
     const newFees = data.additionalFees.filter((_, i) => i !== idx);
     const total = calcTotal(data.academicFee, data.vanFee, newFees);
-    onChange({ additionalFees: newFees, totalFee: total, finalFee: total - data.rteAmount });
+    onChange({
+      additionalFees: newFees,
+      totalFee: total,
+      finalFee: total - data.rteAmount - (data.scholarshipAmount || 0),
+    });
+  };
+
+  const handleScholarshipChange = (value: string) => {
+    const scholarshipAmount = Math.max(0, Number(value) || 0);
+    onChange({
+      scholarshipAmount,
+      finalFee: data.totalFee - data.rteAmount - scholarshipAmount,
+    });
   };
 
   return (
@@ -67,6 +110,15 @@ export const Step8Fees = ({ data, onChange }: Props) => {
                 <Input type="number" min={0} value={data.vanFee || ""} onChange={(e) => updateFee("vanFee", e.target.value)} placeholder="₹" />
               </FormField>
             )}
+            <FormField label="Scholarship Discount">
+              <Input
+                type="number"
+                min={0}
+                value={data.scholarshipAmount || ""}
+                onChange={(e) => handleScholarshipChange(e.target.value)}
+                placeholder="₹"
+              />
+            </FormField>
           </div>
 
           {data.additionalFees.length > 0 && (
@@ -96,6 +148,7 @@ export const Step8Fees = ({ data, onChange }: Props) => {
             <div className="text-right">
               <p className="text-sm text-muted-foreground">Total Fee</p>
               <p className="text-2xl font-bold text-foreground">₹{data.totalFee.toLocaleString("en-IN")}</p>
+              <p className="text-sm text-muted-foreground mt-1">Final after discounts: ₹{Math.max(0, data.finalFee || 0).toLocaleString("en-IN")}</p>
             </div>
           </div>
         </CardContent>

@@ -72,7 +72,7 @@ const Login = () => {
                 <div className="rounded-2xl border border-white/25 bg-white/10 p-5 backdrop-blur-sm">
                   <div className="flex items-center gap-4">
                     <img
-                      src="https://i.ibb.co/qYxNQQPx/Picture2.png"
+                      src="/school-logo.png"
                       alt="SRI VINAYAGA VIDYALAYA"
                       className="h-12 w-auto object-contain"
                       loading="lazy"
@@ -93,7 +93,7 @@ const Login = () => {
               <div className="text-center mb-8 px-2">
                 <div className="flex justify-center mb-4">
                   <img
-                    src="https://i.ibb.co/qYxNQQPx/Picture2.png"
+                    src="/school-logo.png"
                     alt="SRI VINAYAGA VIDYALAYA Logo"
                     className="h-20 w-auto max-w-[240px] object-contain"
                     loading="eager"

@@ -69,6 +69,7 @@ export interface StudentFormData {
   academicFee: number;
   vanFee: number;
   additionalFees: { name: string; amount: number }[];
+  scholarshipAmount: number;
   totalFee: number;
 
   // Step 9 - RTE
@@ -98,7 +99,7 @@ export const INITIAL_FORM_DATA: StudentFormData = {
 
   classApplyingFor: "",
   section: "",
-  mediumOfInstruction: "",
+  mediumOfInstruction: "English",
   admissionType: "",
   dateOfAdmission: new Date().toISOString().split("T")[0],
   batch: "",
@@ -128,7 +129,7 @@ export const INITIAL_FORM_DATA: StudentFormData = {
   street: "",
   areaLocality: "",
   cityVillage: "",
-  district: "",
+  district: "Dharmapuri",
   state: "Tamil Nadu",
   pincode: "",
 
@@ -146,6 +147,7 @@ export const INITIAL_FORM_DATA: StudentFormData = {
   academicFee: 0,
   vanFee: 0,
   additionalFees: [],
+  scholarshipAmount: 0,
   totalFee: 0,
 
   rteApplied: "No",

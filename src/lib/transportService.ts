@@ -90,10 +90,24 @@ export interface BusLocation {
   timestamp?: string;
 }
 
+export interface StopAlertGroup {
+  id?: string;
+  name: string;
+  routeId: string;
+  busId: string;
+  triggerStopId: string;
+  targetStopIds: string[];
+  isActive: boolean;
+  cooldownMinutes?: number;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
 const BUSES = "buses";
 const STOPS = "busStops";
 const ROUTES = "routes";
 const BUS_STOP_ASSIGNMENTS = "busStopAssignments";
+const STOP_ALERT_GROUPS = "stopAlertGroups";
 
 // ── Bus CRUD ─────────────────────────────────────────────────────────────────
 
@@ -110,11 +124,18 @@ export async function deleteBus(id: string): Promise<void> {
   await deleteDoc(doc(db, BUSES, id));
 }
 
-export function subscribeBuses(callback: (buses: Bus[]) => void): Unsubscribe {
+export function subscribeBuses(callback: (buses: Bus[]) => void, onError?: (error: unknown) => void): Unsubscribe {
   const q = query(collection(db, BUSES), orderBy("createdAt", "asc"));
-  return onSnapshot(q, (snap) => {
-    callback(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Bus, "id">) })));
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      callback(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Bus, "id">) })));
+    },
+    (error) => {
+      console.error("[subscribeBuses] snapshot failed", error);
+      if (onError) onError(error);
+    },
+  );
 }
 
 // ── Stop CRUD ─────────────────────────────────────────────────────────────────
@@ -132,11 +153,18 @@ export async function deleteStop(id: string): Promise<void> {
   await deleteDoc(doc(db, STOPS, id));
 }
 
-export function subscribeStops(callback: (stops: BusStop[]) => void): Unsubscribe {
+export function subscribeStops(callback: (stops: BusStop[]) => void, onError?: (error: unknown) => void): Unsubscribe {
   const q = query(collection(db, STOPS), orderBy("createdAt", "asc"));
-  return onSnapshot(q, (snap) => {
-    callback(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BusStop, "id">) })));
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      callback(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BusStop, "id">) })));
+    },
+    (error) => {
+      console.error("[subscribeStops] snapshot failed", error);
+      if (onError) onError(error);
+    },
+  );
 }
 
 export async function fetchStops(): Promise<BusStop[]> {
@@ -162,11 +190,18 @@ export async function deleteBusStopAssignment(id: string): Promise<void> {
   await deleteDoc(doc(db, BUS_STOP_ASSIGNMENTS, id));
 }
 
-export function subscribeBusStopAssignments(callback: (assignments: BusStopAssignment[]) => void): Unsubscribe {
+export function subscribeBusStopAssignments(callback: (assignments: BusStopAssignment[]) => void, onError?: (error: unknown) => void): Unsubscribe {
   const q = query(collection(db, BUS_STOP_ASSIGNMENTS), orderBy("createdAt", "asc"));
-  return onSnapshot(q, (snap) => {
-    callback(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BusStopAssignment, "id">) })));
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      callback(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BusStopAssignment, "id">) })));
+    },
+    (error) => {
+      console.error("[subscribeBusStopAssignments] snapshot failed", error);
+      if (onError) onError(error);
+    },
+  );
 }
 
 // ── Route CRUD ──────────────────────────────────────────────────────────────────
@@ -184,11 +219,18 @@ export async function deleteRoute(id: string): Promise<void> {
   await deleteDoc(doc(db, ROUTES, id));
 }
 
-export function subscribeRoutes(callback: (routes: Route[]) => void): Unsubscribe {
+export function subscribeRoutes(callback: (routes: Route[]) => void, onError?: (error: unknown) => void): Unsubscribe {
   const q = query(collection(db, ROUTES), orderBy("createdAt", "asc"));
-  return onSnapshot(q, (snap) => {
-    callback(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Route, "id">) })));
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      callback(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Route, "id">) })));
+    },
+    (error) => {
+      console.error("[subscribeRoutes] snapshot failed", error);
+      if (onError) onError(error);
+    },
+  );
 }
 
 export async function fetchRoutes(): Promise<Route[]> {
@@ -202,6 +244,42 @@ export async function fetchRoutesByBusId(busId: string): Promise<Route[]> {
   return snap.docs
     .map((d) => ({ id: d.id, ...(d.data() as Omit<Route, "id">) }))
     .filter((route) => route.busId === busId);
+}
+
+// ── Stop Alert Groups CRUD ───────────────────────────────────────────────────
+
+export async function addStopAlertGroup(group: Omit<StopAlertGroup, "id">): Promise<string> {
+  const ref = await addDoc(collection(db, STOP_ALERT_GROUPS), {
+    ...group,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return ref.id;
+}
+
+export async function updateStopAlertGroup(id: string, group: Partial<StopAlertGroup>): Promise<void> {
+  await updateDoc(doc(db, STOP_ALERT_GROUPS, id), {
+    ...group,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function deleteStopAlertGroup(id: string): Promise<void> {
+  await deleteDoc(doc(db, STOP_ALERT_GROUPS, id));
+}
+
+export function subscribeStopAlertGroups(callback: (groups: StopAlertGroup[]) => void, onError?: (error: unknown) => void): Unsubscribe {
+  const q = query(collection(db, STOP_ALERT_GROUPS), orderBy("createdAt", "asc"));
+  return onSnapshot(
+    q,
+    (snap) => {
+      callback(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StopAlertGroup, "id">) })));
+    },
+    (error) => {
+      console.error("[subscribeStopAlertGroups] snapshot failed", error);
+      if (onError) onError(error);
+    },
+  );
 }
 
 // ── Live Location (Realtime Database) ───────────────────────────────────────

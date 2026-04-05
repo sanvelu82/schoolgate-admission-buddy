@@ -29,6 +29,7 @@ interface Props {
 
 export const Step2AdmissionDetails = ({ data, onChange }: Props) => {
   const [pendingAdmissionTypeClass, setPendingAdmissionTypeClass] = useState<string | null>(null);
+  const mediumValue = data.mediumOfInstruction || "English";
 
   const applyClassSelection = (cls: string, admissionType: string) => {
     const year = data.dateOfAdmission ? new Date(data.dateOfAdmission).getFullYear() : new Date().getFullYear();
@@ -104,7 +105,7 @@ export const Step2AdmissionDetails = ({ data, onChange }: Props) => {
             </FormField>
 
             <FormField label="Medium of Instruction" required>
-              <Select value={data.mediumOfInstruction} onValueChange={(v) => onChange({ mediumOfInstruction: v })}>
+              <Select value={mediumValue} onValueChange={(v) => onChange({ mediumOfInstruction: v })}>
                 <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="Tamil">Tamil</SelectItem>

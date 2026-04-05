@@ -33,9 +33,16 @@ export async function deleteStaff(id: string): Promise<void> {
   await deleteDoc(doc(db, STAFF, id));
 }
 
-export function subscribeStaff(callback: (members: StaffMember[]) => void): Unsubscribe {
+export function subscribeStaff(callback: (members: StaffMember[]) => void, onError?: (error: unknown) => void): Unsubscribe {
   const q = query(collection(db, STAFF), orderBy("createdAt", "asc"));
-  return onSnapshot(q, (snap) => {
-    callback(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StaffMember, "id">) })));
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      callback(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StaffMember, "id">) })));
+    },
+    (error) => {
+      console.error("[subscribeStaff] snapshot failed", error);
+      if (onError) onError(error);
+    },
+  );
 }

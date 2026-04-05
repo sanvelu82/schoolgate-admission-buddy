@@ -1,5 +1,6 @@
 let successAudio: HTMLAudioElement | null = null;
 let warningAudio: HTMLAudioElement | null = null;
+let parentAlertAudio: HTMLAudioElement | null = null;
 
 function playAudio(audio: HTMLAudioElement | null) {
   if (!audio) return;
@@ -29,4 +30,16 @@ export function playScanSuccessSound() {
 
 export function playScanDuplicateSound() {
   playAudio(getWarningAudio());
+}
+
+function getParentAlertAudio() {
+  if (!parentAlertAudio) {
+    parentAlertAudio = new Audio("/alert_parent.wav");
+    parentAlertAudio.preload = "auto";
+  }
+  return parentAlertAudio;
+}
+
+export function playParentAlertSound() {
+  playAudio(getParentAlertAudio());
 }

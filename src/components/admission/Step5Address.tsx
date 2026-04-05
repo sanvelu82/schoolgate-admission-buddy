@@ -39,7 +39,7 @@ export const Step5Address = ({ data, onChange }: Props) => (
           <Input value={data.cityVillage} onChange={(e) => onChange({ cityVillage: e.target.value })} placeholder="City or village" />
         </FormField>
         <FormField label="District" required>
-          <Select value={data.district} onValueChange={(v) => onChange({ district: v })}>
+          <Select value={data.district || "Dharmapuri"} onValueChange={(v) => onChange({ district: v })}>
             <SelectTrigger><SelectValue placeholder="Select district" /></SelectTrigger>
             <SelectContent>
               {TN_DISTRICTS.map((d) => (

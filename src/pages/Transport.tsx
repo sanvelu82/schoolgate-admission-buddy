@@ -15,7 +15,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import {
   Bus, MapPin, Users, Route as RouteIcon, Plus, Pencil, Trash2, Clock,
-  LayoutDashboard, ChevronsUpDown, Check, Maximize2, Minimize2, Navigation,
+  LayoutDashboard, ChevronsUpDown, Check, Maximize2, Minimize2, Navigation, BellRing,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -23,15 +23,17 @@ import {
   addStop, updateStop, deleteStop,
   subscribeBusStopAssignments, addBusStopAssignment, updateBusStopAssignment, deleteBusStopAssignment,
   subscribeRoutes, addRoute, updateRoute, deleteRoute,
-  type Bus as BusType, type BusStop, type Route, type BusStopAssignment, type RouteCheckpoint, type RouteLegMetric,
+  subscribeStopAlertGroups,
+  type Bus as BusType, type BusStop, type Route, type BusStopAssignment, type RouteCheckpoint, type RouteLegMetric, type StopAlertGroup,
 } from "@/lib/transportService";
 import { subscribeStaff, type StaffMember } from "@/lib/facultyService";
 import { LeafletMap } from "@/components/transport/LeafletMap";
 import { RouteMap, type RouteStop } from "@/components/transport/RouteMap";
 import { LiveTracking } from "@/components/transport/LiveTracking";
+import { AlertGroupsConfig } from "@/components/transport/AlertGroupsConfig";
 import { cn } from "@/lib/utils";
 
-type TransportView = "dashboard" | "buses" | "stops" | "routes" | "live";
+type TransportView = "dashboard" | "buses" | "stops" | "routes" | "live" | "alerts";
 
 const EMPTY_BUS: Omit<BusType, "id"> = { busNumber: "", capacity: 40, isActive: true };
 
@@ -50,6 +52,7 @@ const Transport = () => {
   const [stops, setStops] = useState<BusStop[]>([]);
   const [assignments, setAssignments] = useState<BusStopAssignment[]>([]);
   const [routes, setRoutes] = useState<Route[]>([]);
+  const [alertGroups, setAlertGroups] = useState<StopAlertGroup[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
 
   // Bus dialog
@@ -122,8 +125,9 @@ const Transport = () => {
     const u2 = subscribeStops(setStops);
     const u3 = subscribeBusStopAssignments(setAssignments);
     const u4 = subscribeRoutes(setRoutes);
-    const u5 = subscribeStaff(setStaff);
-    return () => { u1(); u2(); u3(); u4(); u5(); };
+    const u5 = subscribeStopAlertGroups(setAlertGroups);
+    const u6 = subscribeStaff(setStaff);
+    return () => { u1(); u2(); u3(); u4(); u5(); u6(); };
   }, []);
 
   useEffect(() => {
@@ -1282,6 +1286,7 @@ const Transport = () => {
           { key: "stops",     label: "Manage Stops",  icon: MapPin },
           { key: "routes",    label: "Manage Routes", icon: RouteIcon },
           { key: "live",      label: "Live Track",    icon: Navigation },
+          { key: "alerts",    label: "Alert Groups",  icon: BellRing },
         ].map(({ key, label, icon: Icon }) => (
           <button
             key={key}
@@ -1304,6 +1309,14 @@ const Transport = () => {
       {view === "stops"     && renderStops()}
       {view === "routes"    && renderRoutes()}
       {view === "live"      && <LiveTracking />}
+      {view === "alerts"    && (
+        <AlertGroupsConfig
+          buses={buses}
+          routes={routes}
+          stops={stops}
+          groups={alertGroups}
+        />
+      )}
 
       {/* ── Bus Dialog ── */}
       <Dialog open={busDialogOpen} onOpenChange={setBusDialogOpen}>

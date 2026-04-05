@@ -59,8 +59,8 @@ const ForgotPassword = () => {
             </p>
             <p className="text-xs text-slate-500 mb-6 bg-blue-50 p-3 rounded-lg">
               <strong>Administrator Contact:</strong><br />
-              Email: admin@svvhitech.com<br />
-              Phone: +91 9876543210
+              Email: svvhitech2014@gmail.com<br />
+              Phone: +91 9942127827
             </p>
             <Button
               onClick={() => navigate("/login")}

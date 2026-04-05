@@ -108,18 +108,32 @@ function toStudentLookup(id: string, data: StudentFormData): StudentLookup {
   };
 }
 
-export function subscribeStockItems(callback: (items: StockItem[]) => void): Unsubscribe {
+export function subscribeStockItems(callback: (items: StockItem[]) => void, onError?: (error: unknown) => void): Unsubscribe {
   const q = query(collection(db, STOCK_ITEMS_COLLECTION), orderBy("name", "asc"));
-  return onSnapshot(q, (snapshot) => {
-    callback(snapshot.docs.map((row) => toStockItem(row.id, row.data() as Record<string, unknown>)));
-  });
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      callback(snapshot.docs.map((row) => toStockItem(row.id, row.data() as Record<string, unknown>)));
+    },
+    (error) => {
+      console.error("[subscribeStockItems] snapshot failed", error);
+      if (onError) onError(error);
+    },
+  );
 }
 
-export function subscribeStockTransactions(callback: (rows: StockTransaction[]) => void): Unsubscribe {
+export function subscribeStockTransactions(callback: (rows: StockTransaction[]) => void, onError?: (error: unknown) => void): Unsubscribe {
   const q = query(collection(db, STOCK_TRANSACTIONS_COLLECTION), orderBy("createdAt", "desc"));
-  return onSnapshot(q, (snapshot) => {
-    callback(snapshot.docs.map((row) => ({ id: row.id, ...(row.data() as Omit<StockTransaction, "id">) })));
-  });
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      callback(snapshot.docs.map((row) => ({ id: row.id, ...(row.data() as Omit<StockTransaction, "id">) })));
+    },
+    (error) => {
+      console.error("[subscribeStockTransactions] snapshot failed", error);
+      if (onError) onError(error);
+    },
+  );
 }
 
 export async function createStockItem(input: CreateStockItemInput): Promise<string> {

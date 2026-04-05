@@ -1,0 +1,10 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Temporary broad access to unblock web features that rely on direct client reads/writes.
+    // Once all flows are migrated to callable APIs, tighten these rules collection-by-collection.
+    match /{document=**} {
+      allow read, write: if true;
+    }
+  }
+}

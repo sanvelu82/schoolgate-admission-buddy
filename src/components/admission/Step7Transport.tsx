@@ -5,7 +5,11 @@ import { FormField } from "./FormField";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { subscribeBuses, subscribeStops, type Bus, type BusStop } from "@/lib/transportService";
 import { Badge } from "@/components/ui/badge";
-import { Bus, MapPin, IndianRupee } from "lucide-react";
+import { Bus, Check, ChevronsUpDown, IndianRupee, MapPin } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { cn } from "@/lib/utils";
 
 interface Props {
   data: StudentFormData;
@@ -15,6 +19,7 @@ interface Props {
 export const Step7Transport = ({ data, onChange }: Props) => {
   const [stops, setStops] = useState<BusStop[]>([]);
   const [buses, setBuses] = useState<Bus[]>([]);
+  const [stopPickerOpen, setStopPickerOpen] = useState(false);
 
   useEffect(() => {
     const unsubscribeStops = subscribeStops(setStops);
@@ -37,7 +42,11 @@ export const Step7Transport = ({ data, onChange }: Props) => {
         pickupLocation: "",
         vanFee: 0,
         totalFee: data.academicFee + data.additionalFees.reduce((s, f) => s + f.amount, 0),
-        finalFee: data.academicFee + data.additionalFees.reduce((s, f) => s + f.amount, 0) - data.rteAmount,
+        finalFee:
+          data.academicFee +
+          data.additionalFees.reduce((s, f) => s + f.amount, 0) -
+          data.rteAmount -
+          (data.scholarshipAmount || 0),
       });
       return;
     }
@@ -51,7 +60,7 @@ export const Step7Transport = ({ data, onChange }: Props) => {
       pickupLocation: stop.name,
       vanFee: stop.busFee ?? 0,
       totalFee: total,
-      finalFee: total - data.rteAmount,
+      finalFee: total - data.rteAmount - (data.scholarshipAmount || 0),
     });
   };
 
@@ -66,7 +75,7 @@ export const Step7Transport = ({ data, onChange }: Props) => {
         pickupLocation: "",
         dropLocation: "",
         totalFee: base,
-        finalFee: base - data.rteAmount,
+        finalFee: base - data.rteAmount - (data.scholarshipAmount || 0),
       });
     } else {
       onChange({ transportRequired: v });
@@ -76,13 +85,11 @@ export const Step7Transport = ({ data, onChange }: Props) => {
   const selectedStop = stops.find((s) => s.id === data.stopId);
   const selectedBusNumber = selectedStop ? getBusNumber(selectedStop) : "";
 
-  // Group stops by bus for the dropdown
-  const busGroups = stops.reduce<Record<string, BusStop[]>>((acc, stop) => {
-    const key = getBusNumber(stop) || stop.busId;
-    if (!acc[key]) acc[key] = [];
-    acc[key].push(stop);
-    return acc;
-  }, {});
+  const stopLabel = (stop: BusStop) => {
+    const busNo = getBusNumber(stop) || "—";
+    const landmark = stop.landmark ? ` (${stop.landmark})` : "";
+    return `${stop.name}${landmark} · Bus ${busNo} · ₹${stop.busFee ?? 0}/yr`;
+  };
 
   return (
     <div className="animate-fade-in space-y-6">
@@ -109,26 +116,52 @@ export const Step7Transport = ({ data, onChange }: Props) => {
                     No stops configured yet. Please add stops in Transport → Manage Stops.
                   </p>
                 ) : (
-                  <Select value={data.stopId || "__none__"} onValueChange={handleStopSelect}>
-                    <SelectTrigger className="w-full max-w-md">
-                      <SelectValue placeholder="Choose a stop…" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="__none__">— Select a stop —</SelectItem>
-                      {Object.entries(busGroups).map(([busNum, groupStops]) => (
-                        <div key={busNum}>
-                          <div className="px-2 py-1.5 text-xs font-semibold text-muted-foreground flex items-center gap-1.5 bg-muted/40">
-                            <Bus className="h-3 w-3" /> Bus {busNum}
-                          </div>
-                          {groupStops.map((stop) => (
-                            <SelectItem key={stop.id} value={stop.id!}>
-                              {stop.name}{stop.landmark ? ` (${stop.landmark})` : ""} — ₹{stop.busFee ?? 0}/yr
-                            </SelectItem>
-                          ))}
-                        </div>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <Popover open={stopPickerOpen} onOpenChange={setStopPickerOpen}>
+                    <PopoverTrigger asChild>
+                      <Button
+                        variant="outline"
+                        role="combobox"
+                        aria-expanded={stopPickerOpen}
+                        className="w-full max-w-md justify-between"
+                      >
+                        {selectedStop ? stopLabel(selectedStop) : "Choose a stop..."}
+                        <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-[420px] p-0" align="start">
+                      <Command>
+                        <CommandInput placeholder="Search stop, bus, landmark..." />
+                        <CommandList>
+                          <CommandEmpty>No stop found.</CommandEmpty>
+                          <CommandGroup>
+                            <CommandItem
+                              value="none"
+                              onSelect={() => {
+                                handleStopSelect("__none__");
+                                setStopPickerOpen(false);
+                              }}
+                            >
+                              <Check className={cn("mr-2 h-4 w-4", !selectedStop ? "opacity-100" : "opacity-0")} />
+                              — Select a stop —
+                            </CommandItem>
+                            {stops.map((stop) => (
+                              <CommandItem
+                                key={stop.id}
+                                value={`${stop.name} ${stop.landmark || ""} ${getBusNumber(stop)} ${stop.busFee ?? 0}`}
+                                onSelect={() => {
+                                  handleStopSelect(stop.id!);
+                                  setStopPickerOpen(false);
+                                }}
+                              >
+                                <Check className={cn("mr-2 h-4 w-4", data.stopId === stop.id ? "opacity-100" : "opacity-0")} />
+                                {stopLabel(stop)}
+                              </CommandItem>
+                            ))}
+                          </CommandGroup>
+                        </CommandList>
+                      </Command>
+                    </PopoverContent>
+                  </Popover>
                 )}
               </FormField>
 

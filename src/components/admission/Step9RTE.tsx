@@ -12,15 +12,30 @@ interface Props {
 export const Step9RTE = ({ data, onChange }: Props) => {
   const handleRTEApplied = (val: string) => {
     if (val === "No") {
-      onChange({ rteApplied: val, rteApplicationNumber: "", rteStatus: "", rteAmount: 0, finalFee: data.totalFee });
+      onChange({
+        rteApplied: val,
+        rteApplicationNumber: "",
+        rteStatus: "",
+        rteAmount: 0,
+        finalFee: data.totalFee - (data.scholarshipAmount || 0),
+      });
     } else {
-      onChange({ rteApplied: val, rteStatus: "Pending", rteAmount: 0, finalFee: data.totalFee });
+      onChange({
+        rteApplied: val,
+        rteStatus: "Pending",
+        rteAmount: 0,
+        finalFee: data.totalFee - (data.scholarshipAmount || 0),
+      });
     }
   };
 
   const handleStatusChange = (status: string) => {
     if (status === "Pending" || status === "Rejected") {
-      onChange({ rteStatus: status, rteAmount: 0, finalFee: data.totalFee });
+      onChange({
+        rteStatus: status,
+        rteAmount: 0,
+        finalFee: data.totalFee - (data.scholarshipAmount || 0),
+      });
     } else {
       onChange({ rteStatus: status });
     }
@@ -28,7 +43,10 @@ export const Step9RTE = ({ data, onChange }: Props) => {
 
   const handleAmountChange = (val: string) => {
     const amount = Number(val) || 0;
-    onChange({ rteAmount: amount, finalFee: data.totalFee - amount });
+    onChange({
+      rteAmount: amount,
+      finalFee: data.totalFee - amount - (data.scholarshipAmount || 0),
+    });
   };
 
   return (
@@ -76,6 +94,10 @@ export const Step9RTE = ({ data, onChange }: Props) => {
             <div>
               <p className="text-sm text-muted-foreground">Total Fee</p>
               <p className="text-lg font-semibold">₹{data.totalFee.toLocaleString("en-IN")}</p>
+            </div>
+            <div>
+              <p className="text-sm text-muted-foreground">Scholarship</p>
+              <p className="text-lg font-semibold text-primary">- ₹{(data.scholarshipAmount || 0).toLocaleString("en-IN")}</p>
             </div>
             <div>
               <p className="text-sm text-muted-foreground">RTE Amount</p>

@@ -1,5 +1,6 @@
 import {
   UserPlus, Users, IndianRupee, Bell, Bus, Boxes, PackagePlus, ScanLine, Send, GraduationCap, Car, HeartHandshake, LayoutDashboard, LogOut, Key,
+  Menu,
 } from "lucide-react";
 import { useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
@@ -20,6 +21,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
 import ChangePasswordDialog from "./ChangePasswordDialog";
 import { cn } from "@/lib/utils";
 
@@ -73,10 +81,37 @@ function NavDropdownItem({ title, url, icon: Icon, desc, color }: typeof student
   );
 }
 
+function MobileNavLink({
+  title,
+  url,
+  icon: Icon,
+  active,
+}: {
+  title: string;
+  url: string;
+  icon: typeof LayoutDashboard;
+  active: boolean;
+}) {
+  return (
+    <NavLink
+      to={url}
+      end
+      className={cn(
+        "flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium transition-colors",
+        active ? "bg-pink-50 text-pink-600" : "text-slate-700 hover:bg-slate-50",
+      )}
+    >
+      <Icon className="h-4 w-4" />
+      <span>{title}</span>
+    </NavLink>
+  );
+}
+
 export function TopNav() {
   const location = useLocation();
   const { user } = useAuth();
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const isStudentActive = studentItems.some((i) => location.pathname === i.url);
   const isFacultyActive = facultyItems.some((i) => location.pathname === i.url) || location.pathname === "/faculty";
   const isTransportActive = transportItems.some((i) => location.pathname === i.url) || location.pathname === "/transport";
@@ -97,27 +132,27 @@ export function TopNav() {
     .substring(0, 2) || "AD";
 
   return (
-    <header className="h-20 bg-white border-b border-slate-100 flex items-center px-8 sticky top-0 z-50 shadow-sm w-full">
+    <header className="sticky top-0 z-50 flex h-auto w-full items-center border-b border-slate-100 bg-white px-3 py-3 shadow-sm sm:px-4 lg:h-20 lg:px-8">
 
       {/* ── Logo ── */}
-      <NavLink to="/" className="flex items-center gap-3 mr-10 shrink-0 group">
+      <NavLink to="/" className="flex min-w-0 items-center gap-2.5 shrink-0 group sm:gap-3 lg:mr-10">
         <img
-          src="https://i.ibb.co/qYxNQQPx/Picture2.png"
+          src="/school-logo.png"
           alt="SVV School Logo"
-          className="h-14 w-14 rounded-xl object-contain drop-shadow-sm"
+          className="h-11 w-11 rounded-xl object-contain drop-shadow-sm sm:h-14 sm:w-14"
         />
-        <div className="flex flex-col justify-center">
-          <p className="text-slate-900 text-base font-black leading-tight tracking-tight">SVV HI-TECH</p>
-          <p className="text-[11px] font-bold text-pink-500 leading-tight tracking-widest uppercase">Sri Vinayaga Vidyalaya</p>
-          <p className="text-[9px] font-semibold text-slate-400 leading-tight tracking-wider uppercase">School · Tamil Nadu</p>
+        <div className="flex min-w-0 flex-col justify-center">
+          <p className="truncate text-sm font-black leading-tight tracking-tight text-slate-900 sm:text-base">SVV HI-TECH</p>
+          <p className="hidden text-[11px] font-bold leading-tight tracking-widest text-pink-500 uppercase sm:block">Sri Vinayaga Vidyalaya</p>
+          <p className="hidden text-[9px] font-semibold leading-tight tracking-wider text-slate-400 uppercase sm:block">School · Tamil Nadu</p>
         </div>
       </NavLink>
 
       {/* ── Divider ── */}
-      <div className="h-8 w-px bg-slate-100 mr-6 shrink-0" />
+      <div className="mr-4 hidden h-8 w-px shrink-0 bg-slate-100 lg:block" />
 
       {/* ── Navigation ── */}
-      <nav className="flex items-center gap-1 flex-1">
+      <nav className="hidden flex-1 items-center gap-1 lg:flex">
 
         {/* Dashboard direct link */}
         <NavLink
@@ -256,8 +291,63 @@ export function TopNav() {
 
       </nav>
 
+      <div className="flex flex-1 items-center justify-end gap-2 lg:hidden">
+        <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+          <SheetTrigger asChild>
+            <button className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-700 transition-colors hover:bg-slate-50">
+              <Menu className="h-5 w-5" />
+              <span className="sr-only">Open navigation menu</span>
+            </button>
+          </SheetTrigger>
+          <SheetContent side="left" className="w-[88vw] max-w-sm p-0">
+            <SheetHeader className="border-b px-4 py-4 text-left">
+              <SheetTitle className="text-base">Navigation</SheetTitle>
+            </SheetHeader>
+            <div className="max-h-[calc(100vh-5rem)] overflow-y-auto px-3 py-4">
+              <div className="mb-4 flex items-center gap-3 rounded-2xl bg-slate-50 p-3">
+                <div className="h-10 w-10 rounded-xl bg-pink-50 flex items-center justify-center text-pink-600 font-bold">{userInitials}</div>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-slate-900">{user?.displayName || "Admin"}</p>
+                  <p className="truncate text-xs text-slate-500">{user?.email || "Tamil Nadu"}</p>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <MobileNavLink title="Dashboard" url="/" icon={LayoutDashboard} active={location.pathname === "/"} />
+                <MobileNavLink title="Students" url="/students" icon={Users} active={isStudentActive} />
+                <MobileNavLink title="Faculty" url="/faculty" icon={GraduationCap} active={isFacultyActive} />
+                <MobileNavLink title="Transport" url="/transport" icon={Bus} active={isTransportActive} />
+                <MobileNavLink title="Stock" url="/stock" icon={Boxes} active={isStockActive} />
+                <MobileNavLink title="Fees" url="/fees" icon={IndianRupee} active={location.pathname === "/fees"} />
+                <MobileNavLink title="Attendance" url="/attendance" icon={Bell} active={location.pathname === "/attendance"} />
+              </div>
+
+              <div className="mt-5 space-y-2 border-t pt-4">
+                <button
+                  onClick={() => {
+                    setChangePasswordOpen(true);
+                    setMobileMenuOpen(false);
+                  }}
+                  className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
+                >
+                  <Key className="h-4 w-4" />
+                  Change Password
+                </button>
+                <button
+                  onClick={handleLogout}
+                  className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium text-red-600 transition-colors hover:bg-red-50"
+                >
+                  <LogOut className="h-4 w-4" />
+                  Logout
+                </button>
+              </div>
+            </div>
+          </SheetContent>
+        </Sheet>
+      </div>
+
       {/* ── Right side ── */}
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="hidden items-center gap-2 shrink-0 lg:flex">
         <button className="relative h-9 w-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-pink-500 hover:bg-pink-50 transition-colors">
           <Bell className="h-4 w-4" />
           <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-pink-500" />

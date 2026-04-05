@@ -75,14 +75,15 @@ export const Step11Review = ({ data }: Props) => (
     <ReviewSection
       title="Parent Details"
       items={[
+        { label: "Primary Mobile", value: data.fatherMobile },
+        { label: "Alternate Mobile", value: data.motherMobile },
+        { label: "Common Email", value: data.fatherEmail || data.motherEmail },
         { label: "Father Name", value: data.fatherName },
         { label: "Father Qualification", value: data.fatherQualification },
         { label: "Father Occupation", value: data.fatherOccupation },
-        { label: "Father Mobile", value: data.fatherMobile },
         { label: "Mother Name", value: data.motherName },
         { label: "Mother Qualification", value: data.motherQualification },
         { label: "Mother Occupation", value: data.motherOccupation },
-        { label: "Mother Mobile", value: data.motherMobile },
       ]}
     />
 
@@ -145,6 +146,7 @@ export const Step11Review = ({ data }: Props) => (
         { label: "Van Fee", value: `₹${data.vanFee.toLocaleString("en-IN")}` },
         ...data.additionalFees.map((f) => ({ label: f.name || "Additional", value: `₹${f.amount.toLocaleString("en-IN")}` })),
         { label: "Total Fee", value: `₹${data.totalFee.toLocaleString("en-IN")}` },
+        { label: "Scholarship", value: `₹${(data.scholarshipAmount || 0).toLocaleString("en-IN")}` },
         { label: "RTE Amount", value: `₹${data.rteAmount.toLocaleString("en-IN")}` },
         { label: "Final Fee", value: `₹${(data.finalFee || data.totalFee).toLocaleString("en-IN")}` },
       ]}

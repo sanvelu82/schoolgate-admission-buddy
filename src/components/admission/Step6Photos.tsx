@@ -210,14 +210,31 @@ export const Step6Photos = ({ data, onChange }: Props) => {
   const checkedPhone = useRef<string>("");
 
   useEffect(() => {
-    const phone = data.fatherMobile?.trim();
-    if (!phone || phone === checkedPhone.current) return;
+    const phone = (data.fatherMobile ?? "").replace(/\D/g, "").slice(0, 10);
+
+    if (!phone) {
+      checkedPhone.current = "";
+      setParentFound(false);
+      setChecking(false);
+      return;
+    }
+
+    if (phone.length < 10) {
+      checkedPhone.current = "";
+      setParentFound(false);
+      setChecking(false);
+      return;
+    }
+
+    if (phone === checkedPhone.current) return;
     checkedPhone.current = phone;
-    if (phone.length < 10) return;
+
+    let cancelled = false;
 
     setChecking(true);
     lookupParentPhotos(phone)
       .then(({ fatherPhotoUrl, motherPhotoUrl, found }) => {
+        if (cancelled || checkedPhone.current !== phone) return;
         if (found) {
           setParentFound(true);
           onChange({
@@ -228,9 +245,21 @@ export const Step6Photos = ({ data, onChange }: Props) => {
           setParentFound(false);
         }
       })
-      .catch(() => setParentFound(false))
-      .finally(() => setChecking(false));
-  }, [data.fatherMobile]);
+      .catch((error) => {
+        if (!cancelled) {
+          console.error("[Step6Photos] lookupParentPhotos failed", { phone, error });
+          checkedPhone.current = "";
+          setParentFound(false);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setChecking(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [data.fatherMobile, data.fatherPhoto, data.motherPhoto, onChange]);
 
   return (
     <div className="animate-fade-in space-y-6">

@@ -12,6 +12,7 @@ import { Printer, Download, RotateCcw, User, Users } from "lucide-react";
 import { downloadAdmissionApplicationPdf, printAdmissionApplicationPdf } from "@/lib/admissionFormPdf";
 import { getChildrenByParentPhones, type ParentChildStudent } from "@/lib/firestoreService";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 
 interface Props {
 	data: StudentFormData;
@@ -723,8 +724,13 @@ export const Step12Print = ({ data, admissionPdf, admissionNumber, onNewRegistra
 
 	const handlePrintAdmissionForm = () => {
 		if (!admissionPdf) return;
-		try { printAdmissionApplicationPdf(admissionPdf); }
-		catch { console.error("Unable to open print preview."); }
+		try {
+			printAdmissionApplicationPdf(admissionPdf);
+		} catch {
+			console.error("Unable to open print preview.");
+			downloadAdmissionApplicationPdf(admissionPdf, admissionNumber);
+			toast.warning("Popup blocked. Downloaded PDF instead.");
+		}
 	};
 
 	const handleDownloadAdmissionForm = () => {
@@ -737,7 +743,10 @@ export const Step12Print = ({ data, admissionPdf, admissionNumber, onNewRegistra
 		if (!targetRef) return;
 		const cardElement = targetRef.querySelector<HTMLElement>(side === "front" ? ".id-card-front" : ".id-card-back") || targetRef;
 		const printWin = window.open("", "_blank", "width=1000,height=800");
-		if (!printWin) return;
+		if (!printWin) {
+			toast.error("Popup blocked. Please allow popups for printing.");
+			return;
+		}
 
 		try {
 			const imageBlob = await renderCardToPngBlob(cardElement);
