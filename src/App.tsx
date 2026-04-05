@@ -11,7 +11,6 @@ import ForgotPassword from "./pages/ForgotPassword";
 import Dashboard from "./pages/Dashboard";
 import Admission from "./pages/Index";
 import Students from "./pages/Students";
-import FeeManagement from "./pages/FeeManagement";
 import FeeStructure from "./pages/FeeStructure";
 import Attendance from "./pages/Attendance";
 import Transport from "./pages/Transport";
@@ -50,7 +49,7 @@ const App = () => (
               <Route path="/" element={<Dashboard />} />
               <Route path="/admission" element={<Admission />} />
               <Route path="/students" element={<Students />} />
-              <Route path="/fees" element={<FeeManagement />} />
+              <Route path="/fees" element={<FeeStructure />} />
               <Route path="/fee-structure" element={<FeeStructure />} />
               <Route path="/attendance" element={<Attendance />} />
               <Route path="/transport" element={<Transport />} />

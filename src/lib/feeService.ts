@@ -1,6 +1,6 @@
 import {
   collection, addDoc, doc, updateDoc,
-  query, orderBy, where, limit, getDocs, serverTimestamp, onSnapshot, type Unsubscribe,
+  query, orderBy, where, limit, getDocs, serverTimestamp, onSnapshot, runTransaction, type Unsubscribe,
 } from "firebase/firestore";
 import { db } from "./firebase";
 
@@ -17,7 +17,30 @@ export interface FeeStructure {
   stopFees: StopFee[];
 }
 
+export interface FeeBill {
+  id?: string;
+  billNumber?: number;
+  regNo: string;
+  studentName: string;
+  className: string;
+  section: string;
+  academicDue: number;
+  busDue: number;
+  academicPaid: number;
+  busPaid: number;
+  totalPaid: number;
+  totalDue: number;
+  balanceAmount: number;
+  paymentMode: "cash" | "upi" | "card" | "bank-transfer";
+  notes?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 const COLLECTION = "feeStructure";
+const BILL_COLLECTION = "feeBills";
+const BILL_COUNTER_COLLECTION = "feeBillCounters";
+const BILL_COUNTER_DOC = "sequence";
 
 export async function saveFeeStructure(data: Omit<FeeStructure, "id">): Promise<string> {
   const ref = await addDoc(collection(db, COLLECTION), { ...data, updatedAt: serverTimestamp() });
@@ -79,4 +102,64 @@ export async function getFeeStructureByGrade(grade: string): Promise<FeeStructur
   }
 
   return null;
+}
+
+export async function saveFeeBill(data: Omit<FeeBill, "id" | "createdAt" | "updatedAt">): Promise<string> {
+  const payload: Omit<FeeBill, "id"> = {
+    ...data,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  return runTransaction(db, async (transaction) => {
+    const counterRef = doc(db, BILL_COUNTER_COLLECTION, BILL_COUNTER_DOC);
+    const counterSnap = await transaction.get(counterRef);
+    const currentNumber = counterSnap.exists() ? Number(counterSnap.data().currentNumber ?? 3999) : 3999;
+    const nextBillNumber = currentNumber + 1;
+
+    transaction.set(counterRef, {
+      currentNumber: nextBillNumber,
+      updatedAt: serverTimestamp(),
+    }, { merge: true });
+
+    const billRef = doc(collection(db, BILL_COLLECTION));
+    transaction.set(billRef, {
+      ...payload,
+      billNumber: nextBillNumber,
+    });
+
+    return billRef.id;
+  });
+}
+
+export async function getFeeBillsByRegNo(regNo: string): Promise<FeeBill[]> {
+  const normalized = regNo.trim();
+  if (!normalized) return [];
+
+  const q = query(collection(db, BILL_COLLECTION), where("regNo", "==", normalized));
+  const snap = await getDocs(q);
+
+  const rows = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FeeBill, "id">) }));
+  rows.sort((a, b) => {
+    const aMillis = (a.createdAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
+    const bMillis = (b.createdAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
+    return bMillis - aMillis;
+  });
+
+  return rows;
+}
+
+export function subscribeAllFeeBills(callback: (bills: FeeBill[]) => void, onError?: (error: unknown) => void): Unsubscribe {
+  const q = query(collection(db, BILL_COLLECTION), orderBy("createdAt", "desc"));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const bills = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FeeBill, "id">) }));
+      callback(bills);
+    },
+    (error) => {
+      console.error("[subscribeAllFeeBills] snapshot failed", error);
+      if (onError) onError(error);
+    },
+  );
 }

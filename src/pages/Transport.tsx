@@ -87,6 +87,13 @@ const Transport = () => {
   const [routeStopPickerOpen, setRouteStopPickerOpen] = useState(false);
   const [pendingCheckpointSegment, setPendingCheckpointSegment] = useState<{ fromStopId: string; toStopId: string } | null>(null);
   const [routeFullscreen, setRouteFullscreen] = useState(false);
+  const [routeFilterBusId, setRouteFilterBusId] = useState<string>("all");
+  const [routeFilterTripType, setRouteFilterTripType] = useState<"all" | "morning" | "evening" | "custom">("all");
+  const [routeFilterStatus, setRouteFilterStatus] = useState<"all" | "active" | "inactive">("all");
+  const [routeFilterQuery, setRouteFilterQuery] = useState("");
+  const [stopFilterBusId, setStopFilterBusId] = useState<string>("all");
+  const [stopFilterAssignment, setStopFilterAssignment] = useState<"all" | "assigned" | "unassigned">("all");
+  const [stopFilterQuery, setStopFilterQuery] = useState("");
   const [routeSidebarWidth, setRouteSidebarWidth] = useState(320);
   const [isResizingRouteSidebar, setIsResizingRouteSidebar] = useState(false);
   const [routeMetricsPreview, setRouteMetricsPreview] = useState<{
@@ -193,6 +200,24 @@ const Transport = () => {
         }];
       })
       .sort((a, b) => (a[field] as number) - (b[field] as number));
+
+  const matchedStopNames = (() => {
+    const typed = stopForm.name.trim().toLowerCase();
+    if (!typed) return [] as BusStop[];
+
+    return stops
+      .filter((s) => {
+        const name = s.name.toLowerCase();
+        return name.includes(typed) && s.name.trim().toLowerCase() !== typed;
+      })
+      .sort((a, b) => {
+        const aStarts = a.name.toLowerCase().startsWith(typed) ? 0 : 1;
+        const bStarts = b.name.toLowerCase().startsWith(typed) ? 0 : 1;
+        if (aStarts !== bStarts) return aStarts - bStarts;
+        return a.name.localeCompare(b.name);
+      })
+      .slice(0, 6);
+  })();
 
   // ── Bus handlers ────────────────────────────────────────────────────────────
 
@@ -1115,11 +1140,81 @@ const Transport = () => {
     const getAssignedBusNames = (stopId: string) => {
       const linked = assignments.filter((a) => a.stopId === stopId);
       if (linked.length === 0) return ["Unassigned"];
-      return linked.map((a) => a.busNumber);
+      return Array.from(new Set(linked.map((a) => a.busNumber)));
     };
+
+    const normalizedStopQuery = stopFilterQuery.trim().toLowerCase();
+    const filteredStops = stops.filter((stop) => {
+      const busNames = getAssignedBusNames(stop.id!);
+      const isAssigned = busNames[0] !== "Unassigned";
+
+      const byBus =
+        stopFilterBusId === "all" ||
+        assignments.some((a) => a.stopId === stop.id && a.busId === stopFilterBusId);
+
+      const byAssignment =
+        stopFilterAssignment === "all" ||
+        (stopFilterAssignment === "assigned" && isAssigned) ||
+        (stopFilterAssignment === "unassigned" && !isAssigned);
+
+      const byText =
+        !normalizedStopQuery ||
+        stop.name.toLowerCase().includes(normalizedStopQuery) ||
+        (stop.landmark || "").toLowerCase().includes(normalizedStopQuery) ||
+        busNames.some((name) => name.toLowerCase().includes(normalizedStopQuery));
+
+      return byBus && byAssignment && byText;
+    });
 
     return (
       <div className="space-y-4">
+        <Card className="border-0 shadow-sm">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base font-semibold">Filter Stops</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <Label>Search</Label>
+                <Input
+                  value={stopFilterQuery}
+                  onChange={(e) => setStopFilterQuery(e.target.value)}
+                  placeholder="Stop, landmark, or bus number"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <Label>Bus</Label>
+                <Select value={stopFilterBusId} onValueChange={setStopFilterBusId}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="All buses" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All buses</SelectItem>
+                    {buses.map((bus) => (
+                      <SelectItem key={bus.id} value={bus.id!}>{bus.busNumber}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1">
+                <Label>Assignment</Label>
+                <Select value={stopFilterAssignment} onValueChange={(v) => setStopFilterAssignment(v as "all" | "assigned" | "unassigned") }>
+                  <SelectTrigger>
+                    <SelectValue placeholder="All stops" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All stops</SelectItem>
+                    <SelectItem value="assigned">Assigned</SelectItem>
+                    <SelectItem value="unassigned">Unassigned</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
         <Card className="border-0 shadow-sm">
           <CardHeader className="pb-3 flex flex-row items-center justify-between">
             <CardTitle className="text-base font-semibold flex items-center gap-2">
@@ -1135,23 +1230,29 @@ const Transport = () => {
               <div className="text-center py-10 text-muted-foreground text-sm">
                 No stops created yet. Add your first stop.
               </div>
+            ) : filteredStops.length === 0 ? (
+              <div className="text-center py-10 text-muted-foreground text-sm">
+                No stops match current filters.
+              </div>
             ) : (
               <div className="space-y-2">
-                {stops.map((stop) => (
+                {filteredStops.map((stop) => {
+                  const assignedBuses = getAssignedBusNames(stop.id!);
+                  return (
                   <div key={stop.id} className="flex items-center gap-3 p-3 rounded-lg border bg-background hover:bg-muted/30 transition-colors">
                     <div className="flex-1 min-w-0">
                       <div className="font-medium text-sm">{stop.name}</div>
                       {stop.landmark && <div className="text-xs text-muted-foreground">{stop.landmark}</div>}
+                      <div className="text-xs text-slate-600 mt-1">
+                        Assigned buses: <span className="font-medium">{assignedBuses.join(", ")}</span>
+                      </div>
                     </div>
                     <div className="flex items-center gap-1 flex-wrap">
-                      {getAssignedBusNames(stop.id!).slice(0, 2).map((busName) => (
+                      {assignedBuses.map((busName) => (
                         <Badge key={`${stop.id}-${busName}`} variant={busName === "Unassigned" ? "secondary" : "default"} className="text-xs">
                           {busName}
                         </Badge>
                       ))}
-                      {getAssignedBusNames(stop.id!).length > 2 && (
-                        <Badge variant="outline" className="text-xs">+{getAssignedBusNames(stop.id!).length - 2}</Badge>
-                      )}
                     </div>
                     <div className="flex gap-1 shrink-0">
                       <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEditStop(stop)}>
@@ -1162,7 +1263,8 @@ const Transport = () => {
                       </Button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </CardContent>
@@ -1174,7 +1276,22 @@ const Transport = () => {
   // ── View: Routes ────────────────────────────────────────────────────────────
 
   const renderRoutes = () => {
-    const busBusRoutes = (busId: string) => routes.filter((r) => r.busId === busId);
+    const normalizedRouteQuery = routeFilterQuery.trim().toLowerCase();
+    const filteredRoutes = routes.filter((route) => {
+      const byBus = routeFilterBusId === "all" || route.busId === routeFilterBusId;
+      const byTrip = routeFilterTripType === "all" || route.tripType === routeFilterTripType;
+      const byStatus =
+        routeFilterStatus === "all" ||
+        (routeFilterStatus === "active" && route.isActive) ||
+        (routeFilterStatus === "inactive" && !route.isActive);
+      const byText =
+        !normalizedRouteQuery ||
+        route.routeName.toLowerCase().includes(normalizedRouteQuery) ||
+        route.busNumber.toLowerCase().includes(normalizedRouteQuery);
+      return byBus && byTrip && byStatus && byText;
+    });
+
+    const busBusRoutes = (busId: string) => filteredRoutes.filter((r) => r.busId === busId);
     const getStopTimeForTrip = (route: Route, stop: BusStop) => {
       const assignment = assignments.find((a) => a.busId === route.busId && a.stopId === stop.id);
       if (!assignment) return "--:--";
@@ -1185,12 +1302,82 @@ const Transport = () => {
 
     return (
       <div className="space-y-4">
+        <Card className="border-0 shadow-sm">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base font-semibold">Filter Routes</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <div className="space-y-1">
+                <Label>Bus</Label>
+                <Select value={routeFilterBusId} onValueChange={setRouteFilterBusId}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="All buses" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All buses</SelectItem>
+                    {buses.map((bus) => (
+                      <SelectItem key={bus.id} value={bus.id!}>{bus.busNumber}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1">
+                <Label>Trip Type</Label>
+                <Select value={routeFilterTripType} onValueChange={(v) => setRouteFilterTripType(v as "all" | "morning" | "evening" | "custom") }>
+                  <SelectTrigger>
+                    <SelectValue placeholder="All types" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All types</SelectItem>
+                    <SelectItem value="morning">Morning</SelectItem>
+                    <SelectItem value="evening">Evening</SelectItem>
+                    <SelectItem value="custom">Custom</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1">
+                <Label>Status</Label>
+                <Select value={routeFilterStatus} onValueChange={(v) => setRouteFilterStatus(v as "all" | "active" | "inactive") }>
+                  <SelectTrigger>
+                    <SelectValue placeholder="All status" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All status</SelectItem>
+                    <SelectItem value="active">Active</SelectItem>
+                    <SelectItem value="inactive">Inactive</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1">
+                <Label>Search</Label>
+                <Input
+                  value={routeFilterQuery}
+                  onChange={(e) => setRouteFilterQuery(e.target.value)}
+                  placeholder="Route or bus number"
+                />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
         {routes.length === 0 ? (
           <Card className="border-0 shadow-sm">
             <CardContent className="flex flex-col items-center justify-center py-16 text-center">
               <RouteIcon className="h-12 w-12 text-violet-200 mb-3" />
               <p className="font-medium">No routes created yet</p>
               <p className="text-sm text-muted-foreground mt-1">Click <strong>Add Route</strong> to create a new bus route.</p>
+            </CardContent>
+          </Card>
+        ) : filteredRoutes.length === 0 ? (
+          <Card className="border-0 shadow-sm">
+            <CardContent className="flex flex-col items-center justify-center py-12 text-center">
+              <RouteIcon className="h-10 w-10 text-violet-200 mb-3" />
+              <p className="font-medium">No routes match current filters</p>
+              <p className="text-sm text-muted-foreground mt-1">Try changing bus, trip type, status, or search text.</p>
             </CardContent>
           </Card>
         ) : (
@@ -1421,6 +1608,24 @@ const Transport = () => {
                 onChange={(e) => setStopForm((p) => ({ ...p, name: e.target.value }))}
                 placeholder="e.g. Gandhi Nagar Junction"
               />
+              {stopForm.name.trim().length > 0 && matchedStopNames.length > 0 && (
+                <div className="mt-2 rounded-md border border-amber-200 bg-amber-50/50 p-2">
+                  <p className="text-[11px] font-medium text-amber-800 mb-1">Similar stop names</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {matchedStopNames.map((match) => (
+                      <button
+                        key={match.id}
+                        type="button"
+                        onClick={() => setStopForm((p) => ({ ...p, name: match.name }))}
+                        className="text-xs px-2 py-1 rounded border border-amber-300 bg-white text-amber-900 hover:bg-amber-100"
+                        title={match.landmark ? `Landmark: ${match.landmark}` : ""}
+                      >
+                        {match.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="space-y-1">

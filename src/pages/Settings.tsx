@@ -8,6 +8,7 @@ import {
   blockDevice,
   unblockDevice,
   removeDevice,
+  logoutAllDevicesExceptCurrentGlobal,
   logoutAllDevicesExceptCurrent,
   type DeviceSession,
 } from "@/lib/deviceService";
@@ -129,7 +130,11 @@ export const Settings = () => {
           }
           break;
         case "logoutAll":
-          await logoutAllDevicesExceptCurrent(user.email, authService.getDeviceId());
+          if (isAdmin) {
+            await logoutAllDevicesExceptCurrentGlobal(authService.getDeviceId());
+          } else {
+            await logoutAllDevicesExceptCurrent(user.email, authService.getDeviceId());
+          }
           toast.success("All other devices have been logged out");
           break;
       }

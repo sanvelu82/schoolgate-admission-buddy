@@ -267,3 +267,13 @@ export async function logoutAllDevicesExceptCurrent(email: string, currentDevice
     }
   }
 }
+
+export async function logoutAllDevicesExceptCurrentGlobal(currentDeviceId: string): Promise<void> {
+  const devices = await getAllDevices();
+
+  for (const device of devices) {
+    if (device.deviceId !== currentDeviceId && device.id) {
+      await deleteDoc(doc(db, DEVICES_COLLECTION, device.id));
+    }
+  }
+}
