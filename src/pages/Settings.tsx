@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import {
   getAllDevices,
   getUserDevices,
+  getDeviceSession,
   blockDevice,
   unblockDevice,
   removeDevice,
@@ -52,7 +53,14 @@ export const Settings = () => {
   const loadDevices = async () => {
     try {
       if (user?.email) {
-        const loaded = isAdmin ? await getAllDevices() : await getUserDevices(user.email);
+        const loaded = isAdmin
+          ? await getAllDevices()
+          : (() => {
+              const currentDeviceId = authService.getDeviceId();
+              return getDeviceSession(user.email!, currentDeviceId).then((session) =>
+                session ? [session] : []
+              );
+            })();
         setDevices(loaded);
       }
     } catch (error) {
@@ -85,6 +93,13 @@ export const Settings = () => {
 
   const confirmAction = async () => {
     if (!alertAction || !user?.email) return;
+
+    if (!isAdmin) {
+      toast.error("Only Admin can manage device access.");
+      setAlertOpen(false);
+      setAlertAction(null);
+      return;
+    }
 
     setProcessing(true);
     try {
@@ -199,7 +214,7 @@ export const Settings = () => {
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle className="text-lg">{isAdmin ? "All User Device Sessions" : "Active Sessions"}</CardTitle>
-          {devices.length > 1 && (
+          {isAdmin && devices.length > 1 && (
             <Button
               onClick={handleLogoutAllOthers}
               variant="outline"
@@ -265,7 +280,7 @@ export const Settings = () => {
 
                     {/* Actions */}
                     <div className="flex gap-2 ml-4 flex-shrink-0">
-                      {!isCurrent && (
+                      {isAdmin && !isCurrent && (
                         <>
                           {device.isBlocked ? (
                             <Button
