@@ -53,14 +53,14 @@ export const Settings = () => {
   const loadDevices = async () => {
     try {
       if (user?.email) {
-        const loaded = isAdmin
-          ? await getAllDevices()
-          : (() => {
-              const currentDeviceId = authService.getDeviceId();
-              return getDeviceSession(user.email!, currentDeviceId).then((session) =>
-                session ? [session] : []
-              );
-            })();
+        let loaded: DeviceSession[] = [];
+        if (isAdmin) {
+          loaded = await getAllDevices();
+        } else {
+          const currentDeviceId = authService.getDeviceId();
+          const session = await getDeviceSession(user.email, currentDeviceId);
+          loaded = session ? [session] : [];
+        }
         setDevices(loaded);
       }
     } catch (error) {
