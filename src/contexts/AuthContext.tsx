@@ -20,12 +20,40 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // Check if user is already logged in
-    const storedUser = authService.getUser();
-    if (storedUser) {
-      setUser(storedUser);
-    }
-    setLoading(false);
+    let isMounted = true;
+
+    const bootstrapAuth = async () => {
+      try {
+        const validatedUser = await authService.getValidatedUser();
+        if (!isMounted) return;
+        setUser(validatedUser);
+      } catch {
+        if (!isMounted) return;
+        setUser(null);
+      } finally {
+        if (isMounted) setLoading(false);
+      }
+    };
+
+    bootstrapAuth();
+
+    // Poll session status so blocked/removed devices are logged out automatically.
+    const intervalId = window.setInterval(async () => {
+      if (!isMounted) return;
+      try {
+        const validatedUser = await authService.getValidatedUser();
+        if (!isMounted) return;
+        setUser(validatedUser);
+      } catch {
+        if (!isMounted) return;
+        setUser(null);
+      }
+    }, 5000);
+
+    return () => {
+      isMounted = false;
+      window.clearInterval(intervalId);
+    };
   }, []);
 
   const value: AuthContextType = {

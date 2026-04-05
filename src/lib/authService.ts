@@ -112,8 +112,39 @@ export const authService = {
 
     return {
       email,
-      displayName: name || "School Admin",
-      role: role || "Admin",
+      displayName: name || "School User",
+      role: role || "Staff",
+    };
+  },
+
+  getValidatedUser: async () => {
+    const token = localStorage.getItem(TOKEN_KEY);
+    const email = localStorage.getItem(USER_KEY);
+    const deviceId = localStorage.getItem(DEVICE_ID_KEY);
+
+    if (!token || !email || !deviceId) {
+      return null;
+    }
+
+    const session = await getDeviceSession(email, deviceId);
+
+    // If the device was removed or blocked from another device, force logout immediately.
+    if (!session || session.isBlocked) {
+      authService.logout();
+      return null;
+    }
+
+    await updateDeviceActivity(email, deviceId);
+
+    const name = session.userName || localStorage.getItem(USER_NAME_KEY) || "School User";
+    const role = session.userRole || localStorage.getItem(USER_ROLE_KEY) || "Staff";
+    localStorage.setItem(USER_NAME_KEY, name);
+    localStorage.setItem(USER_ROLE_KEY, role);
+
+    return {
+      email,
+      displayName: name,
+      role,
     };
   },
 
