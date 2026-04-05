@@ -120,7 +120,7 @@ export function TopNav() {
   const handleLogout = () => {
     authService.logout();
     toast.success("Logged out successfully");
-    window.location.href = "/login";
+    window.location.replace("/login");
   };
 
   // Get user initials

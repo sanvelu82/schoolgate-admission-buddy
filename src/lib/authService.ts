@@ -19,6 +19,11 @@ const TOKEN_KEY = "authToken";
 const USER_KEY = "authUser";
 const USER_NAME_KEY = "authUserName";
 const USER_ROLE_KEY = "authUserRole";
+const AUTH_STATE_EVENT = "schoolgate-auth-state-changed";
+
+function notifyAuthStateChanged() {
+  window.dispatchEvent(new Event(AUTH_STATE_EVENT));
+}
 
 function getOrCreateDeviceId() {
   let deviceId = localStorage.getItem(DEVICE_ID_KEY);
@@ -72,6 +77,7 @@ export const authService = {
       localStorage.setItem(USER_NAME_KEY, deviceSession!.userName || "");
       localStorage.setItem(USER_ROLE_KEY, deviceSession!.userRole || "");
     }
+    notifyAuthStateChanged();
 
     return {
       email: username.toLowerCase(),
@@ -88,6 +94,7 @@ export const authService = {
     localStorage.removeItem(USER_KEY);
     localStorage.removeItem(USER_NAME_KEY);
     localStorage.removeItem(USER_ROLE_KEY);
+    notifyAuthStateChanged();
   },
 
   isAuthenticated: () => {
@@ -165,11 +172,17 @@ export const authService = {
 
     localStorage.setItem(USER_NAME_KEY, name);
     localStorage.setItem(USER_ROLE_KEY, role);
+    notifyAuthStateChanged();
 
     return { email: lowercaseEmail, name, role, deviceId };
   },
 
   getDeviceId: () => {
     return getOrCreateDeviceId();
+  },
+
+  onAuthStateChange: (callback: () => void) => {
+    window.addEventListener(AUTH_STATE_EVENT, callback);
+    return () => window.removeEventListener(AUTH_STATE_EVENT, callback);
   },
 };

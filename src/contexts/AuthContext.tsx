@@ -37,6 +37,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     bootstrapAuth();
 
+    const unsubscribeAuthEvents = authService.onAuthStateChange(async () => {
+      if (!isMounted) return;
+      try {
+        const validatedUser = await authService.getValidatedUser();
+        if (!isMounted) return;
+        setUser(validatedUser);
+      } catch {
+        if (!isMounted) return;
+        setUser(null);
+      }
+    });
+
     // Poll session status so blocked/removed devices are logged out automatically.
     const intervalId = window.setInterval(async () => {
       if (!isMounted) return;
@@ -52,6 +64,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     return () => {
       isMounted = false;
+      unsubscribeAuthEvents();
       window.clearInterval(intervalId);
     };
   }, []);
