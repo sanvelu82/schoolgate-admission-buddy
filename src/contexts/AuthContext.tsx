@@ -4,6 +4,7 @@ import { authService } from "@/lib/authService";
 interface User {
   email: string;
   displayName: string;
+  role?: string;
 }
 
 interface AuthContextType {

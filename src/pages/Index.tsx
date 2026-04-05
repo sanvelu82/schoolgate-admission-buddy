@@ -123,32 +123,26 @@ const Index = () => {
 
     setIsSubmitting(true);
     try {
-      const { parentIdNumber, admissionNumber, registrationNumber } = await saveStudent(formData);
+      const savedStudent = await saveStudent(formData);
 
-      // Merge the server-assigned parentIdNumber back into formData
-      const finalData: StudentFormData = {
-        ...formData,
-        parentIdNumber: parentIdNumber || formData.parentIdNumber,
-        admissionNumber: admissionNumber || formData.admissionNumber,
-        registrationNumber: registrationNumber || formData.registrationNumber,
-      };
-      setFormData(finalData);
+      // Use the complete saved student data which includes the actual uploaded photo URLs
+      setFormData(savedStudent);
 
       let pdfBlob: Blob | null = null;
       try {
-        pdfBlob = await createAdmissionApplicationPdf(finalData);
+        pdfBlob = await createAdmissionApplicationPdf(savedStudent);
       } catch (pdfError) {
         console.error(pdfError);
         const message = pdfError instanceof Error ? pdfError.message : "Unknown error";
         toast.warning("Student saved, but PDF generation failed.", { description: message });
       }
 
-      setRegisteredAdmissionNo(finalData.admissionNumber);
+      setRegisteredAdmissionNo(savedStudent.admissionNumber);
       setAdmissionPdf(pdfBlob);
-      setSavedFormSnapshot(finalData);
+      setSavedFormSnapshot(savedStudent);
 
       toast.success("Student registered successfully!", {
-        description: `Admission Number: ${finalData.admissionNumber}`,
+        description: `Admission Number: ${savedStudent.admissionNumber}`,
       });
 
       // Move to Print step

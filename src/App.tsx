@@ -17,6 +17,7 @@ import Attendance from "./pages/Attendance";
 import Transport from "./pages/Transport";
 import Faculty from "./pages/Faculty";
 import StockManagement from "./pages/StockManagement";
+import Settings from "./pages/Settings";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -53,6 +54,7 @@ const App = () => (
               <Route path="/faculty/teachers" element={<Faculty role="teacher" />} />
               <Route path="/faculty/drivers" element={<Faculty role="driver" />} />
               <Route path="/faculty/staff" element={<Faculty role="support" />} />
+              <Route path="/settings" element={<Settings />} />
             </Route>
 
             {/* Catch All */}

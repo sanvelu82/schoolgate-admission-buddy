@@ -1,18 +1,34 @@
-import { useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { authService } from "@/lib/authService";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+
+const ROLE_OPTIONS = ["Admin", "Principal", "Accountant", "Receptionist", "Teacher", "Staff"];
 
 const Login = () => {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const navigate = useNavigate();
+  const [showEnrollment, setShowEnrollment] = useState(false);
+  const [enrollName, setEnrollName] = useState("");
+  const [enrollRole, setEnrollRole] = useState("Admin");
+  const [showAdminPinStep, setShowAdminPinStep] = useState(false);
+  const [adminOtpDigits, setAdminOtpDigits] = useState<string[]>(["", "", "", "", "", ""]);
+  const [enrollLoading, setEnrollLoading] = useState(false);
+  const otpRefs = useRef<Array<HTMLInputElement | null>>([]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -29,9 +45,18 @@ const Login = () => {
 
     setLoading(true);
     try {
-      await authService.login(username, password);
+      const result = await authService.login(username, password);
+
+      if (result.needsEnrollment) {
+        toast.info("First-time login detected. Please complete your profile.");
+        setShowAdminPinStep(false);
+        setAdminOtpDigits(["", "", "", "", "", ""]);
+        setShowEnrollment(true);
+        setLoading(false);
+        return;
+      }
+
       toast.success("Login successful!");
-      
       // Force page reload to update auth context
       window.location.href = "/";
     } catch (error) {
@@ -40,6 +65,79 @@ const Login = () => {
       console.error("Login error:", error);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleEnrollmentComplete = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (!enrollName.trim()) {
+      toast.error("Please enter your name");
+      return;
+    }
+
+    if (!enrollRole) {
+      toast.error("Please select your role");
+      return;
+    }
+
+    const isAdminRole = enrollRole.toLowerCase() === "admin";
+    if (isAdminRole && !showAdminPinStep) {
+      setShowAdminPinStep(true);
+      setTimeout(() => otpRefs.current[0]?.focus(), 0);
+      return;
+    }
+
+    const adminPin = adminOtpDigits.join("");
+    if (isAdminRole && adminPin.length !== 6) {
+      toast.error("Please enter the 6-digit Admin PIN");
+      return;
+    }
+
+    setEnrollLoading(true);
+    try {
+      await authService.enrollUser(username.toLowerCase(), enrollName.trim(), enrollRole, adminPin);
+      toast.success("Profile created successfully!");
+      window.location.href = "/";
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Enrollment failed";
+      toast.error(message);
+    } finally {
+      setEnrollLoading(false);
+    }
+  };
+
+  const handleOtpChange = (index: number, value: string) => {
+    const digit = value.replace(/\D/g, "").slice(-1);
+    const next = [...adminOtpDigits];
+    next[index] = digit;
+    setAdminOtpDigits(next);
+
+    if (digit && index < 5) {
+      otpRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleOtpKeyDown = (index: number, event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Backspace" && !adminOtpDigits[index] && index > 0) {
+      otpRefs.current[index - 1]?.focus();
+    }
+  };
+
+  const handleOtpPaste = (event: React.ClipboardEvent<HTMLInputElement>) => {
+    event.preventDefault();
+    const text = event.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
+    if (!text) return;
+
+    const next = ["", "", "", "", "", ""];
+    text.split("").forEach((char, idx) => {
+      next[idx] = char;
+    });
+    setAdminOtpDigits(next);
+
+    const lastIndex = Math.min(text.length, 6) - 1;
+    if (lastIndex >= 0) {
+      otpRefs.current[lastIndex]?.focus();
     }
   };
 
@@ -197,6 +295,118 @@ const Login = () => {
           </p>
         </div>
       </div>
+
+      {/* First-Time Enrollment Dialog */}
+      <Dialog open={showEnrollment} onOpenChange={setShowEnrollment}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Complete Your Profile</DialogTitle>
+            <DialogDescription>
+              This is your first login. Please provide your details to continue.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleEnrollmentComplete} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="enroll-name" className="text-slate-700 font-semibold">
+                Full Name <span className="text-red-500">*</span>
+              </Label>
+              <Input
+                id="enroll-name"
+                type="text"
+                placeholder="Enter your full name"
+                value={enrollName}
+                onChange={(e) => setEnrollName(e.target.value)}
+                disabled={enrollLoading}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="enroll-role" className="text-slate-700 font-semibold">
+                Role <span className="text-red-500">*</span>
+              </Label>
+              <Select
+                value={enrollRole}
+                onValueChange={(role) => {
+                  setEnrollRole(role);
+                  if (role.toLowerCase() !== "admin") {
+                    setShowAdminPinStep(false);
+                    setAdminOtpDigits(["", "", "", "", "", ""]);
+                  }
+                }}
+                disabled={enrollLoading}
+              >
+                <SelectTrigger id="enroll-role">
+                  <SelectValue placeholder="Select your role" />
+                </SelectTrigger>
+                <SelectContent>
+                  {ROLE_OPTIONS.map((role) => (
+                    <SelectItem key={role} value={role}>
+                      {role}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {showAdminPinStep && enrollRole.toLowerCase() === "admin" && (
+              <div className="space-y-2">
+                <Label className="text-slate-700 font-semibold">Enter Admin PIN</Label>
+                <p className="text-xs text-slate-500">Type the 6-digit PIN to continue as Admin.</p>
+                <div className="flex items-center justify-between gap-2">
+                  {adminOtpDigits.map((digit, index) => (
+                    <Input
+                      key={index}
+                      ref={(el) => {
+                        otpRefs.current[index] = el;
+                      }}
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={1}
+                      value={digit}
+                      onChange={(e) => handleOtpChange(index, e.target.value)}
+                      onKeyDown={(e) => handleOtpKeyDown(index, e)}
+                      onPaste={handleOtpPaste}
+                      className="h-12 w-12 text-center text-lg font-bold"
+                      disabled={enrollLoading}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {showAdminPinStep && enrollRole.toLowerCase() === "admin" && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setShowAdminPinStep(false);
+                  setAdminOtpDigits(["", "", "", "", "", ""]);
+                }}
+                disabled={enrollLoading}
+                className="w-full"
+              >
+                Back to Name and Role
+              </Button>
+            )}
+
+            <Button
+              type="submit"
+              disabled={enrollLoading}
+              className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+            >
+              {enrollLoading ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  Creating Profile...
+                </>
+              ) : (
+                "Continue"
+              )}
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

@@ -687,7 +687,7 @@ export async function getChildrenByParentPhones(
  *    Otherwise upload new parent photos → schoolgate/parents/ and upsert the parent record.
  * 3. Save everything to Firestore students collection.
  */
-export async function saveStudent(data: StudentFormData): Promise<{ id: string; parentIdNumber: string; admissionNumber: string; registrationNumber: string }> {
+export async function saveStudent(data: StudentFormData): Promise<StudentFormData & { id: string }> {
   const registrationNumber = await getNextRegistrationNumber({
     batch: data.batch,
     completionYear: data.completionYear,
@@ -733,11 +733,16 @@ export async function saveStudent(data: StudentFormData): Promise<{ id: string; 
   };
 
   const saved = await registerStudentViaCallable(payload);
+  
+  // Fetch the complete saved student record from Firestore to ensure we have all updated data including photo URLs
+  const studentDoc = await getDoc(doc(db, STUDENTS_COLLECTION, saved.id));
+  if (!studentDoc.exists()) {
+    throw new Error("Student record not found after creation");
+  }
+
   return {
     id: saved.id,
-    parentIdNumber: saved.parentIdNumber,
-    admissionNumber: saved.admissionNumber,
-    registrationNumber: saved.registrationNumber,
+    ...(studentDoc.data() as StudentFormData),
   };
 }
 

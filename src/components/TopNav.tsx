@@ -1,5 +1,5 @@
 import {
-  UserPlus, Users, IndianRupee, Bell, Bus, Boxes, PackagePlus, ScanLine, Send, GraduationCap, Car, HeartHandshake, LayoutDashboard, LogOut, Key,
+  UserPlus, Users, IndianRupee, Bell, Bus, Boxes, PackagePlus, ScanLine, Send, GraduationCap, Car, HeartHandshake, LayoutDashboard, LogOut, Key, Settings,
   Menu,
 } from "lucide-react";
 import { useState } from "react";
@@ -323,6 +323,14 @@ export function TopNav() {
               </div>
 
               <div className="mt-5 space-y-2 border-t pt-4">
+                <NavLink
+                  to="/settings"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
+                >
+                  <Settings className="h-4 w-4" />
+                  Settings & Security
+                </NavLink>
                 <button
                   onClick={() => {
                     setChangePasswordOpen(true);
@@ -371,6 +379,12 @@ export function TopNav() {
               <p className="text-xs text-slate-600 truncate">{user?.email}</p>
             </div>
             <DropdownMenuSeparator />
+            <DropdownMenuItem asChild className="cursor-pointer gap-2">
+              <NavLink to="/settings" className="flex items-center">
+                <Settings className="h-4 w-4" />
+                Settings & Security
+              </NavLink>
+            </DropdownMenuItem>
             <DropdownMenuItem onClick={() => setChangePasswordOpen(true)} className="cursor-pointer gap-2">
               <Key className="h-4 w-4" />
               Change Password

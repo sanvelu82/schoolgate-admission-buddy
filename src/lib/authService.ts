@@ -1,8 +1,25 @@
+import {
+  generateDeviceId,
+  getClientIp,
+  registerDevice,
+  getAdminUser,
+  enrollAdminUser,
+  updateDeviceActivity,
+  getDeviceSession,
+} from "./deviceService";
+
 // Simple authentication service with hardcoded credentials
 const VALID_CREDENTIALS = {
   usernames: ["33050409003", "svvhitech2014@gmail.com"],
   password: "SvvHitech2014@",
 };
+const ADMIN_LOGIN_PIN = "252364";
+
+const DEVICE_ID_KEY = "schoolgate_deviceId";
+const TOKEN_KEY = "authToken";
+const USER_KEY = "authUser";
+const USER_NAME_KEY = "authUserName";
+const USER_ROLE_KEY = "authUserRole";
 
 export const authService = {
   login: async (username: string, password: string) => {
@@ -21,38 +38,108 @@ export const authService = {
       throw new Error("Invalid password");
     }
 
-    // Return mock user object
+    // Get or create device ID
+    let deviceId = localStorage.getItem(DEVICE_ID_KEY);
+    if (!deviceId) {
+      deviceId = generateDeviceId();
+      localStorage.setItem(DEVICE_ID_KEY, deviceId);
+    }
+
+    // Get IP address
+    const ipAddress = await getClientIp();
+
+    // Enforce device blocking before mutating session data
+    const existingSession = await getDeviceSession(username.toLowerCase(), deviceId);
+    if (existingSession?.isBlocked) {
+      throw new Error("This device is blocked. Contact the administrator.");
+    }
+
+    // Register device
+    await registerDevice(username.toLowerCase(), deviceId, ipAddress);
+
+    // Check if user is enrolled in admin system
+    const adminUser = await getAdminUser(username.toLowerCase());
+    const needsEnrollment = !adminUser;
+
+    // Return user object
     const token = btoa(`${username}:${password}:${Date.now()}`);
-    localStorage.setItem("authToken", token);
-    localStorage.setItem("authUser", username);
+    localStorage.setItem(TOKEN_KEY, token);
+    localStorage.setItem(USER_KEY, username.toLowerCase());
+    if (adminUser) {
+      localStorage.setItem(USER_NAME_KEY, adminUser.name);
+      localStorage.setItem(USER_ROLE_KEY, adminUser.role);
+    }
 
     return {
-      email: username,
-      displayName: "School Admin",
+      email: username.toLowerCase(),
+      displayName: adminUser?.name || "School Admin",
+      role: adminUser?.role || "Admin",
       token,
+      deviceId,
+      needsEnrollment,
     };
   },
 
   logout: () => {
-    localStorage.removeItem("authToken");
-    localStorage.removeItem("authUser");
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+    localStorage.removeItem(USER_NAME_KEY);
+    localStorage.removeItem(USER_ROLE_KEY);
   },
 
   isAuthenticated: () => {
-    return !!localStorage.getItem("authToken");
+    return !!localStorage.getItem(TOKEN_KEY);
   },
 
   getUser: () => {
-    const token = localStorage.getItem("authToken");
-    const username = localStorage.getItem("authUser");
+    const token = localStorage.getItem(TOKEN_KEY);
+    const email = localStorage.getItem(USER_KEY);
+    const name = localStorage.getItem(USER_NAME_KEY);
+    const role = localStorage.getItem(USER_ROLE_KEY);
 
-    if (!token || !username) {
+    if (!token || !email) {
       return null;
     }
 
+    // Update device activity
+    const deviceId = localStorage.getItem(DEVICE_ID_KEY);
+    if (deviceId && email) {
+      updateDeviceActivity(email, deviceId).catch(() => {});
+    }
+
     return {
-      email: username,
-      displayName: "School Admin",
+      email,
+      displayName: name || "School Admin",
+      role: role || "Admin",
     };
+  },
+
+  enrollUser: async (email: string, name: string, role: string, adminPin?: string) => {
+    if (role.toLowerCase() === "admin") {
+      if (!adminPin || adminPin.trim() !== ADMIN_LOGIN_PIN) {
+        throw new Error("Invalid Admin PIN");
+      }
+    }
+
+    const lowercaseEmail = email.toLowerCase();
+    const enrolled = await enrollAdminUser({
+      email: lowercaseEmail,
+      name,
+      role,
+    });
+
+    localStorage.setItem(USER_NAME_KEY, name);
+    localStorage.setItem(USER_ROLE_KEY, role);
+
+    return enrolled;
+  },
+
+  getDeviceId: () => {
+    let deviceId = localStorage.getItem(DEVICE_ID_KEY);
+    if (!deviceId) {
+      deviceId = generateDeviceId();
+      localStorage.setItem(DEVICE_ID_KEY, deviceId);
+    }
+    return deviceId;
   },
 };
