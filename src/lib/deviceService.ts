@@ -7,7 +7,6 @@ import {
   deleteDoc,
   query,
   where,
-  orderBy,
   getDoc,
   serverTimestamp,
   type Firestore,
@@ -31,6 +30,8 @@ export interface DeviceSession {
   adminEmail: string;
   deviceId: string;
   deviceName: string; // "Chrome on Windows", "Safari on Mac", etc.
+  userName?: string;
+  userRole?: string;
   ipAddress: string;
   userAgent: string;
   isBlocked: boolean;
@@ -146,6 +147,8 @@ export async function registerDevice(
     adminEmail: email.toLowerCase(),
     deviceId,
     deviceName: deviceName || getDeviceName(),
+    userName: "",
+    userRole: "",
     ipAddress,
     userAgent: navigator.userAgent,
     isBlocked: false,
@@ -172,11 +175,32 @@ export async function getDeviceSession(email: string, deviceId: string): Promise
 export async function getUserDevices(email: string): Promise<DeviceSession[]> {
   const q = query(
     collection(db, DEVICES_COLLECTION),
-    where("adminEmail", "==", email.toLowerCase()),
-    orderBy("lastActivityTime", "desc")
+    where("adminEmail", "==", email.toLowerCase())
   );
   const snap = await getDocs(q);
-  return snap.docs.map((doc) => ({ ...doc.data(), id: doc.id } as DeviceSession));
+  const devices = snap.docs.map((doc) => ({ ...doc.data(), id: doc.id } as DeviceSession));
+
+  // Sort client-side to avoid requiring a composite Firestore index.
+  devices.sort((a, b) => {
+    const aMillis = a.lastActivityTime?.toMillis?.() ?? 0;
+    const bMillis = b.lastActivityTime?.toMillis?.() ?? 0;
+    return bMillis - aMillis;
+  });
+
+  return devices;
+}
+
+export async function getAllDevices(): Promise<DeviceSession[]> {
+  const snap = await getDocs(collection(db, DEVICES_COLLECTION));
+  const devices = snap.docs.map((doc) => ({ ...doc.data(), id: doc.id } as DeviceSession));
+
+  devices.sort((a, b) => {
+    const aMillis = a.lastActivityTime?.toMillis?.() ?? 0;
+    const bMillis = b.lastActivityTime?.toMillis?.() ?? 0;
+    return bMillis - aMillis;
+  });
+
+  return devices;
 }
 
 export async function updateDeviceActivity(email: string, deviceId: string): Promise<void> {
@@ -185,6 +209,21 @@ export async function updateDeviceActivity(email: string, deviceId: string): Pro
 
   await updateDoc(doc(db, DEVICES_COLLECTION, device.id), {
     lastActivityTime: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function updateDeviceIdentity(
+  email: string,
+  deviceId: string,
+  identity: { userName: string; userRole: string }
+): Promise<void> {
+  const device = await getDeviceSession(email, deviceId);
+  if (!device?.id) throw new Error("Device not found");
+
+  await updateDoc(doc(db, DEVICES_COLLECTION, device.id), {
+    userName: identity.userName.trim(),
+    userRole: identity.userRole.trim(),
     updatedAt: serverTimestamp(),
   });
 }

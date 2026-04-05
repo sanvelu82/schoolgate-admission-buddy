@@ -2,10 +2,9 @@ import {
   generateDeviceId,
   getClientIp,
   registerDevice,
-  getAdminUser,
-  enrollAdminUser,
   updateDeviceActivity,
   getDeviceSession,
+  updateDeviceIdentity,
 } from "./deviceService";
 
 // Simple authentication service with hardcoded credentials
@@ -20,6 +19,15 @@ const TOKEN_KEY = "authToken";
 const USER_KEY = "authUser";
 const USER_NAME_KEY = "authUserName";
 const USER_ROLE_KEY = "authUserRole";
+
+function getOrCreateDeviceId() {
+  let deviceId = localStorage.getItem(DEVICE_ID_KEY);
+  if (!deviceId) {
+    deviceId = generateDeviceId();
+    localStorage.setItem(DEVICE_ID_KEY, deviceId);
+  }
+  return deviceId;
+}
 
 export const authService = {
   login: async (username: string, password: string) => {
@@ -38,12 +46,7 @@ export const authService = {
       throw new Error("Invalid password");
     }
 
-    // Get or create device ID
-    let deviceId = localStorage.getItem(DEVICE_ID_KEY);
-    if (!deviceId) {
-      deviceId = generateDeviceId();
-      localStorage.setItem(DEVICE_ID_KEY, deviceId);
-    }
+    const deviceId = getOrCreateDeviceId();
 
     // Get IP address
     const ipAddress = await getClientIp();
@@ -57,23 +60,23 @@ export const authService = {
     // Register device
     await registerDevice(username.toLowerCase(), deviceId, ipAddress);
 
-    // Check if user is enrolled in admin system
-    const adminUser = await getAdminUser(username.toLowerCase());
-    const needsEnrollment = !adminUser;
+    const deviceSession = await getDeviceSession(username.toLowerCase(), deviceId);
+    const hasIdentity = !!(deviceSession?.userName && deviceSession?.userRole);
+    const needsEnrollment = !hasIdentity;
 
     // Return user object
     const token = btoa(`${username}:${password}:${Date.now()}`);
     localStorage.setItem(TOKEN_KEY, token);
     localStorage.setItem(USER_KEY, username.toLowerCase());
-    if (adminUser) {
-      localStorage.setItem(USER_NAME_KEY, adminUser.name);
-      localStorage.setItem(USER_ROLE_KEY, adminUser.role);
+    if (hasIdentity) {
+      localStorage.setItem(USER_NAME_KEY, deviceSession!.userName || "");
+      localStorage.setItem(USER_ROLE_KEY, deviceSession!.userRole || "");
     }
 
     return {
       email: username.toLowerCase(),
-      displayName: adminUser?.name || "School Admin",
-      role: adminUser?.role || "Admin",
+      displayName: deviceSession?.userName || "School User",
+      role: deviceSession?.userRole || "Staff",
       token,
       deviceId,
       needsEnrollment,
@@ -122,24 +125,20 @@ export const authService = {
     }
 
     const lowercaseEmail = email.toLowerCase();
-    const enrolled = await enrollAdminUser({
-      email: lowercaseEmail,
-      name,
-      role,
+    const deviceId = getOrCreateDeviceId();
+
+    await updateDeviceIdentity(lowercaseEmail, deviceId, {
+      userName: name,
+      userRole: role,
     });
 
     localStorage.setItem(USER_NAME_KEY, name);
     localStorage.setItem(USER_ROLE_KEY, role);
 
-    return enrolled;
+    return { email: lowercaseEmail, name, role, deviceId };
   },
 
   getDeviceId: () => {
-    let deviceId = localStorage.getItem(DEVICE_ID_KEY);
-    if (!deviceId) {
-      deviceId = generateDeviceId();
-      localStorage.setItem(DEVICE_ID_KEY, deviceId);
-    }
-    return deviceId;
+    return getOrCreateDeviceId();
   },
 };

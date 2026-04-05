@@ -2,12 +2,12 @@ import { useState, useEffect } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useNavigate } from "react-router-dom";
 import {
+  getAllDevices,
   getUserDevices,
   blockDevice,
   unblockDevice,
   removeDevice,
   logoutAllDevicesExceptCurrent,
-  getAdminUser,
   type DeviceSession,
 } from "@/lib/deviceService";
 import { authService } from "@/lib/authService";
@@ -30,7 +30,6 @@ export const Settings = () => {
   const { user, isAuthenticated } = useAuth();
   const navigate = useNavigate();
   const [devices, setDevices] = useState<DeviceSession[]>([]);
-  const [adminInfo, setAdminInfo] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [alertOpen, setAlertOpen] = useState(false);
   const [alertAction, setAlertAction] = useState<{
@@ -46,31 +45,21 @@ export const Settings = () => {
     }
 
     loadDevices();
-    loadAdminInfo();
   }, [user, isAuthenticated, navigate]);
+
+  const isAdmin = (user?.role || "").toLowerCase() === "admin";
 
   const loadDevices = async () => {
     try {
       if (user?.email) {
-        const userDevices = await getUserDevices(user.email);
-        setDevices(userDevices);
+        const loaded = isAdmin ? await getAllDevices() : await getUserDevices(user.email);
+        setDevices(loaded);
       }
     } catch (error) {
       console.error("Failed to load devices:", error);
       toast.error("Failed to load device list");
     } finally {
       setLoading(false);
-    }
-  };
-
-  const loadAdminInfo = async () => {
-    try {
-      if (user?.email) {
-        const info = await getAdminUser(user.email);
-        setAdminInfo(info);
-      }
-    } catch (error) {
-      console.error("Failed to load admin info:", error);
     }
   };
 
@@ -102,13 +91,13 @@ export const Settings = () => {
       switch (alertAction.type) {
         case "block":
           if (alertAction.device) {
-            await blockDevice(user.email, alertAction.device.deviceId);
+            await blockDevice(alertAction.device.adminEmail, alertAction.device.deviceId);
             toast.success(`Device "${alertAction.device.deviceName}" has been blocked`);
           }
           break;
         case "unblock":
           if (alertAction.device) {
-            await unblockDevice(user.email, alertAction.device.deviceId);
+            await unblockDevice(alertAction.device.adminEmail, alertAction.device.deviceId);
             toast.success(`Device "${alertAction.device.deviceName}" has been unblocked`);
           }
           break;
@@ -120,7 +109,7 @@ export const Settings = () => {
               setAlertOpen(false);
               return;
             }
-            await removeDevice(user.email, alertAction.device.deviceId);
+            await removeDevice(alertAction.device.adminEmail, alertAction.device.deviceId);
             toast.success(`Device "${alertAction.device.deviceName}" has been removed`);
           }
           break;
@@ -192,15 +181,15 @@ export const Settings = () => {
             </div>
             <div>
               <p className="text-xs font-medium text-muted-foreground uppercase">Name</p>
-              <p className="text-sm">{adminInfo?.name || user?.displayName || "Not set"}</p>
+              <p className="text-sm">{user?.displayName || "Not set"}</p>
             </div>
             <div>
               <p className="text-xs font-medium text-muted-foreground uppercase">Role</p>
-              <p className="text-sm">{adminInfo?.role || user?.role || "Admin"}</p>
+              <p className="text-sm">{user?.role || "Staff"}</p>
             </div>
             <div>
-              <p className="text-xs font-medium text-muted-foreground uppercase">Account Created</p>
-              <p className="text-sm">{formatDate(adminInfo?.createdAt)}</p>
+              <p className="text-xs font-medium text-muted-foreground uppercase">Scope</p>
+              <p className="text-sm">{isAdmin ? "All users" : "My devices only"}</p>
             </div>
           </div>
         </CardContent>
@@ -209,7 +198,7 @@ export const Settings = () => {
       {/* Devices Section */}
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle className="text-lg">Active Sessions</CardTitle>
+          <CardTitle className="text-lg">{isAdmin ? "All User Device Sessions" : "Active Sessions"}</CardTitle>
           {devices.length > 1 && (
             <Button
               onClick={handleLogoutAllOthers}
@@ -251,8 +240,16 @@ export const Settings = () => {
                           {device.isBlocked && (
                             <Badge className="bg-red-600 text-white text-xs">Blocked</Badge>
                           )}
+                          {device.userRole && (
+                            <Badge variant="outline" className="text-xs">{device.userRole}</Badge>
+                          )}
                         </div>
                         <div className="space-y-1 text-xs text-muted-foreground">
+                          <p className="text-xs">
+                            User: <span className="font-medium text-slate-700">{device.userName || "Not enrolled"}</span>
+                            {" | "}
+                            <span className="font-mono">{device.adminEmail}</span>
+                          </p>
                           <div className="flex items-center gap-1">
                             <Wifi className="h-3 w-3" />
                             IP: {device.ipAddress}
