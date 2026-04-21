@@ -159,7 +159,21 @@ const Students = () => {
     reader.onload = () => {
       const next = reader.result;
       if (typeof next === "string") {
-        updateDraft(field, next);
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement("canvas");
+          const MAX_HEIGHT = 800; // typical portrait
+          canvas.height = Math.min(MAX_HEIGHT, img.height);
+          canvas.width = img.width * (canvas.height / img.height);
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            updateDraft(field, canvas.toDataURL("image/jpeg", 0.7));
+          } else {
+            updateDraft(field, next);
+          }
+        };
+        img.src = next;
       }
     };
     reader.readAsDataURL(file);

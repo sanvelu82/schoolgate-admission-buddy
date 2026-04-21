@@ -1,6 +1,6 @@
 import {
   collection, addDoc, doc, updateDoc, deleteDoc,
-  query, orderBy, serverTimestamp, onSnapshot, type Unsubscribe,
+  query, orderBy, serverTimestamp, onSnapshot, type Unsubscribe, setDoc
 } from "firebase/firestore";
 import { db } from "./firebase";
 
@@ -21,8 +21,10 @@ export interface StaffMember {
 const STAFF = "staff";
 
 export async function addStaff(member: Omit<StaffMember, "id">): Promise<string> {
-  const ref = await addDoc(collection(db, STAFF), { ...member, createdAt: serverTimestamp() });
-  return ref.id;
+  const normalizedPhone = (member.phone || "").replace(/\D/g, "").slice(-10);
+  const docId = normalizedPhone || Date.now().toString(); // fallback if no phone
+  await setDoc(doc(db, STAFF, docId), { ...member, phone: normalizedPhone, createdAt: serverTimestamp() }, { merge: true });
+  return docId;
 }
 
 export async function updateStaff(id: string, member: Partial<StaffMember>): Promise<void> {

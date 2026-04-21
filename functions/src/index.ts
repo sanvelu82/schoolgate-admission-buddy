@@ -162,7 +162,9 @@ export const registerStudentPublic = onCall(
       status: "Active",
     };
 
-    const docRef = await firestore.collection(STUDENTS_COLLECTION).add(finalPayload);
+    const docId = registrationNumber || admissionNumber;
+    const docRef = firestore.collection(STUDENTS_COLLECTION).doc(docId);
+    await docRef.set(finalPayload, { merge: true });
 
     if (fatherMobile) {
       await upsertParentForStudentRegistration({
@@ -1389,11 +1391,11 @@ async function upsertParentForStudentRegistration(params: {
     return;
   }
 
-  await firestore.collection(PARENTS_COLLECTION).add({
+  await firestore.collection(PARENTS_COLLECTION).doc(params.phone).set({
     ...parentPayload,
     studentIds: [params.studentDocId],
     createdAt: new Date(),
-  });
+  }, { merge: true });
 }
 
 async function resolveBusId(busKey: string, payload: Record<string, unknown>): Promise<string | null> {

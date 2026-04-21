@@ -1,6 +1,6 @@
 import {
   collection, addDoc, getDocs, doc, updateDoc, deleteDoc,
-  query, orderBy, serverTimestamp, onSnapshot, type Unsubscribe,
+  query, orderBy, serverTimestamp, onSnapshot, type Unsubscribe, setDoc
 } from "firebase/firestore";
 import { onValue, ref } from "firebase/database";
 import { db, rtdb } from "./firebase";
@@ -109,11 +109,22 @@ const ROUTES = "routes";
 const BUS_STOP_ASSIGNMENTS = "busStopAssignments";
 const STOP_ALERT_GROUPS = "stopAlertGroups";
 
+function generateSlug(text: string): string {
+  return text
+    .toString()
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/[^\w-]+/g, '')
+    .replace(/--+/g, '-');
+}
+
 // ── Bus CRUD ─────────────────────────────────────────────────────────────────
 
 export async function addBus(bus: Omit<Bus, "id">): Promise<string> {
-  const ref = await addDoc(collection(db, BUSES), { ...bus, createdAt: serverTimestamp() });
-  return ref.id;
+  const slug = generateSlug(bus.busNumber);
+  await setDoc(doc(db, BUSES, slug), { ...bus, createdAt: serverTimestamp() }, { merge: true });
+  return slug;
 }
 
 export async function updateBus(id: string, bus: Partial<Bus>): Promise<void> {
@@ -141,8 +152,9 @@ export function subscribeBuses(callback: (buses: Bus[]) => void, onError?: (erro
 // ── Stop CRUD ─────────────────────────────────────────────────────────────────
 
 export async function addStop(stop: Omit<BusStop, "id">): Promise<string> {
-  const ref = await addDoc(collection(db, STOPS), { ...stop, createdAt: serverTimestamp() });
-  return ref.id;
+  const slug = generateSlug(stop.name);
+  await setDoc(doc(db, STOPS, slug), { ...stop, createdAt: serverTimestamp() }, { merge: true });
+  return slug;
 }
 
 export async function updateStop(id: string, stop: Partial<BusStop>): Promise<void> {
@@ -175,11 +187,12 @@ export async function fetchStops(): Promise<BusStop[]> {
 // ── Bus Stop Assignment CRUD ─────────────────────────────────────────────────
 
 export async function addBusStopAssignment(assignment: Omit<BusStopAssignment, "id">): Promise<string> {
-  const ref = await addDoc(collection(db, BUS_STOP_ASSIGNMENTS), {
+  const slug = generateSlug(`${assignment.busNumber}-${assignment.stopId}`);
+  await setDoc(doc(db, BUS_STOP_ASSIGNMENTS, slug), {
     ...assignment,
     createdAt: serverTimestamp(),
-  });
-  return ref.id;
+  }, { merge: true });
+  return slug;
 }
 
 export async function updateBusStopAssignment(id: string, assignment: Partial<BusStopAssignment>): Promise<void> {
@@ -207,8 +220,9 @@ export function subscribeBusStopAssignments(callback: (assignments: BusStopAssig
 // ── Route CRUD ──────────────────────────────────────────────────────────────────
 
 export async function addRoute(route: Omit<Route, "id">): Promise<string> {
-  const ref = await addDoc(collection(db, ROUTES), { ...route, createdAt: serverTimestamp() });
-  return ref.id;
+  const slug = generateSlug(`${route.busNumber}-${route.routeName}`);
+  await setDoc(doc(db, ROUTES, slug), { ...route, createdAt: serverTimestamp() }, { merge: true });
+  return slug;
 }
 
 export async function updateRoute(id: string, route: Partial<Route>): Promise<void> {

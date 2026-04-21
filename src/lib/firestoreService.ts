@@ -13,6 +13,7 @@ import {
   serverTimestamp,
   onSnapshot,
   type Unsubscribe,
+  setDoc,
 } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { db, cloudFunctions } from "./firebase";
@@ -37,10 +38,6 @@ async function uploadToCloudinary(
   formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
   formData.append("public_id", publicId);
   formData.append("folder", folder);
-  formData.append("overwrite", "true");
-  formData.append("invalidate", "true");
-  formData.append("unique_filename", "false");
-  formData.append("use_filename", "false");
 
   const res = await fetch(
     `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`,
@@ -355,7 +352,7 @@ async function upsertParentPhotos(
 ): Promise<void> {
   const normalizedPhone = normalizePhoneNumber(phone);
   if (!normalizedPhone) return;
-  const existingDoc = await findParentByPhoneCandidates(normalizedPhone);
+  
   const payload: Record<string, unknown> = { phone: normalizedPhone };
   if (fatherPhotoUrl) payload.fatherPhotoUrl = fatherPhotoUrl;
   if (motherPhotoUrl) payload.motherPhotoUrl = motherPhotoUrl;
@@ -368,11 +365,7 @@ async function upsertParentPhotos(
   payload.phoneDigits = normalizedPhone;
   payload.phoneLast10 = normalizedPhone;
 
-  if (!existingDoc) {
-    await addDoc(collection(db, PARENTS_COLLECTION), payload);
-  } else {
-    await updateDoc(existingDoc.ref, payload);
-  }
+  await setDoc(doc(db, PARENTS_COLLECTION, normalizedPhone), payload, { merge: true });
 }
 
 /**
@@ -390,7 +383,7 @@ async function upsertParentStudentIds(
   const normalizedPhone = normalizePhoneNumber(phone);
   if (!normalizedPhone || !studentDocId) return;
   const { arrayUnion } = await import("firebase/firestore");
-  const existingDoc = await findParentByPhoneCandidates(normalizedPhone);
+  
   const payload: Record<string, unknown> = {
     phone: normalizedPhone,
     parentIdNumber,
@@ -401,11 +394,8 @@ async function upsertParentStudentIds(
     studentIds: arrayUnion(studentDocId),
     updatedAt: serverTimestamp(),
   };
-  if (!existingDoc) {
-    await addDoc(collection(db, PARENTS_COLLECTION), { ...payload, createdAt: serverTimestamp() });
-  } else {
-    await updateDoc(existingDoc.ref, payload);
-  }
+  
+  await setDoc(doc(db, PARENTS_COLLECTION, normalizedPhone), payload, { merge: true });
 }
 
 // ─── Public API ──────────────────────────────────────────────────────────────
