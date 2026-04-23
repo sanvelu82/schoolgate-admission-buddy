@@ -17,6 +17,7 @@ import {
   Bus, MapPin, Users, Route as RouteIcon, Plus, Pencil, Trash2, Clock,
   LayoutDashboard, ChevronsUpDown, Check, Maximize2, Minimize2, Navigation, BellRing,
 } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 import {
   subscribeBuses, subscribeStops, addBus, updateBus, deleteBus,
@@ -54,6 +55,7 @@ const Transport = () => {
   const [routes, setRoutes] = useState<Route[]>([]);
   const [alertGroups, setAlertGroups] = useState<StopAlertGroup[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
+  const [isFetchingData, setIsFetchingData] = useState(true);
 
   // Bus dialog
   const [busDialogOpen, setBusDialogOpen] = useState(false);
@@ -128,12 +130,15 @@ const Transport = () => {
   };
 
   useEffect(() => {
-    const u1 = subscribeBuses(setBuses);
-    const u2 = subscribeStops(setStops);
-    const u3 = subscribeBusStopAssignments(setAssignments);
-    const u4 = subscribeRoutes(setRoutes);
-    const u5 = subscribeStopAlertGroups(setAlertGroups);
-    const u6 = subscribeStaff(setStaff);
+    let u1_done = false, u2_done = false, u3_done = false, u4_done = false, u5_done = false, u6_done = false;
+    const checkDone = () => { if (u1_done && u2_done && u3_done && u4_done && u5_done && u6_done) setIsFetchingData(false); };
+
+    const u1 = subscribeBuses((d) => { setBuses(d); u1_done = true; checkDone(); });
+    const u2 = subscribeStops((d) => { setStops(d); u2_done = true; checkDone(); });
+    const u3 = subscribeBusStopAssignments((d) => { setAssignments(d); u3_done = true; checkDone(); });
+    const u4 = subscribeRoutes((d) => { setRoutes(d); u4_done = true; checkDone(); });
+    const u5 = subscribeStopAlertGroups((d) => { setAlertGroups(d); u5_done = true; checkDone(); });
+    const u6 = subscribeStaff((d) => { setStaff(d); u6_done = true; checkDone(); });
     return () => { u1(); u2(); u3(); u4(); u5(); u6(); };
   }, []);
 
@@ -1010,7 +1015,13 @@ const Transport = () => {
         </Button>
       </CardHeader>
       <CardContent>
-        {buses.length === 0 ? (
+        {isFetchingData ? (
+          <div className="space-y-4">
+            <Skeleton className="h-20 w-full" />
+            <Skeleton className="h-20 w-full" />
+            <Skeleton className="h-20 w-full" />
+          </div>
+        ) : buses.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-12 text-center">
             <div className="h-12 w-12 rounded-full bg-blue-50 flex items-center justify-center mb-3">
               <Bus className="h-6 w-6 text-blue-300" />

@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { BookOpen, Save, IndianRupee, Bus, Printer, CalendarRange } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -27,6 +28,7 @@ const FeeStructurePage = () => {
   const [billFilterMode, setBillFilterMode] = useState<"all" | "today" | "yesterday" | "range">("all");
   const [billFromDate, setBillFromDate] = useState("");
   const [billToDate, setBillToDate] = useState("");
+  const [isFetchingData, setIsFetchingData] = useState(true);
 
   // Load stops once on mount
   useEffect(() => {
@@ -35,8 +37,20 @@ const FeeStructurePage = () => {
 
   // Subscribe to saved fee structures
   useEffect(() => {
-    const unsub = subscribeFeeStructures(setStructures);
-    const unsubBills = subscribeAllFeeBills(setBills, () => {
+    let u1_done = false;
+    let u2_done = false;
+    const checkDone = () => { if (u1_done && u2_done) setIsFetchingData(false); };
+
+    const unsub = subscribeFeeStructures((data) => {
+      setStructures(data);
+      u1_done = true;
+      checkDone();
+    });
+    const unsubBills = subscribeAllFeeBills((data) => {
+      setBills(data);
+      u2_done = true;
+      checkDone();
+    }, () => {
       toast.error("Unable to load fee bills");
     });
     return () => {
@@ -364,7 +378,13 @@ const FeeStructurePage = () => {
               <CardTitle className="text-base font-semibold">Saved Structures</CardTitle>
             </CardHeader>
             <CardContent>
-              {structures.length === 0 ? (
+              {isFetchingData ? (
+                <div className="space-y-3">
+                  <Skeleton className="h-20 w-full rounded-lg" />
+                  <Skeleton className="h-20 w-full rounded-lg" />
+                  <Skeleton className="h-20 w-full rounded-lg" />
+                </div>
+              ) : structures.length === 0 ? (
                 <p className="text-sm text-muted-foreground text-center py-8">
                   No structures saved yet.
                 </p>
@@ -521,7 +541,17 @@ const FeeStructurePage = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredBills.length === 0 ? (
+                  {isFetchingData ? (
+                    <tr>
+                      <td colSpan={11} className="px-4 py-4">
+                        <div className="space-y-3">
+                          <Skeleton className="h-12 w-full" />
+                          <Skeleton className="h-12 w-full" />
+                          <Skeleton className="h-12 w-full" />
+                        </div>
+                      </td>
+                    </tr>
+                  ) : filteredBills.length === 0 ? (
                     <tr>
                       <td colSpan={11} className="px-4 py-10 text-center text-muted-foreground">
                         No bills found for the selected interval.

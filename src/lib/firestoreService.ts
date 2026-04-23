@@ -485,6 +485,28 @@ export async function lookupParentPhotos(fatherMobile: string): Promise<ParentPh
   return { fatherPhotoUrl: record.fatherPhotoUrl, motherPhotoUrl: record.motherPhotoUrl, found: true };
 }
 
+export async function lookupFullParentDetailsByPhone(phone: string): Promise<Partial<StudentFormData> | null> {
+  const normalized = normalizePhoneNumber(phone);
+  if (!normalized || normalized.length < 10) return null;
+
+  try {
+    const qFather = query(collection(db, STUDENTS_COLLECTION), where("fatherMobile", "==", normalized), limit(1));
+    const snapFather = await getDocs(qFather);
+    if (!snapFather.empty) {
+      return snapFather.docs[0].data() as Partial<StudentFormData>;
+    }
+
+    const qMother = query(collection(db, STUDENTS_COLLECTION), where("motherMobile", "==", normalized), limit(1));
+    const snapMother = await getDocs(qMother);
+    if (!snapMother.empty) {
+      return snapMother.docs[0].data() as Partial<StudentFormData>;
+    }
+  } catch (err) {
+    console.error("Failed to lookup full parent details", err);
+  }
+  return null;
+}
+
 const PARENT_ID_PREFIX = "SVVP";
 const PARENT_ID_DIGITS = 4;
 

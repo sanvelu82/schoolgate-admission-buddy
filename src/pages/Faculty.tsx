@@ -10,7 +10,8 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
-import { GraduationCap, Car, HeartHandshake, Users, Plus, Pencil, Trash2, Bus } from "lucide-react";
+import { HeartHandshake, Users, Plus, Pencil, Trash2, Bus } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 import {
   subscribeStaff, addStaff, updateStaff, deleteStaff,
@@ -37,10 +38,25 @@ const Faculty = ({ role: activeRole }: { role?: StaffRole }) => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<Omit<StaffMember, "id">>(emptyForm("teacher"));
   const [loading, setLoading] = useState(false);
+  const [isFetchingData, setIsFetchingData] = useState(true);
 
   useEffect(() => {
-    const u1 = subscribeStaff(setStaff);
-    const u2 = subscribeBuses(setBuses);
+    let u1_done = false;
+    let u2_done = false;
+    const checkDone = () => { if (u1_done && u2_done) setIsFetchingData(false); };
+    
+    const u1 = subscribeStaff((data) => {
+      setStaff(data);
+      u1_done = true;
+      checkDone();
+    });
+    
+    const u2 = subscribeBuses((data) => {
+      setBuses(data);
+      u2_done = true;
+      checkDone();
+    });
+    
     return () => { u1(); u2(); };
   }, []);
 
@@ -185,7 +201,13 @@ const Faculty = ({ role: activeRole }: { role?: StaffRole }) => {
             </Button>
           </CardHeader>
           <CardContent>
-            {sec.members.length === 0 ? (
+            {isFetchingData ? (
+              <div className="space-y-3">
+                <Skeleton className="h-10 w-full rounded-md" />
+                <Skeleton className="h-10 w-full rounded-md" />
+                <Skeleton className="h-10 w-full rounded-md" />
+              </div>
+            ) : sec.members.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-8 text-center">
                 <div className={`h-12 w-12 rounded-full ${sec.bg} flex items-center justify-center mb-3`}>
                   <sec.icon className={`h-6 w-6 ${sec.color} opacity-40`} />

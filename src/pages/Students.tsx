@@ -16,6 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { FormField } from "@/components/admission/FormField";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { PrintIdCardModal } from "@/components/id-cards/PrintIdCardModal";
 
 type FirestoreStudent = StudentFormData & { id: string; status: string };
@@ -297,7 +298,15 @@ const Students = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50">
-              {paginated.length === 0 ? (
+              {loading ? (
+                Array.from({ length: 5 }).map((_, i) => (
+                  <tr key={i}>
+                    <td colSpan={6} className="px-4 py-4">
+                      <Skeleton className="h-12 w-full rounded-xl" />
+                    </td>
+                  </tr>
+                ))
+              ) : paginated.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-16 text-center">
                     <div className="flex flex-col items-center gap-3">

@@ -1,14 +1,56 @@
+import React, { useEffect, useState } from "react";
 import { StudentFormData } from "@/lib/admissionTypes";
 import { Input } from "@/components/ui/input";
 import { FormField } from "./FormField";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { lookupFullParentDetailsByPhone } from "@/lib/firestoreService";
+import { toast } from "sonner";
 
 interface Props {
   data: StudentFormData;
   onChange: (updates: Partial<StudentFormData>) => void;
 }
 
-export const Step4ParentDetails = ({ data, onChange }: Props) => (
+export const Step4ParentDetails = ({ data, onChange }: Props) => {
+  const [checkedPhones, setCheckedPhones] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    const checkPhone = async (phone: string | undefined) => {
+      if (!phone || phone.length < 10) return;
+      if (checkedPhones.has(phone)) return;
+
+      setCheckedPhones((prev) => new Set(prev).add(phone));
+      
+      const parentData = await lookupFullParentDetailsByPhone(phone);
+      if (parentData) {
+        toast.success(`Found existing details for ${phone}, autofilling...`);
+        onChange({
+          fatherName: parentData.fatherName || data.fatherName,
+          motherName: parentData.motherName || data.motherName,
+          fatherEmail: parentData.fatherEmail || data.fatherEmail,
+          motherEmail: parentData.motherEmail || data.motherEmail,
+          fatherQualification: parentData.fatherQualification || data.fatherQualification,
+          motherQualification: parentData.motherQualification || data.motherQualification,
+          fatherOccupation: parentData.fatherOccupation || data.fatherOccupation,
+          motherOccupation: parentData.motherOccupation || data.motherOccupation,
+          doorNumber: parentData.doorNumber || data.doorNumber,
+          street: parentData.street || data.street,
+          areaLocality: parentData.areaLocality || data.areaLocality,
+          cityVillage: parentData.cityVillage || data.cityVillage,
+          district: parentData.district || data.district,
+          state: parentData.state || data.state,
+          pincode: parentData.pincode || data.pincode,
+          fatherPhoto: parentData.fatherPhoto || data.fatherPhoto,
+          motherPhoto: parentData.motherPhoto || data.motherPhoto,
+        });
+      }
+    };
+
+    if (data.fatherMobile?.length === 10) checkPhone(data.fatherMobile);
+    if (data.motherMobile?.length === 10) checkPhone(data.motherMobile);
+  }, [data.fatherMobile, data.motherMobile, onChange]);
+
+  return (
   <div className="animate-fade-in space-y-6">
     <Card>
       <CardHeader>
@@ -82,4 +124,5 @@ export const Step4ParentDetails = ({ data, onChange }: Props) => (
       </CardContent>
     </Card>
   </div>
-);
+  );
+};

@@ -21,6 +21,7 @@ import {
 import { playScanDuplicateSound, playScanSuccessSound } from "@/lib/audioUtils";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -140,10 +141,15 @@ const StockManagement = () => {
   const scanCooldownMs = 1500; // 1.5 second cooldown between same QR scans
 
   const activeItems = useMemo(() => stockItems.filter((item) => item.isActive), [stockItems]);
+  const [isFetchingData, setIsFetchingData] = useState(true);
 
   useEffect(() => {
-    const unsubItems = subscribeStockItems(setStockItems);
-    const unsubTransactions = subscribeStockTransactions((rows) => setTransactions(rows.slice(0, 20)));
+    let u1_done = false;
+    let u2_done = false;
+    const checkDone = () => { if (u1_done && u2_done) setIsFetchingData(false); };
+
+    const unsubItems = subscribeStockItems((d) => { setStockItems(d); u1_done = true; checkDone(); });
+    const unsubTransactions = subscribeStockTransactions((rows) => { setTransactions(rows.slice(0, 20)); u2_done = true; checkDone(); });
 
     return () => {
       unsubItems();
@@ -601,7 +607,14 @@ const StockManagement = () => {
                   <CardTitle className="text-base font-semibold text-slate-900">Stock Inventory</CardTitle>
                 </CardHeader>
                 <CardContent className="pt-4">
-                  {activeItems.length === 0 ? (
+                  {isFetchingData ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <Skeleton className="h-32 w-full rounded-xl" />
+                      <Skeleton className="h-32 w-full rounded-xl" />
+                      <Skeleton className="h-32 w-full rounded-xl" />
+                      <Skeleton className="h-32 w-full rounded-xl" />
+                    </div>
+                  ) : activeItems.length === 0 ? (
                     <p className="text-sm text-slate-500 py-8 text-center">No stock items found. Create your first stock item.</p>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -712,7 +725,13 @@ const StockManagement = () => {
               <CardTitle className="text-base font-semibold text-slate-900">📋 Recent Activity</CardTitle>
             </CardHeader>
             <CardContent className="pt-4">
-              {transactions.length === 0 ? (
+              {isFetchingData ? (
+                <div className="space-y-2">
+                  <Skeleton className="h-16 w-full rounded-lg" />
+                  <Skeleton className="h-16 w-full rounded-lg" />
+                  <Skeleton className="h-16 w-full rounded-lg" />
+                </div>
+              ) : transactions.length === 0 ? (
                 <p className="text-sm text-slate-500 py-8 text-center">No stock activity yet.</p>
               ) : (
                 <div className="space-y-2">

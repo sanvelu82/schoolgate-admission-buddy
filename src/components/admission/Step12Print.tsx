@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Printer, Download, RotateCcw, User, Users } from "lucide-react";
 import { downloadAdmissionApplicationPdf, printAdmissionApplicationPdf } from "@/lib/admissionFormPdf";
 import { getChildrenByParentPhones, type ParentChildStudent } from "@/lib/firestoreService";
+import { ParentIdCardFront, ParentIdCardBack } from "@/components/id-cards/ParentIdCard";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -65,6 +66,22 @@ function toChildInfo(r: ParentChildStudent): ChildInfo {
 
 // ─── Main Step12Print Component ───────────────────────────────────────────────
 
+const renderCardToPngBlob = async (element: HTMLElement) => {
+	return await toBlob(element, { pixelRatio: 2, cacheBust: true });
+};
+
+const downloadPngBlob = (blob: Blob | null, filename: string) => {
+	if (!blob) return;
+	const url = URL.createObjectURL(blob);
+	const link = document.createElement('a');
+	link.href = url;
+	link.download = filename;
+	document.body.appendChild(link);
+	link.click();
+	document.body.removeChild(link);
+	URL.revokeObjectURL(url);
+};
+
 export const Step12Print = ({ data, admissionPdf, admissionNumber, onNewRegistration }: Props) => {
 	const [parentMode, setParentMode] = useState<"father" | "mother">(
 		data.fatherPhoto ? "father" : "mother"
@@ -74,6 +91,7 @@ export const Step12Print = ({ data, admissionPdf, admissionNumber, onNewRegistra
 	const backPrintRef = useRef<HTMLDivElement>(null);
 	const [children, setChildren] = useState<ChildInfo[]>([]);
 	const [isLoadingChildren, setIsLoadingChildren] = useState(false);
+	const [isExporting, setIsExporting] = useState<string | false>(false);
 
 	const isFather      = parentMode === "father";
 	const displayName   = isFather ? data.fatherName    : data.motherName;
@@ -187,7 +205,7 @@ export const Step12Print = ({ data, admissionPdf, admissionNumber, onNewRegistra
             console.error(e);
 			toast.error("Failed to generate ID card image.");
 		} finally {
-			setIsExporting(null);
+			setIsExporting(false);
 		}
 	};
 
