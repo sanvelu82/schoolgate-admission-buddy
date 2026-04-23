@@ -1391,7 +1391,7 @@ async function upsertParentForStudentRegistration(params: {
     return;
   }
 
-  await firestore.collection(PARENTS_COLLECTION).doc(params.phone).set({
+  await firestore.collection(PARENTS_COLLECTION).doc(`SVVP${params.phone}`).set({
     ...parentPayload,
     studentIds: [params.studentDocId],
     createdAt: new Date(),

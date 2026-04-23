@@ -152,9 +152,9 @@ export function subscribeBuses(callback: (buses: Bus[]) => void, onError?: (erro
 // ── Stop CRUD ─────────────────────────────────────────────────────────────────
 
 export async function addStop(stop: Omit<BusStop, "id">): Promise<string> {
-  const slug = generateSlug(stop.name);
-  await setDoc(doc(db, STOPS, slug), { ...stop, createdAt: serverTimestamp() }, { merge: true });
-  return slug;
+  const docId = `SVVSP${generateSlug(stop.name)}`;
+  await setDoc(doc(db, STOPS, docId), { ...stop, createdAt: serverTimestamp() }, { merge: true });
+  return docId;
 }
 
 export async function updateStop(id: string, stop: Partial<BusStop>): Promise<void> {
@@ -220,9 +220,9 @@ export function subscribeBusStopAssignments(callback: (assignments: BusStopAssig
 // ── Route CRUD ──────────────────────────────────────────────────────────────────
 
 export async function addRoute(route: Omit<Route, "id">): Promise<string> {
-  const slug = generateSlug(`${route.busNumber}-${route.routeName}`);
-  await setDoc(doc(db, ROUTES, slug), { ...route, createdAt: serverTimestamp() }, { merge: true });
-  return slug;
+  const docId = `SVVR${generateSlug(`${route.busNumber}-${route.routeName}`)}`;
+  await setDoc(doc(db, ROUTES, docId), { ...route, createdAt: serverTimestamp() }, { merge: true });
+  return docId;
 }
 
 export async function updateRoute(id: string, route: Partial<Route>): Promise<void> {

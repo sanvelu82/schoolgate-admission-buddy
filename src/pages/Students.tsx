@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Search, Filter, UserPlus, ChevronUp, ChevronDown, ChevronsUpDown,
-  ChevronLeft, ChevronRight, BookOpen, Users, Pencil, UserMinus,
+  ChevronLeft, ChevronRight, BookOpen, Users, Pencil, UserMinus, IdCard,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,6 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { FormField } from "@/components/admission/FormField";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { PrintIdCardModal } from "@/components/id-cards/PrintIdCardModal";
 
 type FirestoreStudent = StudentFormData & { id: string; status: string };
 
@@ -79,6 +80,7 @@ const Students = () => {
   const [editDraft, setEditDraft] = useState<StudentFormData | null>(null);
   const [additionalFeesText, setAdditionalFeesText] = useState("[]");
   const [savingEdit, setSavingEdit] = useState(false);
+  const [printingStudent, setPrintingStudent] = useState<FirestoreStudent | null>(null);
 
   useEffect(() => {
     const unsubscribe = subscribeStudents((data) => {
@@ -309,7 +311,7 @@ const Students = () => {
                 </tr>
               ) : (
                 paginated.map((s, idx) => (
-                  <tr key={s.id} className="hover:bg-slate-50/60 transition-colors cursor-pointer">
+                  <tr key={`${s.id}-${idx}`} className="hover:bg-slate-50/60 transition-colors cursor-pointer">
                     {/* Student */}
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3">
@@ -355,6 +357,16 @@ const Students = () => {
                     {/* Action */}
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
+                        <Button
+                          size="icon"
+                          variant="outline"
+                          onClick={() => setPrintingStudent(s.record)}
+                          title="Print ID Cards"
+                          aria-label="Print ID Cards"
+                          className="text-blue-600 border-blue-300 hover:bg-blue-50"
+                        >
+                          <IdCard className="h-4 w-4" />
+                        </Button>
                         <Button
                           size="icon"
                           variant="outline"
@@ -671,6 +683,14 @@ const Students = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {printingStudent && (
+        <PrintIdCardModal
+          isOpen={!!printingStudent}
+          onClose={() => setPrintingStudent(null)}
+          student={printingStudent}
+        />
+      )}
     </div>
   );
 };

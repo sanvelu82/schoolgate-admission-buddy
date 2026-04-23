@@ -61,6 +61,7 @@
     "qr-scanner": "^1.4.2",
     "qrcode.react": "^4.2.0",
     "react": "^18.3.1",
+    "react-barcode": "^1.6.1",
     "react-day-picker": "^8.10.1",
     "react-dom": "^18.3.1",
     "react-easy-crop": "^5.5.6",
