@@ -10,7 +10,7 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
-import { HeartHandshake, Users, Plus, Pencil, Trash2, Bus } from "lucide-react";
+import { HeartHandshake, Users, Plus, Pencil, Trash2, Bus, GraduationCap, Car } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 import {

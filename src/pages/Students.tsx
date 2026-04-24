@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Search, Filter, UserPlus, ChevronUp, ChevronDown, ChevronsUpDown,
-  ChevronLeft, ChevronRight, BookOpen, Users, Pencil, UserMinus, IdCard,
+  ChevronLeft, ChevronRight, BookOpen, Users, Pencil, UserMinus, IdCard, Download
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,6 +18,7 @@ import { FormField } from "@/components/admission/FormField";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PrintIdCardModal } from "@/components/id-cards/PrintIdCardModal";
+import { createAdmissionApplicationPdf, downloadAdmissionApplicationPdf } from "@/lib/admissionFormPdf";
 
 type FirestoreStudent = StudentFormData & { id: string; status: string };
 
@@ -224,6 +225,18 @@ const Students = () => {
       });
     }
   };
+  const handleDownloadPdf = async (student: FirestoreStudent) => {
+    try {
+      toast.info("Generating PDF...");
+      const pdfBlob = await createAdmissionApplicationPdf(student);
+      const admissionNo = student.admissionNumber || student.registrationNumber || "Form";
+      downloadAdmissionApplicationPdf(pdfBlob, admissionNo);
+      toast.success("Downloaded successfully.");
+    } catch (e) {
+      toast.error("Failed to generate application form.");
+    }
+  };
+
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
@@ -375,6 +388,16 @@ const Students = () => {
                           className="text-blue-600 border-blue-300 hover:bg-blue-50"
                         >
                           <IdCard className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="outline"
+                          onClick={() => handleDownloadPdf(s.record)}
+                          title="Download Application Form"
+                          aria-label="Download Application Form"
+                          className="text-violet-600 border-violet-300 hover:bg-violet-50"
+                        >
+                          <Download className="h-4 w-4" />
                         </Button>
                         <Button
                           size="icon"
