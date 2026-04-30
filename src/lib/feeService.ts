@@ -3,6 +3,7 @@ import {
   query, orderBy, where, limit, getDocs, serverTimestamp, onSnapshot, runTransaction, type Unsubscribe,
 } from "firebase/firestore";
 import { db } from "./firebase";
+import type { StudentFormData } from "./admissionTypes";
 
 export interface StopFee {
   stopId: string;
@@ -162,4 +163,24 @@ export function subscribeAllFeeBills(callback: (bills: FeeBill[]) => void, onErr
       if (onError) onError(error);
     },
   );
+}
+
+export async function getStudentForFeeCollection(regNoOrAdmission: string): Promise<(StudentFormData & { id: string }) | null> {
+  const normalized = regNoOrAdmission.trim();
+  if (!normalized) return null;
+
+  // Try searching by registrationNumber first
+  let q = query(collection(db, "students"), where("registrationNumber", "==", normalized), limit(1));
+  let snap = await getDocs(q);
+  
+  if (snap.empty) {
+    // Fallback to admissionNumber
+    q = query(collection(db, "students"), where("admissionNumber", "==", normalized), limit(1));
+    snap = await getDocs(q);
+  }
+
+  if (snap.empty) return null;
+  
+  const docSnap = snap.docs[0];
+  return { id: docSnap.id, ...(docSnap.data() as StudentFormData) };
 }

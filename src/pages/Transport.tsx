@@ -580,7 +580,7 @@ const Transport = () => {
         fromStopId: pair.from.id!,
         toStopId: pair.to.id!,
         distanceKm: Number(distanceKm.toFixed(2)),
-        durationMin,
+        ...(durationMin !== undefined && { durationMin }),
       });
     }
 
@@ -693,16 +693,25 @@ const Transport = () => {
         toast.warning("Saved with cached metrics; full geometry update can be retried.");
       }
 
-      const routePayload = {
+      const baseRoutePayload = {
         ...routeForm,
-        checkpoints: sanitizedCheckpoints,
+        checkpoints: sanitizedCheckpoints.map(cp => 
+          Object.fromEntries(Object.entries(cp).filter(([_, v]) => v !== undefined))
+        ),
         legMetrics: metrics.legMetrics,
         totalDistanceKm: metrics.totalDistanceKm,
-        totalDurationMin: metrics.totalDurationMin,
-        encodedPolyline: metrics.encodedPolyline,
-        geometryPointCount: metrics.geometryPointCount,
         metricsUpdatedAt: new Date().toISOString(),
       };
+
+      // Firestore strictly rejects undefined values, so we carefully assign optional ones.
+      const routePayload = Object.fromEntries(
+        Object.entries({
+          ...baseRoutePayload,
+          totalDurationMin: metrics.totalDurationMin,
+          encodedPolyline: metrics.encodedPolyline,
+          geometryPointCount: metrics.geometryPointCount,
+        }).filter(([_, v]) => v !== undefined)
+      ) as unknown as Omit<Route, "id">;
 
       setRouteForm(routePayload);
       if (editingRouteId) {
