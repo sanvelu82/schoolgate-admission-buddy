@@ -215,7 +215,9 @@ async function fetchRoadLeg(
     }
   }
 
-  throw lastError instanceof Error ? lastError : new Error("Failed to fetch road segment");
+  const fallback: Array<[number, number]> = [[from.lat, from.lng], [to.lat, to.lng]];
+  LEG_CACHE.set(cacheKey, fallback);
+  return fallback;
 }
 
 async function fetchRoadGeometry(

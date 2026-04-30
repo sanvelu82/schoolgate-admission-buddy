@@ -669,7 +669,7 @@ const Transport = () => {
 
       const metricsPromise = computeRouteMetrics(routeForm.stopIds, sanitizedCheckpoints, Boolean(routeForm.loopToStart));
       const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => reject(new Error("metrics-timeout")), 12000);
+        setTimeout(() => reject(new Error("metrics-timeout")), 45000);
       });
 
       let metrics: {
@@ -707,9 +707,9 @@ const Transport = () => {
       const routePayload = Object.fromEntries(
         Object.entries({
           ...baseRoutePayload,
-          totalDurationMin: metrics.totalDurationMin,
-          encodedPolyline: metrics.encodedPolyline,
-          geometryPointCount: metrics.geometryPointCount,
+          totalDurationMin: metrics.totalDurationMin ?? routeForm.totalDurationMin,
+          encodedPolyline: metrics.encodedPolyline ?? routeForm.encodedPolyline,
+          geometryPointCount: metrics.geometryPointCount ?? routeForm.geometryPointCount,
         }).filter(([_, v]) => v !== undefined)
       ) as unknown as Omit<Route, "id">;
 
