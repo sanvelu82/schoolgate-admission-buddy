@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Boxes, LayoutDashboard, PackagePlus, ScanLine, Send, User, Users, X } from "lucide-react";
-import QrScanner from "qr-scanner";
+import { Html5Qrcode, Html5QrcodeSupportedFormats } from "html5-qrcode";
 import { toast } from "sonner";
 import { CLASS_OPTIONS } from "@/lib/admissionTypes";
 import {
@@ -86,8 +86,8 @@ const STOCK_TAB_ITEMS = [
   },
   {
     value: "individual",
-    title: "Individual + QR",
-    description: "Scan and issue to one student",
+    title: "Individual + Scan",
+    description: "Scan code and issue to one student",
     icon: User,
     iconClass: "bg-violet-100 text-violet-600",
   },
@@ -134,8 +134,7 @@ const StockManagement = () => {
   const [selectedCamera, setSelectedCamera] = useState<string>("environment");
   const [cameraLoading, setCameraLoading] = useState(false);
 
-  const qrScannerRef = useRef<QrScanner | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const html5QrCodeRef = useRef<Html5Qrcode | null>(null);
   const lastScannedRef = useRef<{ code: string; timestamp: number } | null>(null);
   const scannedStudentKeysRef = useRef<Set<string>>(new Set());
   const scanCooldownMs = 1500; // 1.5 second cooldown between same QR scans
@@ -216,14 +215,12 @@ const StockManagement = () => {
   }
 
   function stopScanning() {
-    if (qrScannerRef.current) {
-      qrScannerRef.current.stop();
-      qrScannerRef.current.destroy();
-      qrScannerRef.current = null;
-    }
-
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
+    if (html5QrCodeRef.current) {
+      if (html5QrCodeRef.current.isScanning) {
+        html5QrCodeRef.current.stop().catch(console.error);
+      }
+      html5QrCodeRef.current.clear();
+      html5QrCodeRef.current = null;
     }
 
     lastScannedRef.current = null;
@@ -326,8 +323,8 @@ const StockManagement = () => {
       return;
     }
 
-    if (!videoRef.current) {
-      setCameraError("Scanner preview is not ready yet. Please retry.");
+    if (!document.getElementById("stock-scanner-reader")) {
+      setCameraError("Scanner container is not ready yet. Please retry.");
       return;
     }
 
@@ -336,43 +333,37 @@ const StockManagement = () => {
     setScanStatus("scanning");
 
     try {
-      const scanner = new QrScanner(
-        videoRef.current,
-        (result) => {
-          const value = typeof result === "string" ? result : result.data;
-          if (!value) {
-            return;
-          }
-
-          // Camera keeps running - don't stop after each scan
-          void tryResolveStudent(value);
-        },
-        {
-          preferredCamera: selectedCamera,
-          // Scan the full frame so user can present QR anywhere in preview.
-          calculateScanRegion: (video) => {
-            const width = video.videoWidth || 1280;
-            const height = video.videoHeight || 720;
-            return {
-              x: 0,
-              y: 0,
-              width,
-              height,
-              // Lower decode resolution improves speed while still scanning full frame.
-              downScaledWidth: Math.min(800, width),
-              downScaledHeight: Math.min(450, height),
-            };
-          },
-          // Keep custom UI indicator instead of a full-frame scanner box.
-          highlightScanRegion: false,
-          highlightCodeOutline: true,
-          maxScansPerSecond: 25,
-        },
-      );
-
-      qrScannerRef.current = scanner;
-      await scanner.start();
       await loadCameraDevices();
+
+      const html5QrCode = new Html5Qrcode("stock-scanner-reader");
+      html5QrCodeRef.current = html5QrCode;
+
+      await html5QrCode.start(
+        selectedCamera === "environment" ? { facingMode: "environment" } : selectedCamera,
+        {
+          fps: 15,
+          formatsToSupport: [
+            Html5QrcodeSupportedFormats.QR_CODE,
+            Html5QrcodeSupportedFormats.CODE_128,
+            Html5QrcodeSupportedFormats.CODE_39,
+            Html5QrcodeSupportedFormats.CODE_93,
+            Html5QrcodeSupportedFormats.EAN_13,
+            Html5QrcodeSupportedFormats.EAN_8,
+            Html5QrcodeSupportedFormats.ITF,
+            Html5QrcodeSupportedFormats.UPC_A,
+            Html5QrcodeSupportedFormats.UPC_E,
+          ],
+          experimentalFeatures: {
+            useBarCodeDetectorIfSupported: true
+          }
+        },
+        (decodedText) => {
+          void tryResolveStudent(decodedText);
+        },
+        (errorMessage) => {
+          // ignore parse errors
+        }
+      );
     } catch (error) {
       stopScanning();
       setScanStatus("idle");
@@ -1104,12 +1095,9 @@ const StockManagement = () => {
                     <div className="space-y-3 max-w-lg mx-auto">
                       <p className="text-sm font-semibold text-slate-700 text-center">📷 Point camera at student QR code</p>
                       <div className="relative">
-                        <video
-                          ref={videoRef}
-                          className="w-full rounded-lg border-4 border-violet-400 bg-black/90 shadow-lg min-h-56 max-h-72"
-                          autoPlay
-                          muted
-                          playsInline
+                        <div
+                          id="stock-scanner-reader"
+                          className="w-full rounded-lg border-4 border-violet-400 bg-black/90 shadow-lg min-h-56 max-h-72 overflow-hidden [&_video]:object-cover"
                         />
                         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                           <div className="gpay-scanner-frame h-52 w-52 rounded-2xl">

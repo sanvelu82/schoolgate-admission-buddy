@@ -55,7 +55,7 @@ const stockItems = [
   { title: "Create Stock", url: "/stock?tab=create", icon: PackagePlus, desc: "Create new inventory items", color: "bg-pink-100 text-pink-600" },
   { title: "Add Stock", url: "/stock?tab=add", icon: Boxes, desc: "Increase available quantity", color: "bg-emerald-100 text-emerald-600" },
   { title: "Bulk Class", url: "/stock?tab=bulk", icon: Send, desc: "Issue stock to an entire class", color: "bg-blue-100 text-blue-600" },
-  { title: "Individual + QR", url: "/stock?tab=individual", icon: ScanLine, desc: "Scan QR and issue to one student", color: "bg-violet-100 text-violet-600" },
+  { title: "Individual + Scan", url: "/stock?tab=individual", icon: ScanLine, desc: "Scan code and issue to one student", color: "bg-violet-100 text-violet-600" },
 ];
 
 function NavDropdownItem({ title, url, icon: Icon, desc, color }: typeof studentItems[0]) {

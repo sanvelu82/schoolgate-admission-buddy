@@ -152,8 +152,11 @@ export function subscribeBuses(callback: (buses: Bus[]) => void, onError?: (erro
 // ── Stop CRUD ─────────────────────────────────────────────────────────────────
 
 export async function addStop(stop: Omit<BusStop, "id">): Promise<string> {
-  const docId = `SVVSP${generateSlug(stop.name)}`;
-  await setDoc(doc(db, STOPS, docId), { ...stop, createdAt: serverTimestamp() }, { merge: true });
+  // Generate sequential ID like SVVSP001, SVVSP002, …
+  const snap = await getDocs(collection(db, STOPS));
+  const nextNum = snap.size + 1;
+  const docId = `SVVSP${String(nextNum).padStart(3, '0')}`;
+  await setDoc(doc(db, STOPS, docId), { ...stop, serialNumber: nextNum, createdAt: serverTimestamp() });
   return docId;
 }
 
@@ -220,8 +223,11 @@ export function subscribeBusStopAssignments(callback: (assignments: BusStopAssig
 // ── Route CRUD ──────────────────────────────────────────────────────────────────
 
 export async function addRoute(route: Omit<Route, "id">): Promise<string> {
-  const docId = `SVVR${generateSlug(`${route.busNumber}-${route.routeName}`)}`;
-  await setDoc(doc(db, ROUTES, docId), { ...route, createdAt: serverTimestamp() }, { merge: true });
+  // Generate sequential ID like SVVR001, SVVR002, …
+  const snap = await getDocs(collection(db, ROUTES));
+  const nextNum = snap.size + 1;
+  const docId = `SVVR${String(nextNum).padStart(3, '0')}`;
+  await setDoc(doc(db, ROUTES, docId), { ...route, serialNumber: nextNum, createdAt: serverTimestamp() });
   return docId;
 }
 
