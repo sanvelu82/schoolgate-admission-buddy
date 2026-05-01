@@ -591,9 +591,42 @@ async function getParentTokensForStop(
   busAliases: Set<string>,
 ): Promise<ParentTokenLookupResult> {
   const parentsSnap = await firestore.collection(PARENTS_COLLECTION).get();
+  const studentsSnap = await firestore.collection(STUDENTS_COLLECTION).get();
   const tokenSet = new Set<string>();
   const normalizedStopId = normalize(stopId);
   const normalizedStopName = normalize(stopName);
+
+  const normalizeSet = (values: unknown[]): Set<string> =>
+    new Set(values.map((v) => normalize(String(v ?? ""))).filter((v) => v.length > 0));
+
+  const studentStopsByParent = new Map<string, Set<string>>();
+  const studentBusesByParent = new Map<string, Set<string>>();
+
+  for (const doc of studentsSnap.docs) {
+    const sData = doc.data() as Record<string, unknown>;
+    const pidCandidates = normalizeSet([
+      sData.parentIdNumber, sData.parentId, sData.fatherMobile, sData.motherMobile, sData.userId
+    ]);
+    const sStopIds = normalizeSet([
+      sData.stopId, sData.stopID, sData.assignedStopId, sData.assignedStopID,
+      sData.pickupStopId, sData.pickupStopID, sData.pickupStop, sData.stop,
+      sData.stopName, sData.assignedStopName, sData.nearestStop, sData.nearestStopName
+    ]);
+    const sBusIds = normalizeSet([
+      sData.busId, sData.busID, sData.assignedBusId, sData.currentBusId,
+      sData.assignedBus, sData.busNumber, sData.registrationNumber, sData.vehicleNumber, sData.number
+    ]);
+
+    if (sStopIds.size > 0 || sBusIds.size > 0) {
+      for (const pid of pidCandidates) {
+        if (!studentStopsByParent.has(pid)) studentStopsByParent.set(pid, new Set());
+        if (!studentBusesByParent.has(pid)) studentBusesByParent.set(pid, new Set());
+        for (const st of sStopIds) studentStopsByParent.get(pid)!.add(st);
+        for (const bs of sBusIds) studentBusesByParent.get(pid)!.add(bs);
+      }
+    }
+  }
+
   const stats = {
     parentDocs: parentsSnap.size,
     stopMatched: 0,
@@ -607,8 +640,6 @@ async function getParentTokensForStop(
     stopConstraintSample: [] as string[],
   };
 
-  const normalizeSet = (values: unknown[]): Set<string> =>
-    new Set(values.map((v) => normalize(String(v ?? ""))).filter((v) => v.length > 0));
 
   const normalizeStopSelections = (raw: unknown): Set<string> => {
     if (!Array.isArray(raw)) {
@@ -655,6 +686,18 @@ async function getParentTokensForStop(
   for (const doc of parentsSnap.docs) {
     const data = doc.data() as Record<string, unknown>;
 
+    const parentIdCandidates = normalizeSet([
+      doc.id,
+      data.id,
+      data.parentId,
+      data.parentID,
+      data.parentIdNumber,
+      data.userId,
+      data.phone,
+      data.mobile,
+      data.phoneNumber,
+    ]);
+
     const parentStopIds = normalizeSet([
       data.stopId,
       data.stopID,
@@ -685,6 +728,17 @@ async function getParentTokensForStop(
       data.vehicleNumber,
       data.number,
     ]);
+
+    for (const pid of parentIdCandidates) {
+      const sStops = studentStopsByParent.get(pid);
+      if (sStops) {
+        for (const st of sStops) parentStopIds.add(st);
+      }
+      const sBuses = studentBusesByParent.get(pid);
+      if (sBuses) {
+        for (const bs of sBuses) parentBusIds.add(bs);
+      }
+    }
 
     const alertBusIds = normalizeSet([
       data.alertBusId,
@@ -800,6 +854,7 @@ async function getParentTokensForStop(
     busAliases,
     normalizedStopId,
     normalizedStopName,
+    studentBusesByParent,
   );
   if (busFallbackTokens.length > 0) {
     stats.usedBusFallback = true;
@@ -821,6 +876,7 @@ function getBusFallbackTokens(
   busAliases: Set<string>,
   normalizedStopId: string,
   normalizedStopName: string,
+  studentBusesByParent: Map<string, Set<string>>,
 ): string[] {
   const normalizeSet = (values: unknown[]): Set<string> =>
     new Set(values.map((v) => normalize(String(v ?? ""))).filter((v) => v.length > 0));
@@ -871,6 +927,19 @@ function getBusFallbackTokens(
 
   for (const doc of parentDocs) {
     const data = doc.data() as Record<string, unknown>;
+    
+    const parentIdCandidates = normalizeSet([
+      doc.id,
+      data.id,
+      data.parentId,
+      data.parentID,
+      data.parentIdNumber,
+      data.userId,
+      data.phone,
+      data.mobile,
+      data.phoneNumber,
+    ]);
+
     const parentBusIds = normalizeSet([
       data.busId,
       data.busID,
@@ -885,6 +954,13 @@ function getBusFallbackTokens(
       data.alertBusID,
       data.selectedAlertBusId,
     ]);
+
+    for (const pid of parentIdCandidates) {
+      const sBuses = studentBusesByParent.get(pid);
+      if (sBuses) {
+        for (const bs of sBuses) parentBusIds.add(bs);
+      }
+    }
 
     if (!hasIntersection(parentBusIds, busAliases)) {
       continue;

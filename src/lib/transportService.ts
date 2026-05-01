@@ -154,7 +154,20 @@ export function subscribeBuses(callback: (buses: Bus[]) => void, onError?: (erro
 export async function addStop(stop: Omit<BusStop, "id">): Promise<string> {
   // Generate sequential ID like SVVSP001, SVVSP002, …
   const snap = await getDocs(collection(db, STOPS));
-  const nextNum = snap.size + 1;
+  let maxNum = 0;
+  snap.forEach((docSnap) => {
+    const data = docSnap.data();
+    if (typeof data.serialNumber === 'number') {
+      if (data.serialNumber > maxNum) maxNum = data.serialNumber;
+    } else {
+      const match = docSnap.id.match(/^SVVSP(\d+)$/);
+      if (match) {
+        const num = parseInt(match[1], 10);
+        if (num > maxNum) maxNum = num;
+      }
+    }
+  });
+  const nextNum = maxNum + 1;
   const docId = `SVVSP${String(nextNum).padStart(3, '0')}`;
   await setDoc(doc(db, STOPS, docId), { ...stop, serialNumber: nextNum, createdAt: serverTimestamp() });
   return docId;
@@ -225,7 +238,20 @@ export function subscribeBusStopAssignments(callback: (assignments: BusStopAssig
 export async function addRoute(route: Omit<Route, "id">): Promise<string> {
   // Generate sequential ID like SVVR001, SVVR002, …
   const snap = await getDocs(collection(db, ROUTES));
-  const nextNum = snap.size + 1;
+  let maxNum = 0;
+  snap.forEach((docSnap) => {
+    const data = docSnap.data();
+    if (typeof data.serialNumber === 'number') {
+      if (data.serialNumber > maxNum) maxNum = data.serialNumber;
+    } else {
+      const match = docSnap.id.match(/^SVVR(\d+)$/);
+      if (match) {
+        const num = parseInt(match[1], 10);
+        if (num > maxNum) maxNum = num;
+      }
+    }
+  });
+  const nextNum = maxNum + 1;
   const docId = `SVVR${String(nextNum).padStart(3, '0')}`;
   await setDoc(doc(db, ROUTES, docId), { ...route, serialNumber: nextNum, createdAt: serverTimestamp() });
   return docId;

@@ -433,9 +433,40 @@ async function processStopArrivals({ busId, busPosition, sourceKey, payloadTimes
 }
 async function getParentTokensForStop(stopId, stopName, busAliases) {
     const parentsSnap = await firestore.collection(PARENTS_COLLECTION).get();
+    const studentsSnap = await firestore.collection(STUDENTS_COLLECTION).get();
     const tokenSet = new Set();
     const normalizedStopId = normalize(stopId);
     const normalizedStopName = normalize(stopName);
+    const normalizeSet = (values) => new Set(values.map((v) => normalize(String(v ?? ""))).filter((v) => v.length > 0));
+    const studentStopsByParent = new Map();
+    const studentBusesByParent = new Map();
+    for (const doc of studentsSnap.docs) {
+        const sData = doc.data();
+        const pidCandidates = normalizeSet([
+            sData.parentIdNumber, sData.parentId, sData.fatherMobile, sData.motherMobile, sData.userId
+        ]);
+        const sStopIds = normalizeSet([
+            sData.stopId, sData.stopID, sData.assignedStopId, sData.assignedStopID,
+            sData.pickupStopId, sData.pickupStopID, sData.pickupStop, sData.stop,
+            sData.stopName, sData.assignedStopName, sData.nearestStop, sData.nearestStopName
+        ]);
+        const sBusIds = normalizeSet([
+            sData.busId, sData.busID, sData.assignedBusId, sData.currentBusId,
+            sData.assignedBus, sData.busNumber, sData.registrationNumber, sData.vehicleNumber, sData.number
+        ]);
+        if (sStopIds.size > 0 || sBusIds.size > 0) {
+            for (const pid of pidCandidates) {
+                if (!studentStopsByParent.has(pid))
+                    studentStopsByParent.set(pid, new Set());
+                if (!studentBusesByParent.has(pid))
+                    studentBusesByParent.set(pid, new Set());
+                for (const st of sStopIds)
+                    studentStopsByParent.get(pid).add(st);
+                for (const bs of sBusIds)
+                    studentBusesByParent.get(pid).add(bs);
+            }
+        }
+    }
     const stats = {
         parentDocs: parentsSnap.size,
         stopMatched: 0,
@@ -448,7 +479,6 @@ async function getParentTokensForStop(stopId, stopName, busAliases) {
         stopConstraintMismatchDocs: 0,
         stopConstraintSample: [],
     };
-    const normalizeSet = (values) => new Set(values.map((v) => normalize(String(v ?? ""))).filter((v) => v.length > 0));
     const normalizeStopSelections = (raw) => {
         if (!Array.isArray(raw)) {
             return new Set();
@@ -487,6 +517,17 @@ async function getParentTokensForStop(stopId, stopName, busAliases) {
     };
     for (const doc of parentsSnap.docs) {
         const data = doc.data();
+        const parentIdCandidates = normalizeSet([
+            doc.id,
+            data.id,
+            data.parentId,
+            data.parentID,
+            data.parentIdNumber,
+            data.userId,
+            data.phone,
+            data.mobile,
+            data.phoneNumber,
+        ]);
         const parentStopIds = normalizeSet([
             data.stopId,
             data.stopID,
@@ -513,6 +554,18 @@ async function getParentTokensForStop(stopId, stopName, busAliases) {
             data.vehicleNumber,
             data.number,
         ]);
+        for (const pid of parentIdCandidates) {
+            const sStops = studentStopsByParent.get(pid);
+            if (sStops) {
+                for (const st of sStops)
+                    parentStopIds.add(st);
+            }
+            const sBuses = studentBusesByParent.get(pid);
+            if (sBuses) {
+                for (const bs of sBuses)
+                    parentBusIds.add(bs);
+            }
+        }
         const alertBusIds = normalizeSet([
             data.alertBusId,
             data.alertBusID,
@@ -605,7 +658,7 @@ async function getParentTokensForStop(stopId, stopName, busAliases) {
             stats,
         };
     }
-    const busFallbackTokens = getBusFallbackTokens(parentsSnap.docs, busAliases, normalizedStopId, normalizedStopName);
+    const busFallbackTokens = getBusFallbackTokens(parentsSnap.docs, busAliases, normalizedStopId, normalizedStopName, studentBusesByParent);
     if (busFallbackTokens.length > 0) {
         stats.usedBusFallback = true;
         stats.busFallbackTokenEligibleDocs = busFallbackTokens.length;
@@ -619,7 +672,7 @@ async function getParentTokensForStop(stopId, stopName, busAliases) {
         stats,
     };
 }
-function getBusFallbackTokens(parentDocs, busAliases, normalizedStopId, normalizedStopName) {
+function getBusFallbackTokens(parentDocs, busAliases, normalizedStopId, normalizedStopName, studentBusesByParent) {
     const normalizeSet = (values) => new Set(values.map((v) => normalize(String(v ?? ""))).filter((v) => v.length > 0));
     const normalizeStopSelections = (raw) => {
         if (!Array.isArray(raw)) {
@@ -660,6 +713,17 @@ function getBusFallbackTokens(parentDocs, busAliases, normalizedStopId, normaliz
     const tokenSet = new Set();
     for (const doc of parentDocs) {
         const data = doc.data();
+        const parentIdCandidates = normalizeSet([
+            doc.id,
+            data.id,
+            data.parentId,
+            data.parentID,
+            data.parentIdNumber,
+            data.userId,
+            data.phone,
+            data.mobile,
+            data.phoneNumber,
+        ]);
         const parentBusIds = normalizeSet([
             data.busId,
             data.busID,
@@ -674,6 +738,13 @@ function getBusFallbackTokens(parentDocs, busAliases, normalizedStopId, normaliz
             data.alertBusID,
             data.selectedAlertBusId,
         ]);
+        for (const pid of parentIdCandidates) {
+            const sBuses = studentBusesByParent.get(pid);
+            if (sBuses) {
+                for (const bs of sBuses)
+                    parentBusIds.add(bs);
+            }
+        }
         if (!hasIntersection(parentBusIds, busAliases)) {
             continue;
         }
@@ -1116,7 +1187,7 @@ async function upsertParentForStudentRegistration(params) {
         }, { merge: true });
         return;
     }
-    await firestore.collection(PARENTS_COLLECTION).doc(params.phone).set({
+    await firestore.collection(PARENTS_COLLECTION).doc(`SVVP${params.phone}`).set({
         ...parentPayload,
         studentIds: [params.studentDocId],
         createdAt: new Date(),
