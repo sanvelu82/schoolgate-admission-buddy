@@ -14,7 +14,16 @@ import { fetchStops } from "@/lib/transportService";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { FormField } from "@/components/admission/FormField";
+import { Step1StudentInfo } from "@/components/admission/Step1StudentInfo";
+import { Step2AdmissionDetails } from "@/components/admission/Step2AdmissionDetails";
+import { Step3PreviousSchool } from "@/components/admission/Step3PreviousSchool";
+import { Step4ParentDetails } from "@/components/admission/Step4ParentDetails";
+import { Step5Address } from "@/components/admission/Step5Address";
+import { Step6Photos } from "@/components/admission/Step6Photos";
+import { Step7Transport } from "@/components/admission/Step7Transport";
+import { Step8Fees } from "@/components/admission/Step8Fees";
+import { Step9RTE } from "@/components/admission/Step9RTE";
+import { Step10Certificate } from "@/components/admission/Step10Certificate";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PrintIdCardModal } from "@/components/id-cards/PrintIdCardModal";
@@ -150,6 +159,10 @@ const Students = () => {
 
   const updateDraft = <K extends keyof StudentFormData>(key: K, value: StudentFormData[K]) => {
     setEditDraft((prev) => (prev ? { ...prev, [key]: value } : prev));
+  };
+
+  const handleDraftChange = (updates: Partial<StudentFormData>) => {
+    setEditDraft((prev) => (prev ? { ...prev, ...updates } : prev));
   };
 
   const handleNumericChange = (key: keyof StudentFormData, raw: string) => {
@@ -484,206 +497,16 @@ const Students = () => {
 
           {editDraft && (
             <div className="overflow-y-auto pr-2 space-y-4">
-              <Card>
-                <CardHeader><CardTitle className="text-base">Student Information</CardTitle></CardHeader>
-                <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                  <FormField label="Admission Number">
-                    <Input value={editDraft.admissionNumber} disabled className="bg-muted" />
-                  </FormField>
-                  <FormField label="Registration Number">
-                    <Input value={editDraft.registrationNumber} disabled className="bg-muted" />
-                  </FormField>
-                  <FormField label="Student Full Name" required className="md:col-span-2">
-                    <Input value={editDraft.studentFullName} onChange={(e) => updateDraft("studentFullName", e.target.value)} />
-                  </FormField>
-                  <FormField label="Gender" required>
-                    <Select value={editDraft.gender} onValueChange={(v) => updateDraft("gender", v)}>
-                      <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="Male">Male</SelectItem>
-                        <SelectItem value="Female">Female</SelectItem>
-                        <SelectItem value="Other">Other</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </FormField>
-                  <FormField label="Date of Birth" required>
-                    <Input type="date" value={editDraft.dateOfBirth} onChange={(e) => updateDraft("dateOfBirth", e.target.value)} />
-                  </FormField>
-                  <FormField label="Blood Group">
-                    <Select value={editDraft.bloodGroup} onValueChange={(v) => updateDraft("bloodGroup", v)}>
-                      <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                      <SelectContent>
-                        {BLOOD_GROUP_OPTIONS.map((bg) => <SelectItem key={bg} value={bg}>{bg}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  </FormField>
-                  <FormField label="Aadhaar Number">
-                    <Input
-                      value={editDraft.aadhaarNumber}
-                      onChange={(e) => updateDraft("aadhaarNumber", e.target.value.replace(/\D/g, "").slice(0, 12))}
-                    />
-                  </FormField>
-                  <FormField label="Religion">
-                    <Select value={editDraft.religion} onValueChange={(v) => updateDraft("religion", v)}>
-                      <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                      <SelectContent>
-                        {RELIGION_OPTIONS.map((r) => <SelectItem key={r} value={r}>{r}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  </FormField>
-                  <FormField label="Community">
-                    <Select value={editDraft.community} onValueChange={(v) => updateDraft("community", v)}>
-                      <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                      <SelectContent>
-                        {COMMUNITY_OPTIONS.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  </FormField>
-                  <FormField label="Mother Tongue">
-                    <Select value={editDraft.motherTongue} onValueChange={(v) => updateDraft("motherTongue", v)}>
-                      <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                      <SelectContent>
-                        {LANGUAGE_OPTIONS.map((l) => <SelectItem key={l} value={l}>{l}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  </FormField>
-                  <FormField label="Nationality">
-                    <Input value={editDraft.nationality} onChange={(e) => updateDraft("nationality", e.target.value)} />
-                  </FormField>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader><CardTitle className="text-base">Admission Details</CardTitle></CardHeader>
-                <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                  <FormField label="Class Applying For">
-                    <Select value={editDraft.classApplyingFor} onValueChange={(v) => updateDraft("classApplyingFor", v)}>
-                      <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                      <SelectContent>
-                        {CLASS_OPTIONS.map((option) => <SelectItem key={option} value={option}>{option}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  </FormField>
-                  <FormField label="Section"><Input value={editDraft.section} onChange={(e) => updateDraft("section", e.target.value)} /></FormField>
-                  <FormField label="Medium of Instruction"><Input value={editDraft.mediumOfInstruction} onChange={(e) => updateDraft("mediumOfInstruction", e.target.value)} /></FormField>
-                  <FormField label="Admission Type">
-                    <Select value={editDraft.admissionType} onValueChange={(v) => updateDraft("admissionType", v)}>
-                      <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="Direct">Direct</SelectItem>
-                        <SelectItem value="Transfer">Transfer</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </FormField>
-                  <FormField label="Date of Admission"><Input type="date" value={editDraft.dateOfAdmission} onChange={(e) => updateDraft("dateOfAdmission", e.target.value)} /></FormField>
-                  <FormField label="Batch"><Input value={editDraft.batch} onChange={(e) => updateDraft("batch", e.target.value)} /></FormField>
-                  <FormField label="Completion Year"><Input value={editDraft.completionYear} onChange={(e) => updateDraft("completionYear", e.target.value)} /></FormField>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader><CardTitle className="text-base">Parent Details</CardTitle></CardHeader>
-                <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                  <FormField label="Father Name"><Input value={editDraft.fatherName} onChange={(e) => updateDraft("fatherName", e.target.value)} /></FormField>
-                  <FormField label="Father Qualification"><Input value={editDraft.fatherQualification} onChange={(e) => updateDraft("fatherQualification", e.target.value)} /></FormField>
-                  <FormField label="Father Occupation"><Input value={editDraft.fatherOccupation} onChange={(e) => updateDraft("fatherOccupation", e.target.value)} /></FormField>
-                  <FormField label="Father Mobile"><Input value={editDraft.fatherMobile} onChange={(e) => updateDraft("fatherMobile", e.target.value)} /></FormField>
-                  <FormField label="Father Email"><Input type="email" value={editDraft.fatherEmail} onChange={(e) => updateDraft("fatherEmail", e.target.value)} /></FormField>
-                  <FormField label="Mother Name"><Input value={editDraft.motherName} onChange={(e) => updateDraft("motherName", e.target.value)} /></FormField>
-                  <FormField label="Mother Qualification"><Input value={editDraft.motherQualification} onChange={(e) => updateDraft("motherQualification", e.target.value)} /></FormField>
-                  <FormField label="Mother Occupation"><Input value={editDraft.motherOccupation} onChange={(e) => updateDraft("motherOccupation", e.target.value)} /></FormField>
-                  <FormField label="Mother Mobile"><Input value={editDraft.motherMobile} onChange={(e) => updateDraft("motherMobile", e.target.value)} /></FormField>
-                  <FormField label="Mother Email"><Input type="email" value={editDraft.motherEmail} onChange={(e) => updateDraft("motherEmail", e.target.value)} /></FormField>
-                  <FormField label="Parent ID Number"><Input value={editDraft.parentIdNumber} onChange={(e) => updateDraft("parentIdNumber", e.target.value)} /></FormField>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader><CardTitle className="text-base">Address</CardTitle></CardHeader>
-                <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                  <FormField label="Door Number"><Input value={editDraft.doorNumber} onChange={(e) => updateDraft("doorNumber", e.target.value)} /></FormField>
-                  <FormField label="Street"><Input value={editDraft.street} onChange={(e) => updateDraft("street", e.target.value)} /></FormField>
-                  <FormField label="Area / Locality"><Input value={editDraft.areaLocality} onChange={(e) => updateDraft("areaLocality", e.target.value)} /></FormField>
-                  <FormField label="City / Village"><Input value={editDraft.cityVillage} onChange={(e) => updateDraft("cityVillage", e.target.value)} /></FormField>
-                  <FormField label="District"><Input value={editDraft.district} onChange={(e) => updateDraft("district", e.target.value)} /></FormField>
-                  <FormField label="State"><Input value={editDraft.state} onChange={(e) => updateDraft("state", e.target.value)} /></FormField>
-                  <FormField label="Pincode"><Input value={editDraft.pincode} onChange={(e) => updateDraft("pincode", e.target.value)} /></FormField>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader><CardTitle className="text-base">Photos</CardTitle></CardHeader>
-                <CardContent className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div className="space-y-2">
-                    <p className="text-sm font-medium">Student Photo</p>
-                    {editDraft.studentPhoto && <img src={editDraft.studentPhoto} alt="Student" className="h-36 w-28 rounded-md object-cover border" />}
-                    <Input type="file" accept="image/*" onChange={(e) => handlePhotoFileChange("studentPhoto", e.target.files?.[0])} />
-                  </div>
-                  <div className="space-y-2">
-                    <p className="text-sm font-medium">Father Photo</p>
-                    {editDraft.fatherPhoto && <img src={editDraft.fatherPhoto} alt="Father" className="h-36 w-28 rounded-md object-cover border" />}
-                    <Input type="file" accept="image/*" onChange={(e) => handlePhotoFileChange("fatherPhoto", e.target.files?.[0])} />
-                  </div>
-                  <div className="space-y-2">
-                    <p className="text-sm font-medium">Mother Photo</p>
-                    {editDraft.motherPhoto && <img src={editDraft.motherPhoto} alt="Mother" className="h-36 w-28 rounded-md object-cover border" />}
-                    <Input type="file" accept="image/*" onChange={(e) => handlePhotoFileChange("motherPhoto", e.target.files?.[0])} />
-                  </div>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader><CardTitle className="text-base">Transport, Fees and RTE</CardTitle></CardHeader>
-                <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                  <FormField label="Transport Required">
-                    <Select value={editDraft.transportRequired} onValueChange={(v) => updateDraft("transportRequired", v)}>
-                      <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="Yes">Yes</SelectItem>
-                        <SelectItem value="No">No</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </FormField>
-                  <FormField label="Stop ID"><Input value={editDraft.stopId} onChange={(e) => updateDraft("stopId", e.target.value)} /></FormField>
-                  <FormField label="Van Number"><Input value={editDraft.vanNumber} onChange={(e) => updateDraft("vanNumber", e.target.value)} /></FormField>
-                  <FormField label="Pickup Location"><Input value={editDraft.pickupLocation} onChange={(e) => updateDraft("pickupLocation", e.target.value)} /></FormField>
-                  <FormField label="Drop Location"><Input value={editDraft.dropLocation} onChange={(e) => updateDraft("dropLocation", e.target.value)} /></FormField>
-                  <FormField label="Admission Fee"><Input type="number" value={editDraft.admissionFee} onChange={(e) => handleNumericChange("admissionFee", e.target.value)} /></FormField>
-                  <FormField label="Academic Fee"><Input type="number" value={editDraft.academicFee} onChange={(e) => handleNumericChange("academicFee", e.target.value)} /></FormField>
-                  <FormField label="Van Fee"><Input type="number" value={editDraft.vanFee} onChange={(e) => handleNumericChange("vanFee", e.target.value)} /></FormField>
-                  <FormField label="Total Fee"><Input type="number" value={editDraft.totalFee} onChange={(e) => handleNumericChange("totalFee", e.target.value)} /></FormField>
-                  <FormField label="RTE Applied">
-                    <Select value={editDraft.rteApplied} onValueChange={(v) => updateDraft("rteApplied", v)}>
-                      <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="Yes">Yes</SelectItem>
-                        <SelectItem value="No">No</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </FormField>
-                  <FormField label="RTE Application Number"><Input value={editDraft.rteApplicationNumber} onChange={(e) => updateDraft("rteApplicationNumber", e.target.value)} /></FormField>
-                  <FormField label="RTE Status"><Input value={editDraft.rteStatus} onChange={(e) => updateDraft("rteStatus", e.target.value)} /></FormField>
-                  <FormField label="RTE Amount"><Input type="number" value={editDraft.rteAmount} onChange={(e) => handleNumericChange("rteAmount", e.target.value)} /></FormField>
-                  <FormField label="Final Fee"><Input type="number" value={editDraft.finalFee} onChange={(e) => handleNumericChange("finalFee", e.target.value)} /></FormField>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader><CardTitle className="text-base">Previous School and Certificates</CardTitle></CardHeader>
-                <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                  <FormField label="EMIS Number"><Input value={editDraft.emisNumber} onChange={(e) => updateDraft("emisNumber", e.target.value)} /></FormField>
-                  <FormField label="Previous School Name"><Input value={editDraft.previousSchoolName} onChange={(e) => updateDraft("previousSchoolName", e.target.value)} /></FormField>
-                  <FormField label="Last Class Studied"><Input value={editDraft.lastClassStudied} onChange={(e) => updateDraft("lastClassStudied", e.target.value)} /></FormField>
-                  <FormField label="Board"><Input value={editDraft.board} onChange={(e) => updateDraft("board", e.target.value)} /></FormField>
-                  <FormField label="Transfer Certificate Number"><Input value={editDraft.transferCertificateNumber} onChange={(e) => updateDraft("transferCertificateNumber", e.target.value)} /></FormField>
-                  <FormField label="TC Date"><Input type="date" value={editDraft.tcDate} onChange={(e) => updateDraft("tcDate", e.target.value)} /></FormField>
-                  <FormField label="Reason For Leaving" className="md:col-span-2">
-                    <Textarea value={editDraft.reasonForLeaving} onChange={(e) => updateDraft("reasonForLeaving", e.target.value)} />
-                  </FormField>
-                  <FormField label="Birth Certificate Number"><Input value={editDraft.birthCertificateNumber} onChange={(e) => updateDraft("birthCertificateNumber", e.target.value)} /></FormField>
-                  <FormField label="Community Certificate Number"><Input value={editDraft.communityCertificateNumber} onChange={(e) => updateDraft("communityCertificateNumber", e.target.value)} /></FormField>
-                </CardContent>
-              </Card>
+              <Step1StudentInfo data={editDraft} onChange={handleDraftChange} />
+              <Step2AdmissionDetails data={editDraft} onChange={handleDraftChange} />
+              <Step3PreviousSchool data={editDraft} onChange={handleDraftChange} />
+              <Step4ParentDetails data={editDraft} onChange={handleDraftChange} />
+              <Step5Address data={editDraft} onChange={handleDraftChange} />
+              <Step6Photos data={editDraft} onChange={handleDraftChange} />
+              <Step7Transport data={editDraft} onChange={handleDraftChange} />
+              <Step8Fees data={editDraft} onChange={handleDraftChange} />
+              <Step9RTE data={editDraft} onChange={handleDraftChange} />
+              <Step10Certificate data={editDraft} onChange={handleDraftChange} />
 
               <Card>
                 <CardHeader><CardTitle className="text-base">Additional Fees (JSON)</CardTitle></CardHeader>

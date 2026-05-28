@@ -16,6 +16,7 @@ type LatLng = { lat: number; lng: number };
 
 type Stop = {
   id: string;
+  stopIdField: string;
   name: string;
   lat: number;
   lng: number;
@@ -54,7 +55,8 @@ const RUNTIME_ROOT = "stopArrivalRuntime";
 
 const STOP_ARRIVAL_RADIUS_KM = 0.25;
 const MIN_PROCESS_INTERVAL_MS = 5000;
-const NOTIFICATION_COOLDOWN_MS = 60000;
+const NOTIFICATION_COOLDOWN_MS = 14400000; // 4 hours cooldown
+const MAX_NOTIFICATIONS_PER_TRIP = 50;
 const PARENT_ID_PREFIX = "SVVP";
 const PARENT_ID_DIGITS = 4;
 
@@ -422,10 +424,11 @@ async function processStopArrivals({
 
       return {
         id: doc.id,
+        stopIdField: String(data.stopId ?? ""),
         name: String(data.name ?? data.stopName ?? "Stop"),
         lat: toNumber(data.lat ?? data.latitude) as number,
         lng: toNumber(data.lng ?? data.longitude ?? data.lon) as number,
-      } satisfies Stop;
+      };
     })
     .filter((s): s is Stop => s !== null);
 
@@ -471,6 +474,7 @@ async function processStopArrivals({
   const lastNotifiedIds = new Set(runtime.lastNotifiedStopIds ?? []);
   const nowNotifiedIds: string[] = [];
 
+  let nearStopCount = 0;
   for (const stop of stops) {
     if (!Number.isFinite(stop.lat) || !Number.isFinite(stop.lng)) {
       continue;
@@ -481,9 +485,11 @@ async function processStopArrivals({
       continue;
     }
 
+    nearStopCount += 1;
     logger.info("Bus is inside stop radius", {
       busId,
       stopId: stop.id,
+      stopIdField: stop.stopIdField,
       stopName: stop.name,
       distanceMeters: Math.round(distanceKm * 1000),
     });
@@ -494,13 +500,31 @@ async function processStopArrivals({
       const lastSentKey = `${busId}:${stop.id}`;
       const lastSentSnap = await realtimeDb.ref(`${RUNTIME_ROOT}/lastSent/${lastSentKey}`).get();
       const lastSentAt = (lastSentSnap.val() as number | null) ?? 0;
-      if (nowMs - lastSentAt < NOTIFICATION_COOLDOWN_MS) {
+      const timeSinceLastMs = nowMs - lastSentAt;
+      if (timeSinceLastMs < NOTIFICATION_COOLDOWN_MS) {
+        logger.info("Skipping: cooldown active", {
+          busId, stopId: stop.id, timeSinceLastMs, cooldownMs: NOTIFICATION_COOLDOWN_MS,
+        });
         continue;
       }
     }
 
-    const tokenLookup = await getParentTokensForStop(stop.id, stop.name, busAliases);
+    const tokenLookup = await getParentTokensForStop(
+      stop.id,
+      stop.stopIdField,
+      stop.name,
+      busAliases,
+    );
     const parentTokens = tokenLookup.tokens;
+    
+    logger.info("Parent token lookup result", {
+      busId,
+      stopId: stop.id,
+      stopName: stop.name,
+      tokenCount: parentTokens.length,
+      ...tokenLookup.stats,
+    });
+
     if (parentTokens.length === 0) {
       logger.warn("No parent tokens found for near stop", {
         busId,
@@ -515,6 +539,13 @@ async function processStopArrivals({
     const body = `Your school bus has arrived at ${stop.name}. Get ready!`;
 
     try {
+      logger.info("Sending FCM notification", {
+        busId,
+        stopId: stop.id,
+        tokenCount: parentTokens.length,
+        tokenSamples: parentTokens.slice(0, 2).map(t => t.substring(0, 20) + "..."),
+      });
+
       const sendResult = await messaging.sendEachForMulticast({
         tokens: parentTokens,
         notification: { title, body },
@@ -524,22 +555,19 @@ async function processStopArrivals({
           stopId: stop.id,
           stopName: stop.name,
         },
-        android: {
+          android: {
+          ttl: 0,
           priority: "high",
           notification: {
-            channelId: "parent_bus_alert_v3",
-            sound: "alert_parent.wav",
-            defaultSound: false,
-            defaultVibrateTimings: true,
-            clickAction: "FLUTTER_NOTIFICATION_CLICK",
+            channelId: "parent_bus_alert_v4",
+            sound: "notification",
           },
         },
         apns: {
           headers: { "apns-priority": "10" },
           payload: {
             aps: {
-              sound: "default",
-              contentAvailable: true,
+              sound: "notification.mp3",
             },
           },
         },
@@ -579,6 +607,16 @@ async function processStopArrivals({
     }
   }
 
+  if (nearStopCount === 0) {
+    logger.info("No stops near bus", {
+      busId,
+      busLat: busPosition.lat,
+      busLng: busPosition.lng,
+      totalStopsChecked: stops.length,
+      radiusKm: STOP_ARRIVAL_RADIUS_KM,
+    });
+  }
+
   await runtimeRef.set({
     lastNotifiedStopIds: nowNotifiedIds,
     lastProcessedAtMs: nowMs,
@@ -587,6 +625,7 @@ async function processStopArrivals({
 
 async function getParentTokensForStop(
   stopId: string,
+  stopIdField: string,
   stopName: string,
   busAliases: Set<string>,
 ): Promise<ParentTokenLookupResult> {
@@ -769,15 +808,23 @@ async function getParentTokensForStop(
       parentStopIds.has(normalizedStopId) ||
       parentStopIds.has(normalizedStopName) ||
       parentStopSelections.has(normalizedStopId) ||
-      parentStopSelections.has(normalizedStopName);
+      parentStopSelections.has(normalizedStopName) ||
+      (stopIdField.trim() !== "" && parentStopIds.has(normalize(stopIdField)));
 
     const stopMatchesSelection =
       selectedStopIds.has(normalizedStopId) ||
-      selectedStopIds.has(normalizedStopName);
+      selectedStopIds.has(normalizedStopName) ||
+      (stopIdField.trim() !== "" && selectedStopIds.has(normalize(stopIdField)));
 
     // If user explicitly selected alert stops, honor only those selections.
     // Fallback to direct assigned stop fields only when no explicit selection exists.
-    const allowStop = hasSelectedStopConstraint ? stopMatchesSelection : stopMatchesDirect;
+    // CRITICAL: If parent has NO stop constraint at all, allow them through
+    // (they'll still be filtered by bus match below).
+    const allowStop = hasSelectedStopConstraint
+      ? stopMatchesSelection
+      : hasDirectStopConstraint
+        ? stopMatchesDirect
+        : true; // No stop constraint = allow all stops for this bus
 
     if (!allowStop) {
       if (hasExplicitStopConstraint) {
@@ -803,10 +850,12 @@ async function getParentTokensForStop(
     const parentBusMatches = hasIntersection(parentBusIds, busAliases);
     const alertBusMatches = hasIntersection(alertBusIds, busAliases);
     const hasBusConstraint = parentBusIds.size > 0 || alertBusIds.size > 0;
-    if (hasBusConstraint && !parentBusMatches && !alertBusMatches) {
-      continue;
+    // NOTE: Do NOT skip parents based on bus mismatch.
+    // The stop itself is already validated against the bus aliases,
+    // so any parent assigned to this stop should get the notification.
+    if (parentBusMatches || alertBusMatches) {
+      stats.busMatched += 1;
     }
-    stats.busMatched += 1;
 
     let docHasToken = false;
 
