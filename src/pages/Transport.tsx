@@ -1515,7 +1515,7 @@ const Transport = () => {
       {view === "buses"     && renderBuses()}
       {view === "stops"     && renderStops()}
       {view === "routes"    && renderRoutes()}
-      {view === "live"      && <LiveTracking />}
+      {view === "live"      && <LiveTracking staff={staff} />}
       {view === "alerts"    && (
         <AlertGroupsConfig
           buses={buses}

@@ -31,21 +31,20 @@ import { createAdmissionApplicationPdf, downloadAdmissionApplicationPdf } from "
 
 type FirestoreStudent = StudentFormData & { id: string; status: string };
 
-// Map Firestore document fields to the shape expected by the table
 function toRow(s: FirestoreStudent) {
   return {
     id: s.id,
     reg: s.registrationNumber ?? s.admissionNumber ?? "",
-    name: s.studentFullName,
-    gender: s.gender,
-    dob: s.dateOfBirth,
-    class: s.classApplyingFor,
-    section: s.section,
-    father: s.fatherName,
-    fatherMobile: s.fatherMobile,
-    stopId: s.stopId,
-    busNumber: s.vanNumber,
-    rteApplied: s.rteApplied,
+    name: s.studentFullName ?? "",
+    gender: s.gender ?? "",
+    dob: s.dateOfBirth ?? "",
+    class: s.classApplyingFor ?? "",
+    section: s.section ?? "",
+    father: s.fatherName ?? "",
+    fatherMobile: s.fatherMobile ?? "",
+    stopId: s.stopId ?? "",
+    busNumber: s.vanNumber ?? "",
+    rteApplied: s.rteApplied ?? "",
     record: s,
   };
 }
@@ -54,7 +53,8 @@ type SortKey = "name" | "class" | "stopId" | "rteApplied";
 type SortDir = "asc" | "desc" | null;
 
 function initials(name: string) {
-  return name.split(" ").slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+  if (!name) return "?";
+  return name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 }
 
 const AVATAR_COLORS = [
@@ -131,10 +131,10 @@ const Students = () => {
     if (search) {
       const q = search.toLowerCase();
       list = list.filter(s =>
-        s.name.toLowerCase().includes(q) ||
-        s.reg.includes(q) ||
-        s.father.toLowerCase().includes(q) ||
-        s.class.toLowerCase().includes(q) ||
+        (s.name || "").toLowerCase().includes(q) ||
+        (s.reg || "").toLowerCase().includes(q) ||
+        (s.father || "").toLowerCase().includes(q) ||
+        (s.class || "").toLowerCase().includes(q) ||
         (stopNameById[s.stopId] ?? "").toLowerCase().includes(q) ||
         (s.busNumber ?? "").toLowerCase().includes(q)
       );

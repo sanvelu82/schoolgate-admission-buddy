@@ -3,8 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { ArrowLeft, MailCheck } from "lucide-react";
+import { ArrowLeft, MailCheck, Shield, KeyRound } from "lucide-react";
 import { toast } from "sonner";
 
 const ForgotPassword = () => {
@@ -42,29 +41,49 @@ const ForgotPassword = () => {
 
   if (submitted) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 flex items-center justify-center p-4">
-        <div className="w-full max-w-md">
-          <div className="bg-white rounded-2xl shadow-2xl p-8 text-center">
-            <div className="w-16 h-16 bg-emerald-100 rounded-full flex items-center justify-center mx-auto mb-4">
-              <MailCheck className="h-8 w-8 text-emerald-600" />
+      <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden"
+        style={{
+          background: "linear-gradient(135deg, #0f0c29 0%, #1a1250 25%, #24243e 50%, #0f2027 100%)",
+        }}
+      >
+        {/* Background orbs */}
+        <div className="absolute inset-0 overflow-hidden pointer-events-none">
+          <div className="absolute -top-32 -left-32 w-96 h-96 rounded-full opacity-20 animate-orb-1"
+            style={{ background: "radial-gradient(circle, #6366f1, transparent 70%)" }}
+          />
+          <div className="absolute -bottom-40 -right-40 w-[500px] h-[500px] rounded-full opacity-15 animate-orb-2"
+            style={{ background: "radial-gradient(circle, #a855f7, transparent 70%)" }}
+          />
+        </div>
+
+        <div className="w-full max-w-md relative z-10 animate-scale-in">
+          <div className="glass-card-strong rounded-3xl p-8 text-center"
+            style={{ boxShadow: "0 25px 60px rgba(0,0,0,0.3)" }}
+          >
+            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center mx-auto mb-5 shadow-lg animate-float">
+              <MailCheck className="h-8 w-8 text-white" />
             </div>
-            <h2 className="text-2xl font-bold text-slate-900 mb-2">
+            <h2 className="text-2xl font-extrabold text-slate-900 mb-2">
               Check Your Email
             </h2>
             <p className="text-slate-600 mb-6">
-              We've sent password reset instructions to <strong>{email}</strong>
+              We've sent password reset instructions to <strong className="text-indigo-600">{email}</strong>
             </p>
             <p className="text-sm text-slate-500 mb-6">
               Please contact your school administrator if you don't receive the email within a few minutes.
             </p>
-            <p className="text-xs text-slate-500 mb-6 bg-blue-50 p-3 rounded-lg">
-              <strong>Administrator Contact:</strong><br />
-              Email: svvhitech2014@gmail.com<br />
-              Phone: +91 9942127827
-            </p>
+            <div className="mb-6 p-4 rounded-xl bg-indigo-50/80 border border-indigo-100">
+              <p className="text-xs font-semibold text-indigo-900 mb-1">School Contact</p>
+              <p className="text-xs text-indigo-700">
+                Email: svvhitech2014@gmail.com
+              </p>
+              <p className="text-xs text-indigo-700">
+                Phone: +91 9942127827
+              </p>
+            </div>
             <Button
               onClick={() => navigate("/login")}
-              className="w-full h-10 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+              className="w-full h-12 rounded-xl btn-gradient font-semibold text-base"
             >
               Back to Login
             </Button>
@@ -75,29 +94,53 @@ const ForgotPassword = () => {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 flex items-center justify-center p-4">
-      <div className="w-full max-w-md">
-        <div className="bg-white rounded-2xl shadow-2xl p-8">
+    <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden"
+      style={{
+        background: "linear-gradient(135deg, #0f0c29 0%, #1a1250 25%, #24243e 50%, #0f2027 100%)",
+      }}
+    >
+      {/* Animated background orbs */}
+      <div className="absolute inset-0 overflow-hidden pointer-events-none">
+        <div className="absolute -top-32 -left-32 w-96 h-96 rounded-full opacity-20 animate-orb-1"
+          style={{ background: "radial-gradient(circle, #6366f1, transparent 70%)" }}
+        />
+        <div className="absolute -bottom-40 -right-40 w-[500px] h-[500px] rounded-full opacity-15 animate-orb-2"
+          style={{ background: "radial-gradient(circle, #a855f7, transparent 70%)" }}
+        />
+        <div className="absolute top-1/3 right-1/4 w-48 h-48 rounded-full opacity-10 animate-orb-1"
+          style={{ background: "radial-gradient(circle, #06b6d4, transparent 70%)", animationDelay: "3s" }}
+        />
+      </div>
+
+      <div className="w-full max-w-md relative z-10">
+        <div className="glass-card-strong rounded-3xl p-8 animate-scale-in"
+          style={{ boxShadow: "0 25px 60px rgba(0,0,0,0.3)" }}
+        >
           {/* Header */}
           <button
             onClick={() => navigate("/login")}
-            className="flex items-center gap-2 text-blue-600 hover:text-blue-700 mb-6 font-medium"
+            className="flex items-center gap-2 text-indigo-600 hover:text-indigo-700 mb-6 font-medium text-sm transition-colors group"
           >
-            <ArrowLeft className="h-4 w-4" />
+            <ArrowLeft className="h-4 w-4 transition-transform group-hover:-translate-x-1" />
             Back to Login
           </button>
 
-          <h1 className="text-3xl font-bold text-slate-900 mb-2">
-            Forgot Password?
-          </h1>
-          <p className="text-slate-600 mb-6">
+          <div className="flex items-center gap-3 mb-2">
+            <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shadow-md">
+              <KeyRound className="h-5 w-5 text-white" />
+            </div>
+            <h1 className="text-2xl font-extrabold text-slate-900">
+              Forgot Password?
+            </h1>
+          </div>
+          <p className="text-slate-500 mb-7 text-sm leading-relaxed">
             Enter your email address and we'll help you reset your password.
           </p>
 
           {/* Form */}
           <form onSubmit={handleSubmit} className="space-y-5">
             <div className="space-y-2">
-              <Label htmlFor="email" className="text-slate-700 font-semibold">
+              <Label htmlFor="email" className="text-slate-700 font-semibold text-sm">
                 Email Address <span className="text-red-500">*</span>
               </Label>
               <Input
@@ -106,7 +149,7 @@ const ForgotPassword = () => {
                 placeholder="Enter your registered email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="h-10 rounded-lg border-slate-300 focus:ring-blue-500 focus:border-blue-500"
+                className="h-12 rounded-xl border-slate-200 bg-slate-50/50 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 transition-all duration-200"
                 disabled={loading}
               />
             </div>
@@ -114,26 +157,26 @@ const ForgotPassword = () => {
             <Button
               type="submit"
               disabled={loading}
-              className="w-full h-10 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+              className="w-full h-12 rounded-xl btn-gradient font-semibold text-base transition-all active:scale-[0.98]"
             >
               {loading ? "Sending..." : "Send Reset Link"}
             </Button>
           </form>
 
           {/* Help Section */}
-          <div className="mt-8 pt-6 border-t border-slate-200 space-y-3">
-            <p className="text-xs font-semibold text-slate-700 uppercase tracking-wide">
-              Need immediate help?
-            </p>
-            <div className="bg-blue-50 p-4 rounded-lg space-y-2">
+          <div className="mt-8 pt-6 border-t border-slate-100">
+            <div className="flex items-center gap-2 mb-3">
+              <Shield className="h-3.5 w-3.5 text-slate-400" />
+              <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                Need Help?
+              </p>
+            </div>
+            <div className="rounded-xl bg-indigo-50/60 border border-indigo-100 p-4 space-y-1.5">
               <p className="text-sm text-slate-700">
-                <span className="font-semibold">Email:</span> admin@svvhitech.com
+                <span className="font-semibold">Email:</span> svvhitech2014@gmail.com
               </p>
               <p className="text-sm text-slate-700">
-                <span className="font-semibold">Phone:</span> +91 9876543210
-              </p>
-              <p className="text-sm text-slate-700">
-                <span className="font-semibold">Hours:</span> Mon-Fri, 9 AM - 5 PM
+                <span className="font-semibold">Phone:</span> +91 9942127827
               </p>
             </div>
           </div>

@@ -4,7 +4,7 @@ import { authService } from "@/lib/authService";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Eye, EyeOff, Loader2 } from "lucide-react";
+import { Eye, EyeOff, Loader2, GraduationCap, Users, IndianRupee, ClipboardCheck, Shield } from "lucide-react";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -16,6 +16,13 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 const ROLE_OPTIONS = ["Admin", "Principal", "Accountant", "Receptionist", "Teacher", "Staff"];
+
+const features = [
+  { icon: GraduationCap, label: "Admissions", desc: "Streamlined student enrollment" },
+  { icon: IndianRupee, label: "Fee Management", desc: "Digital fee collection & receipts" },
+  { icon: ClipboardCheck, label: "Attendance", desc: "Real-time attendance tracking" },
+  { icon: Users, label: "Faculty", desc: "Complete staff management" },
+];
 
 const Login = () => {
   const [username, setUsername] = useState("");
@@ -142,76 +149,142 @@ const Login = () => {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 flex items-center justify-center p-4">
-      <div className="w-full max-w-5xl">
-        <div className="bg-white rounded-2xl shadow-2xl overflow-hidden">
+    <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden"
+      style={{
+        background: "linear-gradient(135deg, #0f0c29 0%, #1a1250 25%, #24243e 50%, #0f2027 100%)",
+      }}
+    >
+      {/* Animated background orbs */}
+      <div className="absolute inset-0 overflow-hidden pointer-events-none">
+        <div className="absolute -top-32 -left-32 w-96 h-96 rounded-full opacity-20 animate-orb-1"
+          style={{ background: "radial-gradient(circle, #6366f1, transparent 70%)" }}
+        />
+        <div className="absolute -bottom-40 -right-40 w-[500px] h-[500px] rounded-full opacity-15 animate-orb-2"
+          style={{ background: "radial-gradient(circle, #a855f7, transparent 70%)" }}
+        />
+        <div className="absolute top-1/4 right-1/4 w-64 h-64 rounded-full opacity-10 animate-orb-1"
+          style={{ background: "radial-gradient(circle, #06b6d4, transparent 70%)", animationDelay: "4s" }}
+        />
+        {/* Floating dots */}
+        {[...Array(6)].map((_, i) => (
+          <div
+            key={i}
+            className="absolute w-1 h-1 rounded-full bg-white/20 animate-float"
+            style={{
+              left: `${15 + i * 15}%`,
+              top: `${20 + (i % 3) * 25}%`,
+              animationDelay: `${i * 0.8}s`,
+              animationDuration: `${4 + i}s`,
+            }}
+          />
+        ))}
+      </div>
+
+      <div className="w-full max-w-5xl relative z-10">
+        <div className="glass-card-strong rounded-3xl overflow-hidden shadow-2xl"
+          style={{ boxShadow: "0 25px 60px rgba(0,0,0,0.3), 0 0 120px rgba(99,102,241,0.08)" }}
+        >
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-0">
-            {/* Left Side - Clean School Banner */}
-            <div className="hidden lg:flex relative overflow-hidden p-10 text-white bg-[linear-gradient(160deg,#0f3d5f_0%,#0f5b85_50%,#136f63_100%)]">
-              <div className="absolute inset-0 bg-[radial-gradient(circle_at_18%_20%,rgba(255,255,255,0.22),transparent_36%),radial-gradient(circle_at_82%_84%,rgba(255,255,255,0.14),transparent_34%)]" />
+            {/* Left Side — Premium Banner */}
+            <div className="hidden lg:flex relative overflow-hidden p-10 text-white animate-gradient-shift"
+              style={{
+                background: "linear-gradient(160deg, #1e1b4b 0%, #312e81 30%, #4338ca 60%, #3730a3 100%)",
+                backgroundSize: "200% 200%",
+              }}
+            >
+              {/* Decorative pattern overlay */}
+              <div className="absolute inset-0 opacity-[0.04]" style={{
+                backgroundImage: "radial-gradient(circle at 2px 2px, white 1px, transparent 0)",
+                backgroundSize: "32px 32px",
+              }} />
+              <div className="absolute inset-0 bg-[radial-gradient(circle_at_18%_20%,rgba(255,255,255,0.12),transparent_40%),radial-gradient(circle_at_82%_84%,rgba(167,139,250,0.15),transparent_40%)]" />
 
               <div className="relative z-10 flex h-full w-full flex-col justify-between">
                 <div>
-                  <p className="inline-flex rounded-full border border-white/30 bg-white/10 px-4 py-1.5 text-[11px] uppercase tracking-[0.18em] text-cyan-100">
+                  <p className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-4 py-1.5 text-[11px] uppercase tracking-[0.2em] text-indigo-200 backdrop-blur-sm">
+                    <Shield className="h-3 w-3" />
                     School Management Portal
                   </p>
 
-                  <h2 className="mt-6 text-4xl font-bold leading-tight tracking-[0.01em]">
+                  <h2 className="mt-8 text-4xl font-extrabold leading-[1.15] tracking-tight">
                     One Platform.
                     <br />
-                    Every School Task.
+                    <span className="text-gradient" style={{ background: "linear-gradient(135deg, #c7d2fe, #a5b4fc, #818cf8)", backgroundClip: "text", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}>
+                      Every School Task.
+                    </span>
                   </h2>
 
-                  <p className="mt-5 max-w-sm text-sm leading-6 text-cyan-50/95">
-                    Login to manage admissions, fees, attendance, and QR-based stock distribution with confidence.
+                  <p className="mt-5 max-w-sm text-sm leading-relaxed text-indigo-100/80">
+                    Manage admissions, fees, attendance, transport, and inventory — all in one intelligent platform.
                   </p>
+
+                  {/* Feature grid */}
+                  <div className="mt-8 grid grid-cols-2 gap-3">
+                    {features.map((f, i) => (
+                      <div
+                        key={f.label}
+                        className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 backdrop-blur-sm animate-slide-up"
+                        style={{ animationDelay: `${300 + i * 100}ms`, opacity: 0 }}
+                      >
+                        <div className="h-8 w-8 rounded-lg bg-white/10 flex items-center justify-center shrink-0">
+                          <f.icon className="h-4 w-4 text-indigo-200" />
+                        </div>
+                        <div>
+                          <p className="text-xs font-semibold text-white/95">{f.label}</p>
+                          <p className="text-[10px] text-indigo-200/70 leading-tight">{f.desc}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
 
-                <div className="rounded-2xl border border-white/25 bg-white/10 p-5 backdrop-blur-sm">
+                {/* School badge */}
+                <div className="rounded-2xl border border-white/15 bg-white/8 p-4 backdrop-blur-sm mt-6">
                   <div className="flex items-center gap-4">
                     <img
                       src="/school-logo.png"
                       alt="SRI VINAYAGA VIDYALAYA"
-                      className="h-12 w-auto object-contain"
+                      className="h-12 w-auto object-contain drop-shadow-lg"
                       loading="lazy"
                       referrerPolicy="no-referrer"
                     />
                     <div>
-                      <p className="text-xs tracking-[0.14em] uppercase text-cyan-100">SRI VINAYAGA VIDYALAYA</p>
-                      <p className="mt-1 text-sm text-white/95">Education Management Information System</p>
+                      <p className="text-[11px] tracking-[0.16em] uppercase text-indigo-200 font-medium">SRI VINAYAGA VIDYALAYA</p>
+                      <p className="mt-0.5 text-sm text-white/90 font-medium">Education Management System</p>
                     </div>
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* Right Side - Login Form */}
-            <div className="flex flex-col justify-center p-8 lg:p-12">
+            {/* Right Side — Login Form */}
+            <div className="flex flex-col justify-center p-8 lg:p-12 bg-white">
               {/* Logo and Header */}
-              <div className="text-center mb-8 px-2">
+              <div className="text-center mb-8 px-2 animate-slide-up" style={{ opacity: 0, animationDelay: "100ms" }}>
                 <div className="flex justify-center mb-4">
-                  <img
-                    src="/school-logo.png"
-                    alt="SRI VINAYAGA VIDYALAYA Logo"
-                    className="h-20 w-auto max-w-[240px] object-contain"
-                    loading="eager"
-                    referrerPolicy="no-referrer"
-                  />
+                  <div className="relative">
+                    <div className="absolute inset-0 rounded-2xl bg-indigo-100 blur-xl opacity-50" />
+                    <img
+                      src="/school-logo.png"
+                      alt="SRI VINAYAGA VIDYALAYA Logo"
+                      className="relative h-20 w-auto max-w-[240px] object-contain"
+                      loading="eager"
+                      referrerPolicy="no-referrer"
+                    />
+                  </div>
                 </div>
-                <div className="flex justify-center">
-                  <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-[0.12em] whitespace-nowrap text-center inline-block">
-                    SRI VINAYAGA VIDYALAYA
-                  </h1>
-                </div>
-                <p className="text-slate-600 mt-2 font-medium">
+                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
+                  SRI VINAYAGA VIDYALAYA
+                </h1>
+                <p className="text-sm text-slate-500 mt-1.5 font-medium">
                   Education Management Information System
                 </p>
               </div>
 
               {/* Login Form */}
-              <form onSubmit={handleLogin} className="space-y-5">
+              <form onSubmit={handleLogin} className="space-y-5 animate-slide-up" style={{ opacity: 0, animationDelay: "200ms" }}>
                 <div className="space-y-2">
-                  <Label htmlFor="username" className="text-slate-700 font-semibold">
+                  <Label htmlFor="username" className="text-slate-700 font-semibold text-sm">
                     User Name <span className="text-red-500">*</span>
                   </Label>
                   <Input
@@ -220,21 +293,21 @@ const Login = () => {
                     placeholder="Enter your email or username"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    className="h-11 rounded-lg border-slate-300 focus:ring-blue-500 focus:border-blue-500 placeholder:text-slate-400"
+                    className="h-12 rounded-xl border-slate-200 bg-slate-50/50 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 placeholder:text-slate-400 transition-all duration-200"
                     disabled={loading}
                   />
                 </div>
 
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <Label htmlFor="password" className="text-slate-700 font-semibold">
+                    <Label htmlFor="password" className="text-slate-700 font-semibold text-sm">
                       Password <span className="text-red-500">*</span>
                     </Label>
                     <Link
                       to="/forgot-password"
-                      className="text-xs text-blue-600 hover:text-blue-700 font-medium"
+                      className="text-xs text-indigo-600 hover:text-indigo-700 font-medium transition-colors"
                     >
-                      Forgot?
+                      Forgot Password?
                     </Link>
                   </div>
                   <div className="relative">
@@ -244,13 +317,13 @@ const Login = () => {
                       placeholder="Enter your password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      className="h-11 rounded-lg border-slate-300 focus:ring-blue-500 focus:border-blue-500 placeholder:text-slate-400 pr-10"
+                      className="h-12 rounded-xl border-slate-200 bg-slate-50/50 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 placeholder:text-slate-400 pr-11 transition-all duration-200"
                       disabled={loading}
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-700 transition"
+                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors"
                       tabIndex={-1}
                     >
                       {showPassword ? (
@@ -265,42 +338,38 @@ const Login = () => {
                 <Button
                   type="submit"
                   disabled={loading}
-                  className="w-full h-11 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold shadow-lg transition-all active:scale-95"
+                  className="w-full h-12 rounded-xl font-semibold text-base btn-gradient transition-all active:scale-[0.98]"
                 >
                   {loading ? (
                     <>
                       <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                      Logging in...
+                      Signing in...
                     </>
                   ) : (
-                    "Login"
+                    "Sign In"
                   )}
                 </Button>
               </form>
 
               {/* Footer */}
-              <div className="mt-8 pt-6 border-t border-slate-200">
-                <p className="text-xs text-slate-600 text-center">
-                  For security issues, please contact your administrator
-                </p>
+              <div className="mt-8 pt-6 border-t border-slate-100 animate-slide-up" style={{ opacity: 0, animationDelay: "400ms" }}>
+                <div className="flex items-center justify-center gap-2">
+                  <Shield className="h-3.5 w-3.5 text-slate-400" />
+                  <p className="text-xs text-slate-500">
+                    Secured portal — Contact administrator for access
+                  </p>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-
-        {/* Welcome Text */}
-        <div className="text-center mt-6">
-          <p className="text-slate-600">
-            Welcome to the School Management System
-          </p>
         </div>
       </div>
 
       {/* First-Time Enrollment Dialog */}
       <Dialog open={showEnrollment} onOpenChange={setShowEnrollment}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-md rounded-2xl border-0 shadow-2xl">
           <DialogHeader>
-            <DialogTitle>Complete Your Profile</DialogTitle>
+            <DialogTitle className="text-xl font-bold">Complete Your Profile</DialogTitle>
             <DialogDescription>
               This is your first login. Please provide your details to continue.
             </DialogDescription>
@@ -317,6 +386,7 @@ const Login = () => {
                 placeholder="Enter your full name"
                 value={enrollName}
                 onChange={(e) => setEnrollName(e.target.value)}
+                className="h-11 rounded-xl border-slate-200 bg-slate-50/50"
                 disabled={enrollLoading}
               />
             </div>
@@ -336,7 +406,7 @@ const Login = () => {
                 }}
                 disabled={enrollLoading}
               >
-                <SelectTrigger id="enroll-role">
+                <SelectTrigger id="enroll-role" className="rounded-xl">
                   <SelectValue placeholder="Select your role" />
                 </SelectTrigger>
                 <SelectContent>
@@ -367,7 +437,7 @@ const Login = () => {
                       onChange={(e) => handleOtpChange(index, e.target.value)}
                       onKeyDown={(e) => handleOtpKeyDown(index, e)}
                       onPaste={handleOtpPaste}
-                      className="h-12 w-12 text-center text-lg font-bold"
+                      className="h-12 w-12 text-center text-lg font-bold rounded-xl border-slate-200 bg-slate-50/50 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
                       disabled={enrollLoading}
                     />
                   ))}
@@ -384,7 +454,7 @@ const Login = () => {
                   setAdminOtpDigits(["", "", "", "", "", ""]);
                 }}
                 disabled={enrollLoading}
-                className="w-full"
+                className="w-full rounded-xl"
               >
                 Back to Name and Role
               </Button>
@@ -393,7 +463,7 @@ const Login = () => {
             <Button
               type="submit"
               disabled={enrollLoading}
-              className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+              className="w-full h-11 rounded-xl btn-gradient font-semibold"
             >
               {enrollLoading ? (
                 <>

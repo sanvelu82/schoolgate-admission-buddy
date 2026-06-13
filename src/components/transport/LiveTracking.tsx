@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CircleMarker, MapContainer, Marker, Polyline, Popup, TileLayer, Tooltip, useMap } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { Maximize2, Minimize2, Bus as BusIcon, Map as MapIcon, LayoutGrid } from "lucide-react";
+import { Maximize2, Minimize2, Bus as BusIcon, Map as MapIcon, LayoutGrid, Phone, Clock, Navigation } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,6 +16,10 @@ import {
   type Route,
   type BusLocation,
 } from "@/lib/transportService";
+import { type StaffMember } from "@/lib/facultyService";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Progress } from "@/components/ui/progress";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -32,6 +36,8 @@ type LiveBus = {
   location: BusLocation;
   route?: Route;
   routeStops: Array<{ id: string; name: string; lat: number; lng: number; time?: string }>;
+  driver?: { name: string; phone: string; photo?: string };
+  nextStop?: { name: string; distanceKm: number; etaMin: number; index: number };
 };
 
 const START_COLOR = "#16a34a";
@@ -55,29 +61,18 @@ function getStopColor(index: number, total: number) {
   return MID_COLOR;
 }
 
-function createStopIcon(index: number, total: number) {
-  const color = getStopColor(index, total);
+function createStopIcon(name: string, isTarget: boolean = false) {
+  const color = isTarget ? "#16a34a" : "#ffffff";
+  const borderColor = isTarget ? "#ffffff" : "#1e293b";
+  const size = isTarget ? 14 : 10;
+
   return L.divIcon({
     className: "",
     html: `
-      <div style="
-        width: 26px;
-        height: 26px;
-        border-radius: 9999px;
-        background: ${color};
-        border: 3px solid #ffffff;
-        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.28);
-        color: #ffffff;
-        font-weight: 700;
-        font-size: 11px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      ">${index + 1}</div>
+      <div style="width: ${size}px; height: ${size}px; background: ${color}; border: 2px solid ${borderColor}; border-radius: 50%; box-shadow: 0 2px 4px rgba(0,0,0,0.3);"></div>
     `,
-    iconSize: [26, 26],
-    iconAnchor: [13, 13],
-    popupAnchor: [0, -16],
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
   });
 }
 
@@ -220,54 +215,24 @@ function FitLiveBounds({ buses }: { buses: LiveBus[] }) {
   return null;
 }
 
-function createBusMarkerIcon(color: string, heading = 0): L.DivIcon {
+function createBusMarkerIcon(busNumber: string, color: string, heading = 0): L.DivIcon {
   const angle = Number.isFinite(heading) ? heading : 0;
   return L.divIcon({
     className: "",
     html: `
-      <div style="
-        width: 70px;
-        height: 70px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      ">
-        <div style="
-          position: relative;
-          width: 54px;
-          height: 54px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-        ">
-          <div style="
-            position: absolute;
-            width: 54px;
-            height: 54px;
-            border-radius: 9999px;
-            background: rgba(255,255,255,0.65);
-          "></div>
-          <div style="
-            width: 44px;
-            height: 44px;
-            border-radius: 9999px;
-            background: #ffffff;
-            box-shadow: 0 2px 8px rgba(15,23,42,0.35);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            transform: rotate(${angle}deg);
-          ">
-            <svg width="30" height="30" viewBox="0 0 24 24" fill="${color}" aria-hidden="true">
-              <path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z" />
-            </svg>
-          </div>
+      <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; width: 60px; height: 60px;">
+        <div style="background-color: ${color}; color: white; padding: 2px 6px; border-radius: 12px; font-size: 10px; font-weight: 800; letter-spacing: 0.5px; box-shadow: 0 2px 6px rgba(0,0,0,0.2); margin-bottom: 2px; white-space: nowrap; border: 1.5px solid white;">
+          ${busNumber.toUpperCase()}
+        </div>
+        <div style="width: 36px; height: 36px; border-radius: 50%; background: #ffffff; box-shadow: 0 4px 12px rgba(0,0,0,0.2); display: flex; align-items: center; justify-content: center; transform: rotate(${angle}deg); border: 2.5px solid ${color};">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="${color}" stroke="${color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z" />
+          </svg>
         </div>
       </div>
     `,
-    iconSize: [70, 70],
-    iconAnchor: [35, 35],
-    popupAnchor: [0, -20],
+    iconSize: [60, 60],
+    iconAnchor: [30, 45],
   });
 }
 
@@ -316,99 +281,126 @@ function RouteStopsLayer({
   return (
     <>
       {stops.map((stop, idx) => (
-        <Marker key={stop.id} position={[stop.lat, stop.lng]} icon={createStopIcon(idx, stops.length)}>
-          <Tooltip
-            permanent
-            direction="top"
-            offset={[0, -24]}
-            className="!bg-white/95 !border !border-slate-200 !text-slate-800 !shadow-sm !rounded-md !px-2 !py-1 !font-medium"
-          >
-            <span className="text-[11px] font-medium">
-              [{idx + 1}] {stop.name} - {stop.time || "--:--"}
-            </span>
+        <Marker
+          key={stop.id}
+          position={[stop.lat, stop.lng]}
+          icon={createStopIcon(stop.name, false)}
+          zIndexOffset={100}
+        >
+          <Tooltip direction="top" offset={[0, -8]} className="font-medium text-xs py-1 px-2">
+            {stop.name}
           </Tooltip>
-          <Popup>
-            <div className="text-sm font-semibold">
-              [{idx + 1}] {stop.name}
-              <p className="text-xs text-slate-600 mt-1">Time: {stop.time || "--:--"}</p>
-            </div>
-          </Popup>
         </Marker>
       ))}
     </>
   );
 }
 
+function FloatingBusOverlay({ item, onClose }: { item: LiveBus, onClose?: () => void }) {
+  const getInitials = (name: string) => name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
+  
+  return (
+    <div className="absolute bottom-6 left-1/2 -translate-x-1/2 w-[90%] max-w-[340px] z-[1000]">
+      <div className="bg-white/80 backdrop-blur-xl border border-white/40 shadow-[0_8px_30px_rgb(0,0,0,0.12)] rounded-3xl p-3 flex flex-col gap-3">
+        {onClose && (
+          <button onClick={onClose} className="absolute -top-2 -right-2 bg-white text-slate-500 shadow-sm border rounded-full p-1 hover:text-slate-800 transition-colors z-10">
+            <Minimize2 className="h-4 w-4" />
+          </button>
+        )}
+        
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <Avatar className="h-12 w-12 border-2 border-white shadow-sm">
+              <AvatarImage src={item.driver?.photo} />
+              <AvatarFallback className="bg-gradient-to-br from-blue-500 to-indigo-600 text-white font-bold">
+                {getInitials(item.driver?.name ?? "UD")}
+              </AvatarFallback>
+            </Avatar>
+            <div>
+              <p className="text-sm font-bold text-slate-800">{item.bus.busNumber}</p>
+              <p className="text-xs text-slate-500 font-medium">{item.driver?.name ?? "Unknown Driver"}</p>
+            </div>
+          </div>
+          
+          {item.driver?.phone && (
+            <button 
+              onClick={(e) => { e.stopPropagation(); window.open(`tel:${item.driver?.phone}`); }}
+              className="h-10 w-10 bg-green-500 hover:bg-green-600 text-white rounded-full flex items-center justify-center shadow-sm transition-colors"
+            >
+              <Phone className="h-4 w-4" fill="currentColor" />
+            </button>
+          )}
+        </div>
+
+        {item.nextStop && (
+          <div className="bg-white/60 rounded-2xl p-3 flex items-center gap-3 border border-white/50">
+            <div className="h-8 w-8 rounded-full bg-blue-100 flex items-center justify-center shrink-0">
+              <Navigation className="h-4 w-4 text-blue-600" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-[10px] font-bold text-blue-600 uppercase tracking-wider mb-0.5">Next Stop</p>
+              <p className="text-sm font-bold text-slate-800 truncate">{item.nextStop.name}</p>
+            </div>
+            <div className="text-right shrink-0">
+              <p className="text-sm font-black text-slate-800">{Math.ceil(item.nextStop.etaMin)} <span className="text-[10px] font-semibold text-slate-500 uppercase">min</span></p>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function SingleBusMapCard({ item }: { item: LiveBus }) {
   const center: [number, number] = [item.location.latitude, item.location.longitude];
-  const markerIcon = createBusMarkerIcon("#2563eb", item.location.heading ?? 0);
+  const markerIcon = createBusMarkerIcon(item.bus.busNumber || "BUS", "#2563eb", item.location.heading ?? 0);
 
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm flex items-center justify-between gap-2">
-          <span className="truncate">Bus {item.bus.busNumber}</span>
-          <Badge variant="secondary">{item.route?.routeName ?? "No route"}</Badge>
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-2">
-        <div className="h-[260px] rounded-md overflow-hidden border">
-          <MapContainer
-            center={center}
-            zoom={15}
-            zoomSnap={0}
-            zoomDelta={0.2}
-            wheelPxPerZoomLevel={220}
-            wheelDebounceTime={20}
-            scrollWheelZoom="center"
-            doubleClickZoom="center"
-            touchZoom
-            inertia
-            inertiaDeceleration={2600}
-            inertiaMaxSpeed={1600}
-            zoomAnimation
-            zoomAnimationThreshold={16}
-            fadeAnimation
-            markerZoomAnimation
-            style={{ height: "100%", minHeight: "320px", width: "100%", borderRadius: "8px", background: "#e2e8f0", zIndex: 0 }}
-          >
-            <MapResizeHandler />
-            <RouteMapTiles />
-            <RoutePolylineLayer route={item.route} />
-            <RouteStopsLayer stops={item.routeStops} />
-            <Marker position={center} icon={markerIcon}>
-              <Tooltip
-                permanent
-                direction="top"
-                offset={[0, -24]}
-                className="!bg-white/95 !border !border-slate-200 !text-slate-800 !shadow-sm !rounded-md !px-2 !py-1 !font-medium"
-              >
-                <span className="text-[11px] font-medium">{item.bus.busNumber}</span>
-              </Tooltip>
-              <Popup>
-                <div className="text-sm">
-                  <p className="font-semibold">Bus {item.bus.busNumber}</p>
-                  <p>Route: {item.route?.routeName ?? "N/A"}</p>
-                  <p>Speed: {(item.location.speed ?? 0).toFixed(1)} km/h</p>
-                </div>
-              </Popup>
-            </Marker>
-          </MapContainer>
-        </div>
-        {item.routeStops.length === 0 && (
-          <p className="text-[11px] text-muted-foreground text-center">
-            📍 Select stops to view route path on map
-          </p>
-        )}
-      </CardContent>
-    </Card>
+    <div className="relative w-full h-[400px] sm:h-[500px] rounded-3xl overflow-hidden border shadow-sm bg-slate-100">
+      <MapContainer
+        center={center}
+        zoom={15}
+        zoomSnap={0}
+        zoomDelta={0.2}
+        wheelPxPerZoomLevel={220}
+        wheelDebounceTime={20}
+        scrollWheelZoom="center"
+        doubleClickZoom="center"
+        touchZoom
+        inertia
+        inertiaDeceleration={2600}
+        inertiaMaxSpeed={1600}
+        zoomAnimation
+        zoomAnimationThreshold={16}
+        fadeAnimation
+        markerZoomAnimation
+        style={{ height: "100%", width: "100%", zIndex: 0 }}
+      >
+        <MapResizeHandler />
+        <RouteMapTiles />
+        <RoutePolylineLayer route={item.route} />
+        <RouteStopsLayer stops={item.routeStops} />
+        <Marker position={center} icon={markerIcon} />
+      </MapContainer>
+      
+      <div className="absolute top-4 left-4 z-[1000]">
+        <Badge variant="secondary" className="bg-white/90 backdrop-blur shadow-sm text-slate-800 border-none px-3 py-1 text-xs font-bold">
+          {item.route?.routeName ?? "No route"}
+        </Badge>
+      </div>
+
+      <FloatingBusOverlay item={item} />
+    </div>
   );
 }
 
 function AllBusesMap({ buses, isFullscreen }: { buses: LiveBus[]; isFullscreen: boolean }) {
+  const [selectedBusId, setSelectedBusId] = useState<string | null>(null);
+  const selectedBus = buses.find(b => b.bus.id === selectedBusId);
+
   return (
-    <div className={isFullscreen ? "fixed inset-0 z-[80] bg-white p-4" : "h-[72vh]"}>
-      <div className="h-full rounded-lg overflow-hidden border">
+    <div className={isFullscreen ? "fixed inset-0 z-[80] bg-white p-4" : "h-[72vh] relative"}>
+      <div className="h-full rounded-3xl overflow-hidden border shadow-sm bg-slate-100">
         <MapContainer
           center={DEFAULT_CENTER}
           zoom={13}
@@ -426,7 +418,7 @@ function AllBusesMap({ buses, isFullscreen }: { buses: LiveBus[]; isFullscreen: 
           zoomAnimationThreshold={16}
           fadeAnimation
           markerZoomAnimation
-          style={{ height: "100%", minHeight: "320px", width: "100%", borderRadius: "8px", background: "#e2e8f0", zIndex: 0 }}
+          style={{ height: "100%", width: "100%", zIndex: 0 }}
         >
           <MapResizeHandler />
           <RouteMapTiles />
@@ -444,37 +436,23 @@ function AllBusesMap({ buses, isFullscreen }: { buses: LiveBus[]; isFullscreen: 
             <Marker
               key={item.bus.id}
               position={[item.location.latitude, item.location.longitude]}
-              icon={createBusMarkerIcon("#0f766e", item.location.heading ?? 0)}
-            >
-              <Tooltip
-                permanent
-                direction="top"
-                offset={[0, -24]}
-                className="!bg-white/95 !border !border-slate-200 !text-slate-800 !shadow-sm !rounded-md !px-2 !py-1 !font-medium"
-              >
-                <span className="text-[11px] font-medium">{item.bus.busNumber}</span>
-              </Tooltip>
-              <Popup>
-                <div className="text-sm">
-                  <p className="font-semibold">Bus {item.bus.busNumber}</p>
-                  <p>Route: {item.route?.routeName ?? "N/A"}</p>
-                  <p>Speed: {(item.location.speed ?? 0).toFixed(1)} km/h</p>
-                </div>
-              </Popup>
-            </Marker>
+              icon={createBusMarkerIcon(item.bus.busNumber || "BUS", item.bus.id === selectedBusId ? "#dc2626" : "#0f766e", item.location.heading ?? 0)}
+              eventHandlers={{
+                click: () => setSelectedBusId(item.bus.id as string),
+              }}
+            />
           ))}
         </MapContainer>
+
+        {selectedBus && (
+          <FloatingBusOverlay item={selectedBus} onClose={() => setSelectedBusId(null)} />
+        )}
       </div>
-      {buses.every((item) => item.routeStops.length === 0) && (
-        <p className="text-[11px] text-muted-foreground text-center mt-1">
-          📍 Select stops to view route path on map
-        </p>
-      )}
     </div>
   );
 }
 
-export function LiveTracking() {
+export function LiveTracking({ staff = [] }: { staff?: StaffMember[] }) {
   const [buses, setBuses] = useState<Bus[]>([]);
   const [stops, setStops] = useState<BusStop[]>([]);
   const [routes, setRoutes] = useState<Route[]>([]);
@@ -611,7 +589,64 @@ export function LiveTracking() {
 
         if (!location) return null;
         const route = routes.find((r) => r.busId === bus.id);
-        return { bus, location, route, routeStops: mapRouteStops(route) } as LiveBus;
+        const routeStops = mapRouteStops(route);
+        
+        let driver;
+        const assignedStaff = staff.find(s => s.role === "driver" && s.assignedBusId === bus.id);
+        if (assignedStaff) {
+          driver = {
+            name: assignedStaff.name,
+            phone: assignedStaff.phone,
+            photo: assignedStaff.photoUrl,
+          };
+        } else if (bus.driverName) {
+          driver = {
+            name: bus.driverName,
+            phone: bus.driverPhone || "",
+            photo: undefined,
+          };
+        }
+
+        let nextStop;
+        if (routeStops.length > 0) {
+          let closestStopIndex = 0;
+          let minDistanceKm = Infinity;
+
+          routeStops.forEach((stop, index) => {
+            const latMeters = (stop.lat - location.latitude) * 111320;
+            const avgLatRad = ((location.latitude + stop.lat) / 2) * (Math.PI / 180);
+            const lngMeters = (stop.lng - location.longitude) * 111320 * Math.cos(avgLatRad);
+            const distanceKm = Math.hypot(latMeters, lngMeters) / 1000;
+
+            if (distanceKm < minDistanceKm) {
+              minDistanceKm = distanceKm;
+              closestStopIndex = index;
+            }
+          });
+
+          // Assume the closest stop is the next stop if it's more than 100 meters away
+          // Otherwise, it might be at the stop, so the next stop is the one after that
+          if (minDistanceKm < 0.1 && closestStopIndex < routeStops.length - 1) {
+            closestStopIndex += 1;
+            const stop = routeStops[closestStopIndex];
+            const latMeters = (stop.lat - location.latitude) * 111320;
+            const avgLatRad = ((location.latitude + stop.lat) / 2) * (Math.PI / 180);
+            const lngMeters = (stop.lng - location.longitude) * 111320 * Math.cos(avgLatRad);
+            minDistanceKm = Math.hypot(latMeters, lngMeters) / 1000;
+          }
+
+          const speedKmh = location.speed && location.speed > 5 ? location.speed : 25; // fallback avg speed 25km/h
+          const etaMin = (minDistanceKm / speedKmh) * 60;
+
+          nextStop = {
+            name: routeStops[closestStopIndex].name,
+            distanceKm: minDistanceKm,
+            etaMin: etaMin,
+            index: closestStopIndex + 1,
+          };
+        }
+
+        return { bus, location, route, routeStops, driver, nextStop } as LiveBus;
       })
       .filter((item): item is LiveBus => item !== null);
 

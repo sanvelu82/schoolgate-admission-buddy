@@ -65,8 +65,8 @@ export function AppSidebar() {
     <Sidebar collapsible="icon">
       <SidebarHeader className="border-b border-sidebar-border px-4 py-4">
         <div className="flex items-center gap-2.5">
-          <div className="h-8 w-8 shrink-0 rounded-lg bg-primary flex items-center justify-center">
-            <GraduationCap className="h-4.5 w-4.5 text-primary-foreground" />
+          <div className="h-8 w-8 shrink-0 rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shadow-sm">
+            <GraduationCap className="h-4.5 w-4.5 text-white" />
           </div>
           {!collapsed && (
             <div className="overflow-hidden">
@@ -93,7 +93,7 @@ export function AppSidebar() {
                       to={item.url}
                       end
                       className="hover:bg-sidebar-accent"
-                      activeClassName="bg-sidebar-accent text-primary font-medium"
+                      activeClassName="bg-indigo-50 text-indigo-600 font-medium"
                     >
                       <item.icon className="h-4 w-4" />
                       {!collapsed && <span>{item.title}</span>}
@@ -114,7 +114,7 @@ export function AppSidebar() {
                     <NavLink
                       to="/faculty"
                       className="hover:bg-sidebar-accent"
-                      activeClassName="bg-sidebar-accent text-primary font-medium"
+                      activeClassName="bg-indigo-50 text-indigo-600 font-medium"
                     >
                       <GraduationCap className="h-4 w-4" />
                     </NavLink>
@@ -138,7 +138,7 @@ export function AppSidebar() {
                             to={sub.url}
                             end
                             className="hover:bg-sidebar-accent"
-                            activeClassName="bg-sidebar-accent text-primary font-medium"
+                            activeClassName="bg-indigo-50 text-indigo-600 font-medium"
                           >
                             <sub.icon className="h-3.5 w-3.5" />
                             <span>{sub.title}</span>

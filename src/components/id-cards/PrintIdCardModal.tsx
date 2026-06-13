@@ -1,7 +1,9 @@
 import React, { useRef, useState, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Download, Loader2, User } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Download, Loader2, User, Edit3 } from "lucide-react";
 import { toast } from "sonner";
 import { StudentFormData } from "@/lib/admissionTypes";
 import { renderCardToPngBlob, downloadPngBlob } from "@/lib/idCardExport";
@@ -58,9 +60,17 @@ export function PrintIdCardModal({ isOpen, onClose, student }: PrintIdCardModalP
 	const parentEmail = isFather ? (student.fatherEmail ?? "") : (student.motherEmail ?? "");
 	const parentGender = isFather ? "M" : "F";
 	const parentPhoto = isFather ? student.fatherPhoto : student.motherPhoto;
-	const parentAddress = [student.doorNumber, student.street, student.areaLocality, student.cityVillage, student.district, student.state, student.pincode]
-		.filter(Boolean)
-		.join(", ");
+	
+	const [customStudentAddress, setCustomStudentAddress] = useState(() => 
+		[student.areaLocality, student.cityVillage, student.district].filter(Boolean).join(", ")
+	);
+
+	const [customParentAddress, setCustomParentAddress] = useState(() => 
+		[student.doorNumber, student.street, student.areaLocality, student.cityVillage, student.district, student.state, student.pincode].filter(Boolean).join(", ")
+	);
+
+	const [showStudentAddressEdit, setShowStudentAddressEdit] = useState(false);
+	const [showParentAddressEdit, setShowParentAddressEdit] = useState(false);
 
 	useEffect(() => {
 		if (!isOpen) return;
@@ -147,14 +157,31 @@ export function PrintIdCardModal({ isOpen, onClose, student }: PrintIdCardModalP
 								Download Student ID
 							</Button>
 						</div>
-						<div className="flex justify-center bg-slate-50 p-6 rounded-xl border border-slate-100">
+						
+						{showStudentAddressEdit && (
+							<div className="bg-blue-50/50 p-4 rounded-lg border border-blue-100 flex flex-col gap-2">
+								<label className="text-sm font-medium text-slate-700">Override Printed Student Address</label>
+								<Input 
+									value={customStudentAddress} 
+									onChange={e => setCustomStudentAddress(e.target.value)}
+									placeholder="Enter address to print..."
+									className="bg-white"
+								/>
+								<p className="text-xs text-slate-500">This address will only be used for this ID card and will not be saved to the database.</p>
+							</div>
+						)}
+
+						<div className="flex flex-col items-center gap-3 bg-slate-50 p-6 rounded-xl border border-slate-100">
+							<Button variant="ghost" size="sm" onClick={() => setShowStudentAddressEdit(!showStudentAddressEdit)} className="text-blue-600 gap-1.5 self-end">
+								<Edit3 className="h-3.5 w-3.5" /> Edit Print Address
+							</Button>
 							<div ref={studentRef}>
 								<StudentIdCardFront
 									name={student.studentFullName}
 									dob={student.dateOfBirth?.split("-").reverse().join("/") || ""}
 									fatherName={student.fatherName}
 									phone={student.fatherMobile || student.motherMobile}
-									address={[student.areaLocality, student.cityVillage, student.district].filter(Boolean).join(", ")}
+									address={customStudentAddress}
 									regNo={student.registrationNumber || student.admissionNumber}
 									photoUrl={student.studentPhoto}
 									transportRequired={student.transportRequired as any}
@@ -199,7 +226,25 @@ export function PrintIdCardModal({ isOpen, onClose, student }: PrintIdCardModalP
 								Download Both Sides
 							</Button>
 						</div>
-						<div className="flex flex-wrap gap-8 justify-center bg-slate-50 p-6 rounded-xl border border-slate-100">
+
+						{showParentAddressEdit && (
+							<div className="bg-pink-50/50 p-4 rounded-lg border border-pink-100 flex flex-col gap-2">
+								<label className="text-sm font-medium text-slate-700">Override Printed Parent Address</label>
+								<Textarea 
+									value={customParentAddress} 
+									onChange={e => setCustomParentAddress(e.target.value)}
+									placeholder="Enter address to print..."
+									className="bg-white min-h-[60px]"
+								/>
+								<p className="text-xs text-slate-500">This address will only be used for this ID card and will not be saved to the database.</p>
+							</div>
+						)}
+
+						<div className="flex flex-col items-center gap-3 bg-slate-50 p-6 rounded-xl border border-slate-100">
+							<Button variant="ghost" size="sm" onClick={() => setShowParentAddressEdit(!showParentAddressEdit)} className="text-pink-600 gap-1.5 self-end">
+								<Edit3 className="h-3.5 w-3.5" /> Edit Print Address
+							</Button>
+							<div className="flex flex-wrap gap-8 justify-center">
 							<div className="space-y-2">
 								<p className="text-sm text-center font-medium text-slate-500">Front Side</p>
 								<div ref={parentFrontRef}>
@@ -209,7 +254,7 @@ export function PrintIdCardModal({ isOpen, onClose, student }: PrintIdCardModalP
 										gender={parentGender}
 										phone={parentPhone}
 										email={parentEmail}
-										address={parentAddress}
+										address={customParentAddress}
 										photoUrl={parentPhoto}
 										issuedDate={issuedDate}
 										expiryDate={expiryDate}
@@ -221,6 +266,7 @@ export function PrintIdCardModal({ isOpen, onClose, student }: PrintIdCardModalP
 								<div ref={parentBackRef}>
 									<ParentIdCardBack children={childrenList} />
 								</div>
+							</div>
 							</div>
 						</div>
 					</div>
