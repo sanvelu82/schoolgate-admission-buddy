@@ -10,7 +10,7 @@ import {
   distributeStockToClass,
   distributeStockToStudent,
   fetchStudentCountByClass,
-  findStudentByQrCode,
+  findStudentByBarcode,
   subscribeStockItems,
   subscribeStockTransactions,
   type StockItem,
@@ -137,7 +137,7 @@ const StockManagement = () => {
   const html5QrCodeRef = useRef<Html5Qrcode | null>(null);
   const lastScannedRef = useRef<{ code: string; timestamp: number } | null>(null);
   const scannedStudentKeysRef = useRef<Set<string>>(new Set());
-  const scanCooldownMs = 1500; // 1.5 second cooldown between same QR scans
+  const scanCooldownMs = 1500; // 1.5 second cooldown between same barcode scans
 
   const activeItems = useMemo(() => stockItems.filter((item) => item.isActive), [stockItems]);
   const [isFetchingData, setIsFetchingData] = useState(true);
@@ -258,7 +258,7 @@ const StockManagement = () => {
 
     const now = Date.now();
     
-    // Prevent rapid duplicate QR scans (same code within cooldown period)
+    // Prevent rapid duplicate barcode scans (same code within cooldown period)
     if (lastScannedRef.current) {
       if (lastScannedRef.current.code === normalizedCode && (now - lastScannedRef.current.timestamp) < scanCooldownMs) {
         // Ignore duplicate scan within cooldown window
@@ -268,7 +268,7 @@ const StockManagement = () => {
 
     lastScannedRef.current = { code: normalizedCode, timestamp: now };
 
-    const student = await findStudentByQrCode(normalizedCode);
+    const student = await findStudentByBarcode(normalizedCode);
     if (!student) {
       toast.error("Student not found");
       return;
@@ -442,7 +442,7 @@ const StockManagement = () => {
       return;
     }
     if (scannedStudents.length === 0) {
-      toast.error("Please scan at least one student QR code");
+      toast.error("Please scan at least one student barcode");
       return;
     }
 
@@ -927,7 +927,7 @@ const StockManagement = () => {
                 <ScanLine className="h-5 w-5 text-violet-600" />
                 Scan & Distribute Stock to Students
               </CardTitle>
-              <p className="text-sm text-slate-600 font-normal mt-1">Like supermarket scanner - scan multiple student QR codes to distribute same stock</p>
+              <p className="text-sm text-slate-600 font-normal mt-1">Like supermarket scanner - scan multiple student barcodes to distribute same stock</p>
             </CardHeader>
             <CardContent className="pt-6">
               {/* Top: Stock Selection and Quantity */}
@@ -1019,7 +1019,7 @@ const StockManagement = () => {
                     {scannedStudents.length === 0 ? (
                       <div className="p-6 text-center bg-slate-50">
                         <p className="text-sm text-slate-600 font-medium">No students scanned yet</p>
-                        <p className="text-xs text-slate-500 mt-1">Start scanning QR codes and students will appear here</p>
+                        <p className="text-xs text-slate-500 mt-1">Start scanning barcodes and students will appear here</p>
                       </div>
                     ) : (
                       <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
@@ -1088,12 +1088,12 @@ const StockManagement = () => {
                 <div>
                   <div className="border-2 border-dashed border-violet-300 rounded-xl p-6 bg-gradient-to-br from-violet-50 to-violet-50/50 space-y-4">
                     <p className="text-xs text-slate-600 text-center">
-                      💡 If QR does not detect, switch camera from the top selector.
+                      💡 If barcode does not detect, switch camera from the top selector.
                     </p>
 
                     {/* Video Display */}
                     <div className="space-y-3 max-w-lg mx-auto">
-                      <p className="text-sm font-semibold text-slate-700 text-center">📷 Point camera at student QR code</p>
+                      <p className="text-sm font-semibold text-slate-700 text-center">📷 Point camera at student barcode</p>
                       <div className="relative">
                         <div
                           id="stock-scanner-reader"
@@ -1110,7 +1110,7 @@ const StockManagement = () => {
                         </div>
                       </div>
                       {scanStatus !== "scanning" && (
-                        <p className="text-xs text-slate-600 text-center italic">Click "Start QR Scanning" below to begin.</p>
+                        <p className="text-xs text-slate-600 text-center italic">Click "Start Scanning" below to begin.</p>
                       )}
                     </div>
 
@@ -1136,7 +1136,7 @@ const StockManagement = () => {
                           className="h-12 px-8 rounded-lg bg-gradient-to-r from-violet-600 to-violet-700 hover:from-violet-700 hover:to-violet-800 text-white font-bold text-base shadow-lg gap-2"
                         >
                           <ScanLine className="h-5 w-5" />
-                          Start QR Scanning
+                          Start Scanning
                         </Button>
                       ) : (
                         <Button 
@@ -1157,8 +1157,8 @@ const StockManagement = () => {
                 <p className="text-sm text-blue-900">
                   <span className="font-semibold">💡 How to use:</span><br />
                   1. Select stock item and quantity<br />
-                  2. Click "Start QR Scanning" and keep camera running<br />
-                  3. Scan each student's QR code one by one (beep sound on each scan)<br />
+                  2. Click "Start Scanning" and keep camera running<br />
+                  3. Scan each student's barcode one by one (beep sound on each scan)<br />
                   4. Camera keeps running—scan as many as you need<br />
                   5. Remove any student by clicking the X button<br />
                   6. Click "Distribute" when done with all students

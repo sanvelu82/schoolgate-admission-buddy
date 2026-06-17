@@ -263,7 +263,7 @@ async function findStudentByExactField(field: "admissionNumber" | "registrationN
   return toStudentLookup(row.id, row.data() as StudentFormData);
 }
 
-export async function findStudentByQrCode(rawCode: string): Promise<StudentLookup | null> {
+export async function findStudentByBarcode(rawCode: string): Promise<StudentLookup | null> {
   const code = rawCode.trim();
   if (!code) return null;
 
