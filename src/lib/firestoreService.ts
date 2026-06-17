@@ -813,19 +813,37 @@ export async function updateStudent(id: string, data: Partial<StudentFormData>):
   const normalizedPhone = normalizePhoneNumber(readString(data.fatherMobile) ?? null);
   const parentIdentifier = normalizedPhone || reg;
 
+  let updatedParentPhotos = false;
+
   if (typeof updates.studentPhoto === "string" && updates.studentPhoto.startsWith("data:")) {
     updates.studentPhoto = await uploadStudentPhoto(updates.studentPhoto, reg);
   }
 
   if (typeof updates.fatherPhoto === "string" && updates.fatherPhoto.startsWith("data:")) {
     updates.fatherPhoto = await uploadParentPhoto(updates.fatherPhoto, parentIdentifier, "father");
+    updatedParentPhotos = true;
   }
 
   if (typeof updates.motherPhoto === "string" && updates.motherPhoto.startsWith("data:")) {
     updates.motherPhoto = await uploadParentPhoto(updates.motherPhoto, parentIdentifier, "mother");
+    updatedParentPhotos = true;
   }
 
   await updateDoc(doc(db, STUDENTS_COLLECTION, id), updates);
+
+  // If we uploaded new parent photos, ensure the parents collection is also updated with the new URLs
+  // This ensures other students sharing this parent get the new cache-busted URL as well
+  if (updatedParentPhotos && normalizedPhone) {
+    await upsertParentPhotos(
+      normalizedPhone,
+      typeof updates.fatherPhoto === "string" ? updates.fatherPhoto : null,
+      typeof updates.motherPhoto === "string" ? updates.motherPhoto : null,
+      typeof updates.fatherEmail === "string" ? updates.fatherEmail : undefined,
+      typeof updates.motherEmail === "string" ? updates.motherEmail : undefined,
+      typeof updates.parentIdNumber === "string" ? updates.parentIdNumber : undefined,
+      typeof updates.fatherName === "string" ? updates.fatherName : undefined
+    );
+  }
 }
 
 // Delete from Cloudinary
