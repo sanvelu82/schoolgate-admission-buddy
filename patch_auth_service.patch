@@ -1,0 +1,154 @@
+--- schoolgate_app/lib/services/auth_service.dart
++++ schoolgate_app/lib/services/auth_service.dart
+@@ -47,15 +47,15 @@
+   Future<bool> loginWithPIN({
+     required String userId,
+     required String pin,
+-    required String role, // 'parent' or 'driver'
++    required String role, // 'parent' or 'staff'
+   }) async {
+     try {
+       _errorMessage = null;
+ 
+       final normalizedRole = role.trim().toLowerCase();
+-      if (normalizedRole != 'parent' && normalizedRole != 'driver') {
++      if (normalizedRole != 'parent' && normalizedRole != 'staff') {
+         _errorMessage = 'Invalid role selected.';
+         notifyListeners();
+         return false;
+       }
+@@ -82,7 +82,7 @@
+ 
+       if (userDoc == null) {
+         _errorMessage =
+-            normalizedRole == 'parent' ? 'Parent not found.' : 'Driver not found.';
++            normalizedRole == 'parent' ? 'Parent not found.' : 'Staff not found.';
+         notifyListeners();
+         return false;
+       }
+@@ -102,6 +102,8 @@
+         return false;
+       }
+ 
++      final actualRole = normalizedRole == 'staff' ? (data['role']?.toString().toLowerCase() ?? 'driver') : normalizedRole;
++
+       final sessionClaim = await _claimSingleDeviceSession(
+         userReference: userDoc.reference,
+-        role: normalizedRole,
++        role: actualRole,
+       );
+       if (!sessionClaim.allowed) {
+@@ -120,18 +122,18 @@
+         id: userDoc.id,
+         name: displayName.isEmpty
+-            ? (normalizedRole == 'parent' ? 'Parent' : 'Driver')
++            ? (normalizedRole == 'parent' ? 'Parent' : 'Staff')
+             : displayName,
+         email: emailValue.isEmpty ? '$userId@schoolgate.local' : emailValue,
+-        role: normalizedRole,
++        role: actualRole,
+         lastLogin: DateTime.now(),
+       );
+ 
+       // Non-blocking best-effort last login update.
+       _updateLastLogin(
+-        role: normalizedRole,
++        role: actualRole,
+         docId: userDoc.id,
+       );
+ 
+@@ -165,11 +167,11 @@
+   Future<DocumentSnapshot?> _findUserDocument({
+     required String role,
+     required String userId,
+   }) async {
+     final collection = _firestore.collection(
+-      role == 'parent' ? _parentsCollection : _driversCollection,
++      role == 'parent' ? _parentsCollection : _staffCollection,
+     );
+ 
+     // 1) Fast path: direct doc id lookup.
+@@ -179,15 +181,15 @@
+     }
+ 
+     // 2) Fallback: query common identifier fields.
+     final idFields = role == 'parent'
+       ? <String>['id', 'parentId', 'parentID', 'parentIdNumber', 'userId', 'phone']
+-      : <String>['id', 'driverId', 'driverID', 'driverIdNumber', 'userId', 'phone'];
++      : <String>['id', 'staffId', 'driverId', 'driverID', 'driverIdNumber', 'userId', 'phone'];
+ 
+     for (final field in idFields) {
+       final snapshot = await collection.where(field, isEqualTo: userId).limit(1).get();
+       if (snapshot.docs.isNotEmpty) {
+         return snapshot.docs.first;
+       }
+     }
+ 
+-    if (role == 'driver') {
+-      final staff = _firestore.collection(_staffCollection);
++    if (role == 'staff') {
++      final drivers = _firestore.collection(_driversCollection);
+ 
+-      final byDocIdInStaff = await staff.doc(userId).get();
+-      if (byDocIdInStaff.exists) {
+-        final data = byDocIdInStaff.data() as Map<String, dynamic>?;
+-        if ((data?['role']?.toString().toLowerCase() ?? '') == 'driver') {
+-          return byDocIdInStaff;
+-        }
+-      }
+-
+-      for (final field in const ['id', 'driverId', 'driverID', 'driverIdNumber', 'userId', 'phone']) {
+-        final snapshot = await staff
+-            .where(field, isEqualTo: userId)
+-            .where('role', isEqualTo: 'driver')
+-            .limit(1)
+-            .get();
+-        if (snapshot.docs.isNotEmpty) {
+-          return snapshot.docs.first;
+-        }
+-      }
++      // Fallback check drivers collection for legacy drivers
++      final byDocIdInDrivers = await drivers.doc(userId).get();
++      if (byDocIdInDrivers.exists) return byDocIdInDrivers;
++      
++      for (final field in const ['id', 'driverId', 'driverID', 'driverIdNumber', 'userId', 'phone']) {
++        final snapshot = await drivers.where(field, isEqualTo: userId).limit(1).get();
++        if (snapshot.docs.isNotEmpty) return snapshot.docs.first;
++      }
+     }
+ 
+@@ -219,6 +221,6 @@
+     }
+-    return _validateDriverPin(data, inputPin);
++    return _validateStaffPin(data, inputPin);
+   }
+ 
+@@ -258,9 +260,11 @@
+   }
+ 
+-  bool _validateDriverPin(Map<String, dynamic> data, String inputPin) {
++  bool _validateStaffPin(Map<String, dynamic> data, String inputPin) {
+     final storedPin = _firstNonEmptyString(data, <String>[
+       'pin',
+       'driverPin',
++      'staffPin',
++      'teacherPin',
+       'mpin',
+       'driverPIN',
+@@ -311,15 +315,15 @@
+       }
+ 
+-      // Driver records may live in either drivers or staff collection.
++      // Staff records may live in either staff or drivers collection.
+       try {
+-        await _firestore.collection(_driversCollection).doc(docId).update(<String, dynamic>{
++        await _firestore.collection(_staffCollection).doc(docId).update(<String, dynamic>{
+           'lastLogin': FieldValue.serverTimestamp(),
+         });
+         return;
+       } catch (_) {
+-        await _firestore.collection(_staffCollection).doc(docId).update(<String, dynamic>{
++        await _firestore.collection(_driversCollection).doc(docId).update(<String, dynamic>{
+           'lastLogin': FieldValue.serverTimestamp(),
+         });
+       }

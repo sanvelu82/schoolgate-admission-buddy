@@ -201,8 +201,10 @@ export function ParentIdCardFront({
 				{email || "\u2014"}
 			</div>
 
-			<div style={{ position: "absolute", top: "47.89%", left: "66.44%", width: "24.69%", height: "36.24%", overflow: "hidden", borderRadius: QR_CORNER_RADIUS, border: "5px solid #ffffff" }}>
-				<QRCodeSVG value={qrData} width="100%" height="100%" level="M" includeMargin={false} style={{ width: "100%", height: "100%", display: "block", transform: "scale(1.03)", transformOrigin: "center" }} />
+			<div style={{ position: "absolute", top: "47.89%", left: "66.44%", width: "24.69%", height: "36.24%", overflow: "hidden", borderRadius: QR_CORNER_RADIUS, border: "5px solid #ffffff", display: "flex", alignItems: "center", justifyItems: "center", justifyContent: "center", backgroundColor: "#fff" }}>
+				{qrData ? (
+					<QRCodeSVG value={qrData} width="100%" height="100%" display="block" />
+				) : null}
 			</div>
 
 			<div style={{ ...TEXT, top: scaleToCardY(FRONT_ISSUED_BOX.y), left: scaleToCardX(FRONT_ISSUED_BOX.x), width: scaleToCardX(FRONT_ISSUED_BOX.width), minHeight: scaleToCardY(FRONT_ISSUED_BOX.height), display: "flex", alignItems: "center", fontSize: "9.2pt", fontWeight: 700 }}>

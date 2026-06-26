@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import { initializeApp } from "firebase-admin/app";
 import { getDatabase } from "firebase-admin/database";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
@@ -1563,3 +1564,71 @@ async function resolveBusId(busKey: string, payload: Record<string, unknown>): P
 
   return null;
 }
+
+// ─── Cloudinary Secure Operations ─────────────────────────────────────────────
+
+export const getCloudinarySignature = onCall(
+  { region: "asia-southeast1" },
+  async (request) => {
+    const data = request.data as Record<string, string>;
+    const folder = data.folder || "";
+    const public_id = data.public_id || "";
+    const overwrite = data.overwrite === "true" || (data.overwrite as any) === true;
+
+    const timestamp = Math.round(new Date().getTime() / 1000);
+    const apiSecret = process.env.CLOUDINARY_API_SECRET || "";
+    const apiKey = process.env.CLOUDINARY_API_KEY || "";
+
+    if (!apiSecret || !apiKey) {
+      throw new Error("Cloudinary API credentials are not configured on the backend.");
+    }
+
+    // Sort parameters alphabetically per Cloudinary requirements
+    let paramsToSign = `folder=${folder}&overwrite=${overwrite}&public_id=${public_id}&timestamp=${timestamp}`;
+    
+    // Generate SHA-1 signature
+    const signature = crypto.createHash("sha1").update(paramsToSign + apiSecret).digest("hex");
+
+    return {
+      signature,
+      timestamp,
+      api_key: apiKey
+    };
+  }
+);
+
+export const deleteCloudinaryAsset = onCall(
+  { region: "asia-southeast1" },
+  async (request) => {
+    const data = request.data as Record<string, string>;
+    const public_id = data.public_id;
+    if (!public_id) throw new Error("Missing public_id");
+
+    const timestamp = Math.round(new Date().getTime() / 1000);
+    const apiSecret = process.env.CLOUDINARY_API_SECRET || "";
+    const apiKey = process.env.CLOUDINARY_API_KEY || "";
+    const cloudName = process.env.CLOUDINARY_CLOUD_NAME || "drsasl2kt";
+
+    if (!apiSecret || !apiKey) {
+      throw new Error("Cloudinary API credentials are not configured on the backend.");
+    }
+
+    const paramsToSign = `public_id=${public_id}&timestamp=${timestamp}`;
+    const signature = crypto.createHash("sha1").update(paramsToSign + apiSecret).digest("hex");
+
+    const formData = new URLSearchParams();
+    formData.append("public_id", public_id);
+    formData.append("timestamp", String(timestamp));
+    formData.append("api_key", apiKey);
+    formData.append("signature", signature);
+
+    const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/destroy`, {
+      method: "POST",
+      body: formData
+    });
+
+    const json = await res.json();
+    return json;
+  }
+);
+

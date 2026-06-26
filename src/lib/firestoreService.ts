@@ -28,27 +28,55 @@ const CLOUDINARY_UPLOAD_PRESET = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET a
 
 // ─── Cloudinary helpers ──────────────────────────────────────────────────────
 
-async function uploadToCloudinary(
+export async function uploadToCloudinary(
   dataUrl: string,
   publicId: string,
   folder: string
 ): Promise<string> {
-  const formData = new FormData();
-  formData.append("file", dataUrl);
-  formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
-  formData.append("public_id", publicId);
-  formData.append("folder", folder);
+  try {
+    const getSignature = httpsCallable(cloudFunctions, "getCloudinarySignature");
+    const sigResult = await getSignature({ folder, public_id: publicId, overwrite: true });
+    const { signature, timestamp, api_key } = sigResult.data as any;
 
-  const res = await fetch(
-    `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`,
-    { method: "POST", body: formData }
-  );
-  if (!res.ok) {
-    const errBody = await res.json().catch(() => ({}));
-    throw new Error(`Cloudinary upload failed: ${res.status} — ${errBody?.error?.message ?? JSON.stringify(errBody)}`);
+    const formData = new FormData();
+    formData.append("file", dataUrl);
+    formData.append("public_id", publicId);
+    formData.append("folder", folder);
+    formData.append("timestamp", String(timestamp));
+    formData.append("api_key", api_key);
+    formData.append("signature", signature);
+    formData.append("overwrite", "true");
+
+    const res = await fetch(
+      `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`,
+      { method: "POST", body: formData }
+    );
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(`Cloudinary secure upload failed: ${res.status} — ${errBody?.error?.message ?? JSON.stringify(errBody)}`);
+    }
+    const json = await res.json();
+    return json.secure_url as string;
+  } catch (err) {
+    console.error("Signed upload failed, falling back to unsigned", err);
+    
+    const formData = new FormData();
+    formData.append("file", dataUrl);
+    formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
+    formData.append("public_id", publicId);
+    formData.append("folder", folder);
+
+    const res = await fetch(
+      `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`,
+      { method: "POST", body: formData }
+    );
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(`Cloudinary unsigned upload failed: ${res.status} — ${errBody?.error?.message ?? JSON.stringify(errBody)}`);
+    }
+    const json = await res.json();
+    return json.secure_url as string;
   }
-  const json = await res.json();
-  return json.secure_url as string;
 }
 
 // Upload student photo → schoolgate/students/{regNo}_student
@@ -849,13 +877,12 @@ export async function updateStudent(id: string, data: Partial<StudentFormData>):
 // Delete from Cloudinary
 async function deleteFromCloudinary(publicId: string): Promise<void> {
   try {
-    // Cloudinary deletion requires authentication; using API key/secret via backend is secure
-    // For now, we'll log the intention. In production, use Firestore Callable Function for secure deletion
-    console.log(`[Cloudinary Cleanup] Would delete: ${publicId}`);
-    // In a real scenario, call a Cloud Function that handles Cloudinary deletion with API secret
+    const deleteAsset = httpsCallable(cloudFunctions, "deleteCloudinaryAsset");
+    const fullPublicId = publicId.includes("student") ? `schoolgate/students/${publicId}` : `schoolgate/parents/${publicId}`;
+    console.log(`[Cloudinary Cleanup] Deleting: ${fullPublicId}`);
+    await deleteAsset({ public_id: fullPublicId });
   } catch (err) {
     console.warn(`Failed to delete Cloudinary asset (${publicId}):`, err);
-    // Don't throw - continue with database cleanup
   }
 }
 
@@ -950,3 +977,24 @@ export async function getNextSerial(): Promise<number> {
   return getNextAdmissionNumber();
 }
 
+
+export async function checkAadhaarExists(aadhaarNumber: string, excludeStudentId?: string): Promise<boolean> {
+  if (!aadhaarNumber || aadhaarNumber.length !== 12) return false;
+  try {
+    const q = query(
+      collection(db, STUDENTS_COLLECTION),
+      where("aadhaarNumber", "==", aadhaarNumber)
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) return false;
+    
+    if (excludeStudentId) {
+      // Return true if any doc matches and its ID is not the excluded ID
+      return snap.docs.some(doc => doc.id !== excludeStudentId);
+    }
+    return true;
+  } catch (err) {
+    console.error("Error checking Aadhaar existence", err);
+    return false;
+  }
+}

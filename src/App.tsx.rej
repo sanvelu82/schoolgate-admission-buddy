@@ -1,0 +1,17 @@
+@@ -74,7 +74,6 @@
+               <Route path="/faculty" element={<Faculty />} />
+               <Route path="/faculty/teachers" element={<Faculty role="teacher" />} />
+-              <Route path="/faculty/drivers" element={<Faculty role="driver" />} />
+               <Route path="/faculty/staff" element={<Faculty role="support" />} />
+ 
+               {/* Transport */}
+--- src/components/AppSidebar.tsx
++++ src/components/AppSidebar.tsx
+@@ -34,7 +34,6 @@
+ const facultyItems = [
+   { title: "All Faculty",    url: "/faculty",          icon: GraduationCap },
+   { title: "Teachers",       url: "/faculty/teachers", icon: GraduationCap },
+-  { title: "Drivers",        url: "/faculty/drivers",  icon: Car },
+   { title: "Support Staff",  url: "/faculty/staff",    icon: HeartHandshake },
+ ];
+ 

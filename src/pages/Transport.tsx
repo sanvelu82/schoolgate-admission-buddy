@@ -32,9 +32,10 @@ import { LeafletMap } from "@/components/transport/LeafletMap";
 import { RouteMap, type RouteStop } from "@/components/transport/RouteMap";
 import { LiveTracking } from "@/components/transport/LiveTracking";
 import { AlertGroupsConfig } from "@/components/transport/AlertGroupsConfig";
+import { TransportStaff } from "@/components/transport/TransportStaff";
 import { cn } from "@/lib/utils";
 
-type TransportView = "dashboard" | "buses" | "stops" | "routes" | "live" | "alerts";
+type TransportView = "dashboard" | "buses" | "stops" | "routes" | "live" | "alerts" | "staff";
 
 const EMPTY_BUS: Omit<BusType, "id"> = { busNumber: "", capacity: 40, isActive: true };
 
@@ -1489,6 +1490,7 @@ const Transport = () => {
       <div className="flex gap-0 border-b">
         {[
           { key: "dashboard", label: "Dashboard",     icon: LayoutDashboard },
+          { key: "staff",     label: "Manage Staff",  icon: Users },
           { key: "buses",     label: "Manage Buses",  icon: Bus },
           { key: "stops",     label: "Manage Stops",  icon: MapPin },
           { key: "routes",    label: "Manage Routes", icon: RouteIcon },
@@ -1512,6 +1514,7 @@ const Transport = () => {
       </div>
 
       {view === "dashboard" && renderDashboard()}
+      {view === "staff"     && <TransportStaff />}
       {view === "buses"     && renderBuses()}
       {view === "stops"     && renderStops()}
       {view === "routes"    && renderRoutes()}

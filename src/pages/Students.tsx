@@ -7,7 +7,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { subscribeStudents, updateStudent, deleteStudent } from "@/lib/firestoreService";
+import { subscribeStudents, updateStudent, deleteStudent, checkAadhaarExists } from "@/lib/firestoreService";
 import { toast } from "sonner";
 import { CLASS_OPTIONS, INITIAL_FORM_DATA, type StudentFormData } from "@/lib/admissionTypes";
 import { fetchStops } from "@/lib/transportService";
@@ -62,7 +62,7 @@ const AVATAR_COLORS = [
   "bg-amber-400", "bg-rose-400", "bg-indigo-400", "bg-teal-400",
 ];
 
-const PAGE_SIZE = 8;
+const PAGE_SIZE = 10;
 const EDITABLE_KEYS = Object.keys(INITIAL_FORM_DATA) as (keyof StudentFormData)[];
 const BLOOD_GROUP_OPTIONS = ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"];
 const RELIGION_OPTIONS = ["Hindu", "Muslim", "Christian", "Sikh", "Buddhist", "Jain", "Other"];
@@ -205,6 +205,13 @@ const Students = () => {
         throw new Error("Additional fees must be a valid JSON array");
       }
 
+      if (editDraft.aadhaarNumber?.length === 12) {
+        const exists = await checkAadhaarExists(editDraft.aadhaarNumber, editingStudent.id);
+        if (exists) {
+          throw new Error(`Another student is already admitted with Aadhaar Number ${editDraft.aadhaarNumber}`);
+        }
+      }
+
       const updates: Partial<StudentFormData> = {
         ...editDraft,
         additionalFees: parsedAdditionalFees,
@@ -250,6 +257,60 @@ const Students = () => {
     }
   };
 
+  const handleExportCSV = () => {
+    if (filtered.length === 0) {
+      toast.error("No students to export");
+      return;
+    }
+
+    const headers = [
+      "Registration No",
+      "Admission No",
+      "Student Name",
+      "Gender",
+      "Date of Birth",
+      "Class",
+      "Section",
+      "Father Name",
+      "Father Mobile",
+      "RTE Applied",
+      "Bus Number"
+    ];
+
+    const csvRows = [headers.join(",")];
+    
+    filtered.forEach((row) => {
+      const s = row.record;
+      const values = [
+        s.registrationNumber || "",
+        s.admissionNumber || "",
+        s.studentFullName || "",
+        s.gender || "",
+        s.dateOfBirth || "",
+        s.classApplyingFor || "",
+        s.section || "",
+        s.fatherName || "",
+        s.fatherMobile || "",
+        s.rteApplied || "",
+        s.vanNumber || ""
+      ].map(val => `"${String(val).replace(/"/g, '""')}"`);
+      
+      csvRows.push(values.join(","));
+    });
+
+    const csvString = csvRows.join("\n");
+    const blob = new Blob([csvString], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `students_export_${new Date().toISOString().split("T")[0]}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    toast.success("Student list exported successfully");
+  };
+
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
@@ -285,6 +346,9 @@ const Students = () => {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" className="gap-2 text-slate-500 border-slate-200" onClick={handleExportCSV}>
+            <Download className="h-4 w-4" /> Export CSV
+          </Button>
           <Button variant="outline" size="sm" className="gap-2 text-slate-500 border-slate-200">
             <Filter className="h-4 w-4" /> Filter
           </Button>
@@ -497,7 +561,7 @@ const Students = () => {
 
           {editDraft && (
             <div className="overflow-y-auto pr-2 space-y-4">
-              <Step1StudentInfo data={editDraft} onChange={handleDraftChange} />
+              <Step1StudentInfo data={editDraft} onChange={handleDraftChange} editingStudentId={editingStudent?.id} />
               <Step2AdmissionDetails data={editDraft} onChange={handleDraftChange} />
               <Step3PreviousSchool data={editDraft} onChange={handleDraftChange} />
               <Step4ParentDetails data={editDraft} onChange={handleDraftChange} />

@@ -1,7 +1,6 @@
 
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { QRCodeSVG } from "qrcode.react";
 import { getFontEmbedCSS, toBlob, toPng } from "html-to-image";
 import html2canvas from "html2canvas";
 import { CLASS_OPTIONS, StudentFormData } from "@/lib/admissionTypes";

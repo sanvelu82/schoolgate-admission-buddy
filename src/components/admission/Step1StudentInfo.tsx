@@ -3,13 +3,31 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { FormField } from "./FormField";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useState, useEffect } from "react";
+import { checkAadhaarExists } from "@/lib/firestoreService";
 
 interface Props {
   data: StudentFormData;
   onChange: (updates: Partial<StudentFormData>) => void;
 }
 
-export const Step1StudentInfo = ({ data, onChange }: Props) => (
+export const Step1StudentInfo = ({ data, onChange, editingStudentId }: Props & { editingStudentId?: string }) => {
+  const [duplicateError, setDuplicateError] = useState(false);
+  const [isValidating, setIsValidating] = useState(false);
+
+  useEffect(() => {
+    if (data.aadhaarNumber && data.aadhaarNumber.length === 12) {
+      setIsValidating(true);
+      checkAadhaarExists(data.aadhaarNumber, editingStudentId)
+        .then(exists => setDuplicateError(exists))
+        .catch(() => setDuplicateError(false))
+        .finally(() => setIsValidating(false));
+    } else {
+      setDuplicateError(false);
+    }
+  }, [data.aadhaarNumber, editingStudentId]);
+
+  return (
   <div className="animate-fade-in space-y-6">
     <Card>
       <CardHeader>
@@ -55,9 +73,15 @@ export const Step1StudentInfo = ({ data, onChange }: Props) => (
         </FormField>
 
         <FormField label="Aadhaar Number" required>
-          <Input value={data.aadhaarNumber} onChange={(e) => onChange({ aadhaarNumber: e.target.value.replace(/\D/g, "").slice(0, 12) })} placeholder="12-digit Aadhaar number" maxLength={12} />
+          <Input value={data.aadhaarNumber} onChange={(e) => onChange({ aadhaarNumber: e.target.value.replace(/\D/g, "").slice(0, 12) })} placeholder="12-digit Aadhaar number" maxLength={12} className={duplicateError ? "border-red-500 focus-visible:ring-red-500" : ""} />
           {data.aadhaarNumber && data.aadhaarNumber.length < 12 && (
             <p className="text-xs text-red-500 mt-1">Must be exactly 12 digits</p>
+          )}
+          {isValidating && (
+            <p className="text-xs text-blue-500 mt-1">Checking Aadhaar...</p>
+          )}
+          {duplicateError && !isValidating && (
+            <p className="text-xs text-red-500 mt-1 font-semibold">Student already admitted with this Aadhaar Number</p>
           )}
         </FormField>
 
@@ -100,4 +124,5 @@ export const Step1StudentInfo = ({ data, onChange }: Props) => (
       </CardContent>
     </Card>
   </div>
-);
+  );
+};

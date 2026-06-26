@@ -15,6 +15,7 @@ import FeeStructure from "./pages/FeeStructure";
 import Attendance from "./pages/Attendance";
 import Transport from "./pages/Transport";
 import Faculty from "./pages/Faculty";
+import StaffOnboarding from "./pages/StaffOnboarding";
 import StockManagement from "./pages/StockManagement";
 import Settings from "./pages/Settings";
 import NotFound from "./pages/NotFound";
@@ -56,8 +57,9 @@ const App = () => (
               <Route path="/stock" element={<StockManagement />} />
               <Route path="/faculty" element={<Faculty />} />
               <Route path="/faculty/teachers" element={<Faculty role="teacher" />} />
-              <Route path="/faculty/drivers" element={<Faculty role="driver" />} />
               <Route path="/faculty/staff" element={<Faculty role="support" />} />
+              <Route path="/staff/new" element={<StaffOnboarding />} />
+              <Route path="/staff/edit/:id" element={<StaffOnboarding />} />
               <Route path="/settings" element={<Settings />} />
             </Route>
 

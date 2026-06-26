@@ -31,14 +31,21 @@ const STEP_ICONS: Record<number, React.ElementType> = {
   12: Printer,
 };
 
+interface StepDef {
+  id: number;
+  short: string;
+  label?: string;
+}
+
 interface StepNavigationProps {
   currentStep: number;
   onStepClick: (step: number) => void;
-  skippedSteps: number[];
+  skippedSteps?: number[];
+  steps?: StepDef[];
 }
 
-export const StepNavigation = ({ currentStep, onStepClick, skippedSteps }: StepNavigationProps) => {
-  const visibleSteps = STEPS.filter((s) => !skippedSteps.includes(s.id));
+export const StepNavigation = ({ currentStep, onStepClick, skippedSteps = [], steps = STEPS }: StepNavigationProps) => {
+  const visibleSteps = steps.filter((s) => !skippedSteps.includes(s.id));
 
   return (
     <div className="flex items-center justify-center w-full overflow-x-auto px-4 py-1">

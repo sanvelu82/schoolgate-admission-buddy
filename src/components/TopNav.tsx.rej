@@ -1,0 +1,8 @@
+@@ -40,7 +40,6 @@
+ const facultyItems = [
+   { title: "All Faculty", url: "/faculty", icon: Users, desc: "Overview of all staff members" },
+   { title: "Teachers", url: "/faculty/teachers", icon: GraduationCap, desc: "Manage teaching staff" },
+-  { title: "Drivers", url: "/faculty/drivers", icon: Car, desc: "Manage transport drivers" },
+   { title: "Support", url: "/faculty/staff", icon: HeartHandshake, desc: "Manage support staff" },
+ ];
+ 

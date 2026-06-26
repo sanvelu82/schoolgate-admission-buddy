@@ -1,0 +1,25 @@
+--- schoolgate_app/lib/screens/bus_tracking_screen.dart
++++ schoolgate_app/lib/screens/bus_tracking_screen.dart
+@@ -19,4 +19,5 @@
+ class BusTrackingScreen extends StatefulWidget {
+   final String? targetStudentId;
+-  const BusTrackingScreen({Key? key, this.targetStudentId}) : super(key: key);
++  final String? targetBusId;
++  const BusTrackingScreen({Key? key, this.targetStudentId, this.targetBusId}) : super(key: key);
+ 
+@@ -351,6 +352,6 @@
+         }
+ 
+-        // Pre-select if we only have one bus, or if it matches the text field
+-        if (_activeBusId == null) {
++        // Pre-select targetBusId if provided, or if we only have one bus, or if it matches the text field
++        if (_activeBusId == null && widget.targetBusId == null) {
+           if (activeBusDocs.length == 1) {
+             _selectBus(activeBusDocs.first.id);
+@@ -359,4 +360,7 @@
+             }
+           }
++        } else if (_activeBusId == null && widget.targetBusId != null) {
++            _selectBus(widget.targetBusId!);
+         }
+ 

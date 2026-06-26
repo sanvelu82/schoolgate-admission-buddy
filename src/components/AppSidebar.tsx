@@ -46,7 +46,6 @@ const menuItems = [
 const facultySubItems = [
   { title: "All Faculty",    url: "/faculty",          icon: GraduationCap },
   { title: "Teachers",       url: "/faculty/teachers", icon: GraduationCap },
-  { title: "Drivers",        url: "/faculty/drivers",  icon: Car },
   { title: "Support Staff",  url: "/faculty/staff",    icon: HeartHandshake },
 ];
 

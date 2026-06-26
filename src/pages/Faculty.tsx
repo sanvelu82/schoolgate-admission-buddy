@@ -1,122 +1,65 @@
 import { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
+import { PrintStaffIdCardModal } from "@/components/id-cards/PrintStaffIdCardModal";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
-} from "@/components/ui/dialog";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
-import { HeartHandshake, Users, Plus, Pencil, Trash2, Bus, GraduationCap, Car } from "lucide-react";
+import { HeartHandshake, Users, Plus, Pencil, Trash2, BookOpen, Printer, GraduationCap, Bus } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 import {
   subscribeStaff, addStaff, updateStaff, deleteStaff,
   type StaffMember, type StaffRole,
 } from "@/lib/facultyService";
-import { subscribeBuses, type Bus as BusType } from "@/lib/transportService";
+import { subscribeBuses, subscribeStops, type Bus as BusType, type BusStop } from "@/lib/transportService";
+import { CLASS_OPTIONS } from "@/lib/admissionTypes";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { cn } from "@/lib/utils";
+import { Check, ChevronsUpDown } from "lucide-react";
 
 const ROLE_LABELS: Record<StaffRole, string> = {
   teacher: "Teacher",
   driver: "Driver",
   support: "Support Staff",
+  transport_admin: "Transport Admin",
 };
 
-const emptyForm = (role: StaffRole): Omit<StaffMember, "id"> => ({
-  name: "", phone: "", email: "", role,
-  subject: "", assignedBusId: "", assignedBusNumber: "", isActive: true,
-});
+// Removed emptyForm and unused ROLE_LABELS
 
 const Faculty = ({ role: activeRole }: { role?: StaffRole }) => {
+  const navigate = useNavigate();
   const [staff, setStaff] = useState<StaffMember[]>([]);
-  const [buses, setBuses] = useState<BusType[]>([]);
-
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [form, setForm] = useState<Omit<StaffMember, "id">>(emptyForm("teacher"));
-  const [loading, setLoading] = useState(false);
   const [isFetchingData, setIsFetchingData] = useState(true);
+  
+  const [printModalOpen, setPrintModalOpen] = useState(false);
+  const [printStaff, setPrintStaff] = useState<StaffMember | null>(null);
 
   useEffect(() => {
-    let u1_done = false;
-    let u2_done = false;
-    const checkDone = () => { if (u1_done && u2_done) setIsFetchingData(false); };
-    
     const u1 = subscribeStaff((data) => {
       setStaff(data);
-      u1_done = true;
-      checkDone();
+      setIsFetchingData(false);
     });
-    
-    const u2 = subscribeBuses((data) => {
-      setBuses(data);
-      u2_done = true;
-      checkDone();
-    });
-    
-    return () => { u1(); u2(); };
+    return () => u1();
   }, []);
 
   const teachers = staff.filter((s) => s.role === "teacher");
-  const drivers  = staff.filter((s) => s.role === "driver");
   const support  = staff.filter((s) => s.role === "support");
 
-  // Buses not assigned to any other driver (current editing driver's bus is still shown)
-  const availableBuses = buses.filter((bus) => {
-    const assignedTo = drivers.find((d) => d.assignedBusId === bus.id);
-    return !assignedTo || (editingId && assignedTo.id === editingId);
-  });
-
   const openAdd = (role: StaffRole) => {
-    setEditingId(null);
-    setForm(emptyForm(role));
-    setDialogOpen(true);
+    navigate(`/staff/new?role=${role}`);
   };
 
   const openEdit = (member: StaffMember) => {
-    setEditingId(member.id!);
-    setForm({
-      name: member.name,
-      phone: member.phone,
-      email: member.email ?? "",
-      role: member.role,
-      subject: member.subject ?? "",
-      assignedBusId: member.assignedBusId ?? "",
-      assignedBusNumber: member.assignedBusNumber ?? "",
-      isActive: member.isActive,
-    });
-    setDialogOpen(true);
+    navigate(`/staff/edit/${member.id}`);
   };
 
-  const handleSave = async () => {
-    if (!form.name.trim()) { toast.error("Name is required"); return; }
-    setLoading(true);
-    try {
-      const data: Omit<StaffMember, "id"> = {
-        name: form.name,
-        phone: form.phone,
-        email: form.email,
-        role: form.role,
-        isActive: form.isActive,
-        ...(form.role === "teacher" && { subject: form.subject }),
-        ...(form.role === "driver" && {
-          assignedBusId: form.assignedBusId,
-          assignedBusNumber: form.assignedBusNumber,
-        }),
-      };
-      if (editingId) {
-        await updateStaff(editingId, data);
-        toast.success(`${ROLE_LABELS[form.role]} updated`);
-      } else {
-        await addStaff(data);
-        toast.success(`${ROLE_LABELS[form.role]} added`);
-      }
-      setDialogOpen(false);
-    } catch { toast.error("Failed to save"); }
-    finally { setLoading(false); }
+  const openPrint = (member: StaffMember) => {
+    setPrintStaff(member);
+    setPrintModalOpen(true);
   };
 
   const handleDelete = async (id: string, role: StaffRole) => {
@@ -125,16 +68,10 @@ const Faculty = ({ role: activeRole }: { role?: StaffRole }) => {
     catch { toast.error("Failed to delete"); }
   };
 
-  const handleBusAssign = (busId: string) => {
-    const bus = buses.find((b) => b.id === busId);
-    setForm((p) => ({ ...p, assignedBusId: busId, assignedBusNumber: bus?.busNumber ?? "" }));
-  };
-
   const statCards = [
     { label: "Teachers",      value: teachers.length, icon: GraduationCap, iconBg: "bg-pink-100",    iconColor: "text-pink-600" },
-    { label: "Drivers",       value: drivers.length,  icon: Car,           iconBg: "bg-blue-100",    iconColor: "text-blue-600" },
     { label: "Support Staff", value: support.length,  icon: HeartHandshake,iconBg: "bg-violet-100",  iconColor: "text-violet-600" },
-    { label: "Total Faculty", value: staff.length,    icon: Users,         iconBg: "bg-emerald-100", iconColor: "text-emerald-600" },
+    { label: "Total Faculty", value: teachers.length + support.length,    icon: Users,         iconBg: "bg-emerald-100", iconColor: "text-emerald-600" },
   ];
 
   const sections: {
@@ -147,15 +84,14 @@ const Faculty = ({ role: activeRole }: { role?: StaffRole }) => {
     members: StaffMember[];
   }[] = [
     { role: "teacher", title: "Teachers",              desc: "Subject teachers and class teachers", icon: GraduationCap,  color: "text-pink-500",   bg: "bg-pink-50",   members: teachers },
-    { role: "driver",  title: "Drivers",               desc: "School bus and van drivers",          icon: Car,            color: "text-blue-500",   bg: "bg-blue-50",   members: drivers  },
     { role: "support", title: "Support Staff (Aunty)", desc: "Ayahs, helpers and support staff",    icon: HeartHandshake, color: "text-violet-500", bg: "bg-violet-50", members: support  },
   ];
 
-  const visibleSections = activeRole ? sections.filter((s) => s.role === activeRole) : sections;
+  const visibleSections = activeRole ? sections.filter((s) => s.role === activeRole) : sections.filter(s => s.role !== "driver");
   const pageTitle = activeRole ? ROLE_LABELS[activeRole] + "s" : "Faculty Management";
   const pageDesc  = activeRole
     ? sections.find((s) => s.role === activeRole)?.desc ?? ""
-    : "Manage teachers, drivers and support staff.";
+    : "Manage teachers and support staff.";
 
   return (
     <div className="p-8 space-y-6 w-full">
@@ -224,8 +160,8 @@ const Faculty = ({ role: activeRole }: { role?: StaffRole }) => {
                     <tr className="border-b text-xs text-muted-foreground">
                       <th className="text-left py-2 px-3 font-medium">Name</th>
                       <th className="text-left py-2 px-3 font-medium">Phone</th>
-                      {sec.role === "teacher" && <th className="text-left py-2 px-3 font-medium">Subject</th>}
-                      {sec.role === "driver"  && <th className="text-left py-2 px-3 font-medium">Assigned Bus</th>}
+                      {sec.role === "teacher" && <th className="text-left py-2 px-3 font-medium">Subject & Classes</th>}
+                      {sec.role === "teacher" && <th className="text-left py-2 px-3 font-medium">Transport</th>}
                       <th className="text-left py-2 px-3 font-medium">Status</th>
                       <th className="text-right py-2 px-3 font-medium">Actions</th>
                     </tr>
@@ -236,17 +172,28 @@ const Faculty = ({ role: activeRole }: { role?: StaffRole }) => {
                         <td className="py-2 px-3 font-medium">{member.name}</td>
                         <td className="py-2 px-3">{member.phone || "—"}</td>
                         {sec.role === "teacher" && (
-                          <td className="py-2 px-3">{member.subject || "—"}</td>
-                        )}
-                        {sec.role === "driver" && (
                           <td className="py-2 px-3">
-                            {member.assignedBusNumber ? (
+                            <div className="flex flex-col gap-1">
+                              <span className="font-medium">{member.subject || "—"}</span>
+                              {member.classes && member.classes.length > 0 && (
+                                <div className="flex flex-wrap gap-1 mt-1">
+                                  {member.classes.map(c => (
+                                    <Badge key={c} variant="outline" className="text-[10px] py-0 font-normal leading-4">{c}</Badge>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                        )}
+                        {sec.role === "teacher" && (
+                          <td className="py-2 px-3">
+                            {member.needsTransport ? (
                               <span className="flex items-center gap-1.5">
                                 <Bus className="h-3.5 w-3.5 text-blue-500" />
-                                {member.assignedBusNumber}
+                                {member.assignedBusNumber || "Unassigned"}
                               </span>
                             ) : (
-                              <span className="text-muted-foreground italic text-xs">No bus assigned</span>
+                              <span className="text-muted-foreground italic text-xs">No transport</span>
                             )}
                           </td>
                         )}
@@ -256,6 +203,9 @@ const Faculty = ({ role: activeRole }: { role?: StaffRole }) => {
                           </Badge>
                         </td>
                         <td className="py-2 px-3 text-right">
+                          <Button variant="ghost" size="icon" className="h-7 w-7 text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50" onClick={() => openPrint(member)}>
+                            <Printer className="h-3.5 w-3.5" />
+                          </Button>
                           <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEdit(member)}>
                             <Pencil className="h-3.5 w-3.5" />
                           </Button>
@@ -278,106 +228,11 @@ const Faculty = ({ role: activeRole }: { role?: StaffRole }) => {
       ))}
 
       {/* ── Add / Edit Dialog ── */}
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>
-              {editingId ? "Edit" : "Add"} {ROLE_LABELS[form.role]}
-            </DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-1">
-                <Label>Name *</Label>
-                <Input
-                  value={form.name}
-                  onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
-                  placeholder="Full name"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label>Phone</Label>
-                <Input
-                  value={form.phone}
-                  onChange={(e) => setForm((p) => ({ ...p, phone: e.target.value }))}
-                  placeholder="10-digit mobile"
-                  maxLength={10}
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <Label>Email <span className="text-muted-foreground font-normal">(optional)</span></Label>
-              <Input
-                type="email"
-                value={form.email}
-                onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))}
-                placeholder="email@example.com"
-              />
-            </div>
-
-            {/* Teacher-specific */}
-            {form.role === "teacher" && (
-              <div className="space-y-1">
-                <Label>Subject <span className="text-muted-foreground font-normal">(optional)</span></Label>
-                <Input
-                  value={form.subject}
-                  onChange={(e) => setForm((p) => ({ ...p, subject: e.target.value }))}
-                  placeholder="e.g. Mathematics"
-                />
-              </div>
-            )}
-
-            {/* Driver-specific: bus assignment */}
-            {form.role === "driver" && (
-              <div className="space-y-1">
-                <Label className="flex items-center gap-1.5">
-                  <Bus className="h-3.5 w-3.5 text-blue-500" /> Assign Bus
-                </Label>
-                <Select
-                  value={form.assignedBusId || "__none__"}
-                  onValueChange={(val) => {
-                    if (val === "__none__") {
-                      setForm((p) => ({ ...p, assignedBusId: "", assignedBusNumber: "" }));
-                    } else {
-                      handleBusAssign(val);
-                    }
-                  }}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select a free bus" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">— No bus —</SelectItem>
-                    {availableBuses.map((b) => (
-                      <SelectItem key={b.id} value={b.id!}>
-                        {b.busNumber} · {b.capacity} seats · {b.isActive ? "Active" : "Inactive"}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground mt-1">
-                  Only free buses (no driver assigned) are listed.
-                </p>
-              </div>
-            )}
-
-            <div className="flex items-center gap-2">
-              <input
-                type="checkbox" id="staff-active"
-                checked={form.isActive}
-                onChange={(e) => setForm((p) => ({ ...p, isActive: e.target.checked }))}
-                className="rounded"
-              />
-              <Label htmlFor="staff-active">Active</Label>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
-            <Button onClick={handleSave} disabled={loading}>{loading ? "Saving…" : "Save"}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <PrintStaffIdCardModal 
+        open={printModalOpen} 
+        onOpenChange={setPrintModalOpen} 
+        staff={printStaff} 
+      />
     </div>
   );
 };

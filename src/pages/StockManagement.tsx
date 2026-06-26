@@ -922,9 +922,9 @@ const StockManagement = () => {
 
       {activeTab === "individual" && (
           <Card className="border-0 shadow-lg ring-1 ring-slate-200">
-            <CardHeader className="bg-gradient-to-r from-violet-50 to-violet-50/50 border-b border-violet-200 pb-4">
-              <CardTitle className="flex items-center gap-2 text-lg">
-                <ScanLine className="h-5 w-5 text-violet-600" />
+            <CardHeader className="pb-4">
+              <CardTitle className="text-xl font-bold flex items-center gap-2">
+                <ScanLine className="h-5 w-5 text-violet-500" />
                 Scan & Distribute Stock to Students
               </CardTitle>
               <p className="text-sm text-slate-600 font-normal mt-1">Like supermarket scanner - scan multiple student barcodes to distribute same stock</p>

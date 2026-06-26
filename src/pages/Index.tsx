@@ -8,6 +8,7 @@ import {
   saveStudent,
   getNextAdmissionNumber,
   getNextRegistrationNumber,
+  checkAadhaarExists,
 } from "@/lib/firestoreService";
 import { StepNavigation } from "@/components/admission/StepNavigation";
 import { Step1StudentInfo } from "@/components/admission/Step1StudentInfo";
@@ -84,6 +85,8 @@ const Index = () => {
   const stepOrder = getStepOrder();
   const currentIdx = stepOrder.indexOf(currentStep);
 
+  const [isValidatingAadhaar, setIsValidatingAadhaar] = useState(false);
+
   const validatePhotoRequirements = () => {
     if (!formData.studentPhoto) return "Student photo is required.";
     if (!formData.fatherPhoto && !formData.motherPhoto) {
@@ -92,7 +95,22 @@ const Index = () => {
     return "";
   };
 
-  const goNext = () => {
+  const goNext = async () => {
+    if (currentStep === 1 && formData.aadhaarNumber && formData.aadhaarNumber.length === 12) {
+      setIsValidatingAadhaar(true);
+      try {
+        const exists = await checkAadhaarExists(formData.aadhaarNumber);
+        if (exists) {
+          toast.error(`Student already admitted with this Aadhaar Number (${formData.aadhaarNumber})`);
+          setIsValidatingAadhaar(false);
+          return;
+        }
+      } catch (err) {
+        console.error("Aadhaar validation failed", err);
+      }
+      setIsValidatingAadhaar(false);
+    }
+
     if (currentStep === 6) {
       const photoError = validatePhotoRequirements();
       if (photoError) {
@@ -227,8 +245,8 @@ const Index = () => {
                 ) : "Register Student"}
               </Button>
             ) : (
-              <Button onClick={goNext}>
-                Next <ChevronRight className="h-4 w-4 ml-1" />
+              <Button onClick={goNext} disabled={isValidatingAadhaar}>
+                {isValidatingAadhaar ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Verifying...</> : <>Next <ChevronRight className="h-4 w-4 ml-1" /></>}
               </Button>
             )}
           </div>

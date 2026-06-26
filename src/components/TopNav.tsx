@@ -38,9 +38,9 @@ const studentItems = [
 ];
 
 const facultyItems = [
-  { title: "Teachers", url: "/faculty/teachers", icon: GraduationCap, desc: "Subject & class teachers", color: "bg-gradient-to-br from-violet-500 to-purple-500" },
-  { title: "Drivers", url: "/faculty/drivers", icon: Car, desc: "Bus & van drivers", color: "bg-gradient-to-br from-sky-500 to-blue-500" },
-  { title: "Support Staff", url: "/faculty/staff", icon: HeartHandshake, desc: "Aunty, helpers & support", color: "bg-gradient-to-br from-amber-500 to-orange-500" },
+  { title: "All Faculty", url: "/faculty", icon: Users, desc: "Overview of all staff members", color: "bg-gradient-to-br from-indigo-500 to-purple-500" },
+  { title: "Teachers", url: "/faculty/teachers", icon: GraduationCap, desc: "Manage teaching staff", color: "bg-gradient-to-br from-rose-500 to-pink-500" },
+  { title: "Support", url: "/faculty/staff", icon: HeartHandshake, desc: "Manage support staff", color: "bg-gradient-to-br from-violet-500 to-purple-500" },
 ];
 
 const transportItems = [
@@ -123,13 +123,11 @@ export function TopNav() {
     window.location.replace("/login");
   };
 
-  // Get user initials
-  const userInitials = user?.email
-    ?.split("@")[0]
-    .split(".")
-    .map((part) => part[0].toUpperCase())
+  const userInitials = (user?.displayName || user?.email || "Admin")
+    .split(/[\s.@_]+/)
+    .map((part) => part[0]?.toUpperCase() || "")
     .join("")
-    .substring(0, 2) || "AD";
+    .substring(0, 2);
 
   return (
     <header className="sticky top-0 z-50 flex h-auto w-full items-center px-3 py-3 sm:px-4 lg:h-[72px] lg:px-8 glass-nav">
