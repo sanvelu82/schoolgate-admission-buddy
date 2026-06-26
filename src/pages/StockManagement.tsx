@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Boxes, LayoutDashboard, PackagePlus, ScanLine, Send, User, Users, X } from "lucide-react";
+import { Boxes, LayoutDashboard, PackagePlus, ScanLine, Send, User, Users, X, Trash2 } from "lucide-react";
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from "html5-qrcode";
 import { toast } from "sonner";
 import { CLASS_OPTIONS } from "@/lib/admissionTypes";
@@ -9,6 +9,7 @@ import {
   createStockItem,
   distributeStockToClass,
   distributeStockToStudent,
+  deleteStockItem,
   fetchStudentCountByClass,
   findStudentByBarcode,
   subscribeStockItems,
@@ -112,7 +113,7 @@ const StockManagement = () => {
   const [newItem, setNewItem] = useState(NEW_ITEM_DEFAULT);
   const [createSaving, setCreateSaving] = useState(false);
 
-  const [addStockForm, setAddStockForm] = useState({ itemId: "", quantity: 0, remarks: "" });
+  const [addStockForm, setAddStockForm] = useState({ itemId: "", subCategoryId: "", quantity: 0, remarks: "" });
   const [addSaving, setAddSaving] = useState(false);
 
   const [bulkForm, setBulkForm] = useState({
@@ -124,7 +125,7 @@ const StockManagement = () => {
   const [bulkStudentCount, setBulkStudentCount] = useState(0);
   const [bulkSaving, setBulkSaving] = useState(false);
 
-  const [individualForm, setIndividualForm] = useState({ itemId: "", quantity: 1, remarks: "" });
+  const [individualForm, setIndividualForm] = useState({ itemId: "", subCategoryId: "", quantity: 1, remarks: "" });
   const [scannedStudents, setScannedStudents] = useState<StudentLookup[]>([]);
   const [individualSaving, setIndividualSaving] = useState(false);
 
@@ -412,6 +413,16 @@ const StockManagement = () => {
     }
   }
 
+  async function handleDeleteStock(itemId: string, itemName: string) {
+    if (!window.confirm(`Are you sure you want to delete "${itemName}"?`)) return;
+    try {
+      await deleteStockItem(itemId);
+      toast.success(`"${itemName}" deleted`);
+    } catch (err) {
+      toast.error("Failed to delete stock item");
+    }
+  }
+
   async function handleBulkDistribution() {
     if (!bulkForm.itemId) {
       toast.error("Select stock item");
@@ -538,15 +549,97 @@ const StockManagement = () => {
                 </Select>
               </div>
 
-              <div className="space-y-2">
-                <Label className="text-sm font-semibold text-slate-700">Opening Stock Quantity</Label>
-                <Input
-                  type="number"
-                  min={0}
-                  value={newItem.openingStock}
-                  onChange={(e) => setNewItem((prev) => ({ ...prev, openingStock: Number(e.target.value) || 0 }))}
-                  className="h-10 rounded-lg border-slate-300 focus:ring-pink-500 focus:border-pink-500"
-                />
+              <div className="md:col-span-2 space-y-4 border-t border-slate-200 pt-4 mt-2">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    id="hasSubCategories"
+                    checked={newItem.hasSubCategories}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setNewItem(prev => ({
+                        ...prev,
+                        hasSubCategories: checked,
+                        openingStock: checked ? 0 : prev.openingStock,
+                        subCategories: checked && prev.subCategories.length === 0 
+                          ? [{ id: crypto.randomUUID(), name: "", openingStock: 0 }] 
+                          : prev.subCategories
+                      }));
+                    }}
+                    className="w-4 h-4 rounded border-slate-300 text-pink-600 focus:ring-pink-500"
+                  />
+                  <Label htmlFor="hasSubCategories" className="text-sm font-semibold text-slate-700">
+                    Has Sub-Categories (e.g. Four Ruled, Two Ruled)
+                  </Label>
+                </div>
+
+                {!newItem.hasSubCategories ? (
+                  <div className="space-y-2 max-w-sm">
+                    <Label className="text-sm font-semibold text-slate-700">Opening Stock Quantity</Label>
+                    <Input
+                      type="number"
+                      min={0}
+                      value={newItem.openingStock}
+                      onChange={(e) => setNewItem((prev) => ({ ...prev, openingStock: Number(e.target.value) || 0 }))}
+                      className="h-10 rounded-lg border-slate-300 focus:ring-pink-500 focus:border-pink-500"
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <Label className="text-sm font-semibold text-slate-700">Sub-Categories</Label>
+                    {newItem.subCategories.map((sc, index) => (
+                      <div key={sc.id} className="flex items-center gap-3">
+                        <Input
+                          placeholder="Sub-category name (e.g. Four Ruled)"
+                          value={sc.name}
+                          onChange={(e) => {
+                            const newSc = [...newItem.subCategories];
+                            newSc[index].name = e.target.value;
+                            setNewItem(prev => ({ ...prev, subCategories: newSc }));
+                          }}
+                          className="flex-1 h-10 rounded-lg border-slate-300"
+                        />
+                        <div className="w-32">
+                          <Input
+                            type="number"
+                            min={0}
+                            placeholder="Stock"
+                            value={sc.openingStock}
+                            onChange={(e) => {
+                              const newSc = [...newItem.subCategories];
+                              newSc[index].openingStock = Number(e.target.value) || 0;
+                              setNewItem(prev => ({ ...prev, subCategories: newSc }));
+                            }}
+                            className="h-10 rounded-lg border-slate-300"
+                          />
+                        </div>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => {
+                            const newSc = newItem.subCategories.filter((_, i) => i !== index);
+                            setNewItem(prev => ({ ...prev, subCategories: newSc }));
+                          }}
+                          className="h-10 w-10 text-red-500 hover:text-red-700 hover:bg-red-50"
+                        >
+                          <X className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    ))}
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        setNewItem(prev => ({
+                          ...prev,
+                          subCategories: [...prev.subCategories, { id: crypto.randomUUID(), name: "", openingStock: 0 }]
+                        }));
+                      }}
+                      className="h-9 text-sm"
+                    >
+                      + Add Sub-Category
+                    </Button>
+                  </div>
+                )}
               </div>
 
               <div className="md:col-span-2">
@@ -616,7 +709,7 @@ const StockManagement = () => {
                         return (
                           <div
                             key={item.id}
-                            className={`rounded-xl border-2 p-4 shadow-sm hover:shadow-lg transition-all cursor-pointer ${
+                            className={`relative group rounded-xl border-2 p-4 shadow-sm hover:shadow-lg transition-all cursor-pointer ${
                               statusColor === "red"
                                 ? "border-red-200 bg-gradient-to-br from-red-50 to-red-50/50"
                                 : statusColor === "orange"
@@ -624,10 +717,37 @@ const StockManagement = () => {
                                   : "border-emerald-200 bg-gradient-to-br from-emerald-50 to-emerald-50/50"
                             }`}
                           >
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteStock(item.id, item.name);
+                              }}
+                              className="absolute top-2 right-2 h-8 w-8 text-red-500 hover:text-red-700 hover:bg-red-50 opacity-0 group-hover:opacity-100 transition-opacity"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
                             <div className="space-y-3">
                               <div>
                                 <p className="text-sm font-bold text-slate-900">{item.name}</p>
-                                <p className="text-xs text-slate-600 mt-0.5">{item.category || "General"}</p>
+                                <div className="flex flex-col gap-1 mt-0.5">
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-xs text-slate-600">
+                                      {item.category || "General"}
+                                    </span>
+                                  </div>
+                                  {item.hasSubCategories && item.subCategories && item.subCategories.length > 0 && (
+                                    <div className="mt-2 space-y-1">
+                                      {item.subCategories.map(sc => (
+                                        <div key={sc.id} className="flex justify-between items-center text-xs text-slate-600 bg-white/60 px-2 py-1 rounded border border-slate-100">
+                                          <span>{sc.name}</span>
+                                          <span className="font-semibold">{sc.currentStock}</span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
                               </div>
 
                               {/* Stock Level Bar */}
@@ -787,8 +907,35 @@ const StockManagement = () => {
                 </Select>
               </div>
 
-              <div className="space-y-2">
-                <Label className="text-sm font-semibold text-slate-700">Quantity to Add</Label>
+              {(() => {
+                  const selectedItem = activeItems.find(i => i.id === addStockForm.itemId);
+                  if (selectedItem?.hasSubCategories) {
+                    return (
+                      <div className="space-y-2">
+                        <Label className="text-sm font-semibold text-slate-700">Sub-Category *</Label>
+                        <Select
+                          value={addStockForm.subCategoryId}
+                          onValueChange={(val) => setAddStockForm(prev => ({ ...prev, subCategoryId: val }))}
+                        >
+                          <SelectTrigger className="h-10 rounded-lg border-slate-300">
+                            <SelectValue placeholder="Select sub-category" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {selectedItem.subCategories?.map(sc => (
+                              <SelectItem key={sc.id} value={sc.id}>
+                                {sc.name} (Stock: {sc.currentStock})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    );
+                  }
+                  return null;
+                })()}
+                
+                <div className="space-y-2">
+                  <Label className="text-sm font-semibold text-slate-700">Quantity to Add</Label>
                 <Input
                   type="number"
                   min={1}
@@ -850,6 +997,33 @@ const StockManagement = () => {
                   </Select>
                 </div>
 
+                {(() => {
+                  const selectedItem = activeItems.find(i => i.id === bulkForm.itemId);
+                  if (selectedItem?.hasSubCategories) {
+                    return (
+                      <div className="space-y-2">
+                        <Label className="text-sm font-semibold text-slate-700">Sub-Category *</Label>
+                        <Select
+                          value={bulkForm.subCategoryId}
+                          onValueChange={(val) => setBulkForm(prev => ({ ...prev, subCategoryId: val }))}
+                        >
+                          <SelectTrigger className="h-10 rounded-lg border-slate-300">
+                            <SelectValue placeholder="Select sub-category" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {selectedItem.subCategories?.map(sc => (
+                              <SelectItem key={sc.id} value={sc.id}>
+                                {sc.name} (Stock: {sc.currentStock})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    );
+                  }
+                  return null;
+                })()}
+                
                 <div className="space-y-2">
                   <Label className="text-sm font-semibold text-slate-700">Select Class</Label>
                   <Select
@@ -951,6 +1125,33 @@ const StockManagement = () => {
                   </Select>
                 </div>
 
+                {(() => {
+                  const selectedItem = activeItems.find(i => i.id === individualForm.itemId);
+                  if (selectedItem?.hasSubCategories) {
+                    return (
+                      <div className="space-y-2">
+                        <Label className="text-sm font-semibold text-slate-700">Sub-Category *</Label>
+                        <Select
+                          value={individualForm.subCategoryId}
+                          onValueChange={(val) => setIndividualForm(prev => ({ ...prev, subCategoryId: val }))}
+                        >
+                          <SelectTrigger className="h-10 rounded-lg border-slate-300">
+                            <SelectValue placeholder="Select sub-category" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {selectedItem.subCategories?.map(sc => (
+                              <SelectItem key={sc.id} value={sc.id}>
+                                {sc.name} (Stock: {sc.currentStock})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    );
+                  }
+                  return null;
+                })()}
+                
                 <div className="space-y-2 max-w-[180px]">
                   <Label className="text-sm font-semibold text-slate-700">Quantity per Student <span className="text-red-500">*</span></Label>
                   <Input

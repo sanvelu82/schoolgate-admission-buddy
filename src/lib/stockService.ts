@@ -2,6 +2,7 @@ import {
   addDoc,
   collection,
   doc,
+  deleteDoc,
   getDoc,
   getDocs,
   onSnapshot,
@@ -20,6 +21,12 @@ const STOCK_TRANSACTIONS_COLLECTION = "stockTransactions";
 const STUDENTS_COLLECTION = "students";
 
 export type StockUnit = "pcs" | "sets" | "books" | "pairs" | "kg";
+
+export interface StockSubCategory {
+  id: string;
+  name: string;
+  currentStock: number;
+}
 
 export interface StockItem {
   id: string;
@@ -328,4 +335,9 @@ export async function getStockItemById(itemId: string): Promise<StockItem | null
   const snap = await getDoc(itemRef);
   if (!snap.exists()) return null;
   return toStockItem(snap.id, snap.data() as Record<string, unknown>);
+}
+
+export async function deleteStockItem(itemId: string): Promise<void> {
+  const itemRef = doc(db, STOCK_ITEMS_COLLECTION, itemId);
+  await deleteDoc(itemRef);
 }

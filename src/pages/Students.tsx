@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { subscribeStudents, updateStudent, deleteStudent, checkAadhaarExists } from "@/lib/firestoreService";
 import { toast } from "sonner";
 import { CLASS_OPTIONS, INITIAL_FORM_DATA, type StudentFormData } from "@/lib/admissionTypes";
-import { fetchStops } from "@/lib/transportService";
+import { subscribeStops, subscribeBuses, subscribeBusStopAssignments, type BusStop, type Bus, type BusStopAssignment } from "@/lib/transportService";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -81,7 +81,9 @@ function buildEditDraft(student: FirestoreStudent): StudentFormData {
 const Students = () => {
   const navigate = useNavigate();
   const [students, setStudents] = useState<ReturnType<typeof toRow>[]>([]);
-  const [stopNameById, setStopNameById] = useState<Record<string, string>>({});
+  const [stops, setStops] = useState<BusStop[]>([]);
+  const [buses, setBuses] = useState<Bus[]>([]);
+  const [assignments, setAssignments] = useState<BusStopAssignment[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [sortKey, setSortKey] = useState<SortKey | null>(null);
@@ -107,18 +109,35 @@ const Students = () => {
   }, []);
 
   useEffect(() => {
-    fetchStops()
-      .then((stops) => {
-        const map: Record<string, string> = {};
-        stops.forEach((s) => {
-          if (s.id) map[s.id] = s.name;
-        });
-        setStopNameById(map);
-      })
-      .catch(() => {
-        setStopNameById({});
-      });
+    const unsubStops = subscribeStops(setStops);
+    const unsubBuses = subscribeBuses(setBuses);
+    const unsubAssignments = subscribeBusStopAssignments(setAssignments);
+    return () => {
+      unsubStops();
+      unsubBuses();
+      unsubAssignments();
+    };
   }, []);
+
+  const getStopName = (stopId: string) => {
+    if (!stopId) return "—";
+    return stops.find(s => s.id === stopId)?.name || stopId;
+  };
+
+  const getBusNumber = (stopId: string, fallbackVanNumber?: string) => {
+    const stop = stops.find(s => s.id === stopId);
+    if (!stop) return fallbackVanNumber || "—";
+    
+    // First, check bus_stop_assignments
+    const assignment = assignments.find(a => a.stopId === stopId);
+    if (assignment) {
+      const bus = buses.find(b => b.id === assignment.busId);
+      if (bus) return bus.busNumber;
+    }
+
+    // Fallback to legacy stop.busId
+    return buses.find(b => b.id === stop.busId)?.busNumber || stop.busNumber || fallbackVanNumber || "—";
+  };
 
   const handleSort = (key: SortKey) => {
     if (sortKey !== key) { setSortKey(key); setSortDir("asc"); }
@@ -135,8 +154,8 @@ const Students = () => {
         (s.reg || "").toLowerCase().includes(q) ||
         (s.father || "").toLowerCase().includes(q) ||
         (s.class || "").toLowerCase().includes(q) ||
-        (stopNameById[s.stopId] ?? "").toLowerCase().includes(q) ||
-        (s.busNumber ?? "").toLowerCase().includes(q)
+        getStopName(s.stopId).toLowerCase().includes(q) ||
+        getBusNumber(s.stopId, s.busNumber).toLowerCase().includes(q)
       );
     }
     if (sortKey && sortDir) {
@@ -148,7 +167,7 @@ const Students = () => {
       });
     }
     return list;
-  }, [search, sortKey, sortDir, students, stopNameById]);
+  }, [search, sortKey, sortDir, students, stops, buses, assignments]);
 
   const openEditDialog = (student: FirestoreStudent) => {
     const draft = buildEditDraft(student);
@@ -292,7 +311,7 @@ const Students = () => {
         s.fatherName || "",
         s.fatherMobile || "",
         s.rteApplied || "",
-        s.vanNumber || ""
+        getBusNumber(s.stopId, s.vanNumber)
       ].map(val => `"${String(val).replace(/"/g, '""')}"`);
       
       csvRows.push(values.join(","));
@@ -440,8 +459,8 @@ const Students = () => {
                     </td>
                     {/* Stop + Bus */}
                     <td className="px-4 py-3 text-slate-600 text-xs font-medium whitespace-nowrap">
-                      <div className="font-semibold text-slate-700">{stopNameById[s.stopId] || s.stopId || "—"}</div>
-                      <div className="text-slate-400 mt-0.5">Bus: {s.busNumber || "—"}</div>
+                      <div className="font-semibold text-slate-700">{getStopName(s.stopId)}</div>
+                      <div className="text-slate-400 mt-0.5">Bus: {getBusNumber(s.stopId, s.busNumber)}</div>
                     </td>
 
                     {/* RTE */}
