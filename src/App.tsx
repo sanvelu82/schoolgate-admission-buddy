@@ -20,6 +20,8 @@ import StockManagement from "./pages/StockManagement";
 import Settings from "./pages/Settings";
 import NotFound from "./pages/NotFound";
 
+import Pickup from "./pages/Pickup";
+
 const queryClient = new QueryClient();
 
 const App = () => (
@@ -50,6 +52,7 @@ const App = () => (
               <Route path="/" element={<Dashboard />} />
               <Route path="/admission" element={<Admission />} />
               <Route path="/students" element={<Students />} />
+              <Route path="/pickup" element={<Pickup />} />
               <Route path="/fees" element={<FeeStructure />} />
               <Route path="/fee-structure" element={<FeeStructure />} />
               <Route path="/attendance" element={<Attendance />} />

@@ -54,6 +54,8 @@ const NEW_ITEM_DEFAULT = {
   category: "",
   unit: "pcs" as StockUnit,
   openingStock: 0,
+  hasSubCategories: false,
+  subCategories: [] as { id: string; name: string; openingStock: number }[],
 };
 
 const STOCK_TAB_ITEMS = [
@@ -118,6 +120,7 @@ const StockManagement = () => {
 
   const [bulkForm, setBulkForm] = useState({
     itemId: "",
+    subCategoryId: "",
     classApplyingFor: CLASS_OPTIONS[0] || "",
     quantityPerStudent: 1,
     remarks: "",
@@ -400,6 +403,7 @@ const StockManagement = () => {
     try {
       await addStock({
         itemId: addStockForm.itemId,
+        subCategoryId: addStockForm.subCategoryId,
         quantity: addStockForm.quantity,
         remarks: addStockForm.remarks,
       });
@@ -433,6 +437,7 @@ const StockManagement = () => {
     try {
       const result = await distributeStockToClass({
         itemId: bulkForm.itemId,
+        subCategoryId: bulkForm.subCategoryId,
         classApplyingFor: bulkForm.classApplyingFor,
         quantityPerStudent: bulkForm.quantityPerStudent,
         remarks: bulkForm.remarks,
@@ -465,6 +470,7 @@ const StockManagement = () => {
         try {
           await distributeStockToStudent({
             itemId: individualForm.itemId,
+            subCategoryId: individualForm.subCategoryId,
             quantity: individualForm.quantity,
             student: student,
             remarks: individualForm.remarks,
@@ -934,6 +940,33 @@ const StockManagement = () => {
                   return null;
                 })()}
                 
+                {(() => {
+                  const selectedItem = activeItems.find(i => i.id === addStockForm.itemId);
+                  if (selectedItem?.hasSubCategories) {
+                    return (
+                      <div className="space-y-2">
+                        <Label className="text-sm font-semibold text-slate-700">Sub-Category *</Label>
+                        <Select
+                          value={addStockForm.subCategoryId}
+                          onValueChange={(val) => setAddStockForm(prev => ({ ...prev, subCategoryId: val }))}
+                        >
+                          <SelectTrigger className="h-10 rounded-lg border-slate-300">
+                            <SelectValue placeholder="Select sub-category" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {selectedItem.subCategories?.map(sc => (
+                              <SelectItem key={sc.id} value={sc.id}>
+                                {sc.name} (Stock: {sc.currentStock})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    );
+                  }
+                  return null;
+                })()}
+                
                 <div className="space-y-2">
                   <Label className="text-sm font-semibold text-slate-700">Quantity to Add</Label>
                 <Input
@@ -997,6 +1030,33 @@ const StockManagement = () => {
                   </Select>
                 </div>
 
+                {(() => {
+                  const selectedItem = activeItems.find(i => i.id === bulkForm.itemId);
+                  if (selectedItem?.hasSubCategories) {
+                    return (
+                      <div className="space-y-2">
+                        <Label className="text-sm font-semibold text-slate-700">Sub-Category *</Label>
+                        <Select
+                          value={bulkForm.subCategoryId}
+                          onValueChange={(val) => setBulkForm(prev => ({ ...prev, subCategoryId: val }))}
+                        >
+                          <SelectTrigger className="h-10 rounded-lg border-slate-300">
+                            <SelectValue placeholder="Select sub-category" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {selectedItem.subCategories?.map(sc => (
+                              <SelectItem key={sc.id} value={sc.id}>
+                                {sc.name} (Stock: {sc.currentStock})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    );
+                  }
+                  return null;
+                })()}
+                
                 {(() => {
                   const selectedItem = activeItems.find(i => i.id === bulkForm.itemId);
                   if (selectedItem?.hasSubCategories) {
@@ -1125,6 +1185,33 @@ const StockManagement = () => {
                   </Select>
                 </div>
 
+                {(() => {
+                  const selectedItem = activeItems.find(i => i.id === individualForm.itemId);
+                  if (selectedItem?.hasSubCategories) {
+                    return (
+                      <div className="space-y-2">
+                        <Label className="text-sm font-semibold text-slate-700">Sub-Category *</Label>
+                        <Select
+                          value={individualForm.subCategoryId}
+                          onValueChange={(val) => setIndividualForm(prev => ({ ...prev, subCategoryId: val }))}
+                        >
+                          <SelectTrigger className="h-10 rounded-lg border-slate-300">
+                            <SelectValue placeholder="Select sub-category" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {selectedItem.subCategories?.map(sc => (
+                              <SelectItem key={sc.id} value={sc.id}>
+                                {sc.name} (Stock: {sc.currentStock})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    );
+                  }
+                  return null;
+                })()}
+                
                 {(() => {
                   const selectedItem = activeItems.find(i => i.id === individualForm.itemId);
                   if (selectedItem?.hasSubCategories) {

@@ -9,8 +9,8 @@
   "scripts": {
     "build": "tsc",
     "lint": "echo \"No lint configured\"",
-    "deploy": "npm run build && firebase deploy --only functions",
-    "serve": "npm run build && firebase emulators:start --only functions"
+    "deploy": "npm run build && npx firebase-tools deploy --only functions",
+    "serve": "npm run build && npx firebase-tools emulators:start --only functions"
   },
   "dependencies": {
     "firebase-admin": "^13.0.2",

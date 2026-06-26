@@ -39,7 +39,7 @@ if (startIndex !== -1) {
                                 </div>
                               </div>`.split('\n');
 
-  lines.splice(startIndex, 4, ...replacement); // Remove the 4 lines of original <div className="space-y-3"> ... </div>
+  lines.splice(startIndex, 5, ...replacement); // Remove 5 lines
   fs.writeFileSync(file, lines.join('\n'));
   console.log("Spliced successfully!");
 } else {

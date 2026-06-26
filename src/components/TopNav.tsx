@@ -1,6 +1,6 @@
 import {
   UserPlus, Users, IndianRupee, Bell, Bus, Boxes, PackagePlus, ScanLine, Send, GraduationCap, Car, HeartHandshake, LayoutDashboard, LogOut, Key, Settings,
-  Menu, Sparkles,
+  Menu, Sparkles, ShieldCheck,
 } from "lucide-react";
 import { useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
@@ -35,6 +35,7 @@ const studentItems = [
   { title: "Admission", url: "/admission", icon: UserPlus, desc: "Register & enroll new students", color: "bg-gradient-to-br from-pink-500 to-rose-500" },
   { title: "Fee Management", url: "/fees", icon: IndianRupee, desc: "Collect fees & generate receipts", color: "bg-gradient-to-br from-emerald-500 to-teal-500" },
   { title: "Student List", url: "/students", icon: Users, desc: "Browse & manage all students", color: "bg-gradient-to-br from-blue-500 to-indigo-500" },
+  { title: "Emergency Pickup", url: "/pickup", icon: ShieldCheck, desc: "Verify student and parent IDs", color: "bg-gradient-to-br from-orange-500 to-red-500" },
 ];
 
 const facultyItems = [
@@ -332,6 +333,7 @@ export function TopNav() {
               <div className="space-y-1">
                 <MobileNavLink title="Dashboard" url="/" icon={LayoutDashboard} active={location.pathname === "/"} />
                 <MobileNavLink title="Students" url="/students" icon={Users} active={isStudentActive} />
+                <MobileNavLink title="Emergency Pickup" url="/pickup" icon={ShieldCheck} active={location.pathname === "/pickup"} />
                 <MobileNavLink title="Faculty" url="/faculty" icon={GraduationCap} active={isFacultyActive} />
                 <MobileNavLink title="Transport" url="/transport" icon={Bus} active={isTransportActive} />
                 <MobileNavLink title="Stock" url="/stock" icon={Boxes} active={isStockActive} />

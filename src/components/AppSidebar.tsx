@@ -36,6 +36,7 @@ const menuItems = [
   { title: "Dashboard",      url: "/",             icon: LayoutDashboard },
   { title: "New Admission",  url: "/admission",    icon: UserPlus },
   { title: "Students",       url: "/students",     icon: Users },
+  { title: "Pickup",         url: "/pickup",       icon: ShieldCheck },
   { title: "Fee Management", url: "/fees",         icon: IndianRupee },
   { title: "Attendance",     url: "/attendance",   icon: ClipboardCheck },
   { title: "Transport",      url: "/transport",    icon: Bus },

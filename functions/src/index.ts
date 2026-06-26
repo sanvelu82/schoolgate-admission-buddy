@@ -5,6 +5,7 @@ import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import { getMessaging } from "firebase-admin/messaging";
 import { onValueWritten } from "firebase-functions/v2/database";
 import { onCall } from "firebase-functions/v2/https";
+import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions";
 
 initializeApp();
@@ -1632,3 +1633,32 @@ export const deleteCloudinaryAsset = onCall(
   }
 );
 
+
+
+// ─── Pickup Cleanup ─────────────────────────────────────────────────────────
+
+export const cleanupOldPickups = onSchedule("every 24 hours", async (event: any) => {
+  const threeDaysAgo = new Date();
+  threeDaysAgo.setDate(threeDaysAgo.getDate() - 3);
+
+  const snapshot = await firestore
+    .collection("pickups")
+    .where("createdAt", "<", threeDaysAgo)
+    .get();
+
+  if (snapshot.empty) {
+    console.log("No old pickups found to delete.");
+    return;
+  }
+
+  const batch = firestore.batch();
+  let count = 0;
+
+  snapshot.docs.forEach((docSnap) => {
+    batch.delete(docSnap.ref);
+    count++;
+  });
+
+  await batch.commit();
+  console.log(`Successfully deleted ${count} old pickup records.`);
+});

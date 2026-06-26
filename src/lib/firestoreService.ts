@@ -998,3 +998,71 @@ export async function checkAadhaarExists(aadhaarNumber: string, excludeStudentId
     return false;
   }
 }
+
+// ─── Pickup Operations ──────────────────────────────────────────────────────
+const PICKUPS_COLLECTION = "pickups";
+
+export interface PickupRecord {
+  id: string;
+  parentIdNumber: string;
+  students: { id: string; name: string; registrationNumber: string }[];
+  pickedUpBy: {
+    name: string;
+    relation: string;
+    informedToParent: boolean;
+  };
+  createdAt: Date;
+}
+
+export async function recordPickup(
+  parentIdNumber: string,
+  students: { id: string; name: string; registrationNumber: string }[],
+  pickedUpBy: { name: string; relation: string; informedToParent: boolean }
+): Promise<void> {
+  const payload = {
+    parentIdNumber,
+    students,
+    pickedUpBy,
+    createdAt: new Date(),
+  };
+  await addDoc(collection(db, PICKUPS_COLLECTION), payload);
+}
+
+export async function getRecentPickups(): Promise<PickupRecord[]> {
+  const threeDaysAgo = new Date();
+  threeDaysAgo.setDate(threeDaysAgo.getDate() - 3);
+
+  const q = query(
+    collection(db, PICKUPS_COLLECTION),
+    where("createdAt", ">=", threeDaysAgo),
+    orderBy("createdAt", "desc")
+  );
+  const snapshot = await getDocs(q);
+  return snapshot.docs.map(d => {
+    const data = d.data();
+    return {
+      id: d.id,
+      parentIdNumber: data.parentIdNumber || "",
+      students: data.students || [],
+      pickedUpBy: data.pickedUpBy || { name: "", relation: "", informedToParent: false },
+      createdAt: data.createdAt?.toDate?.() || new Date(data.createdAt),
+    };
+  });
+}
+
+export async function getTodayPickedStudentIds(): Promise<Set<string>> {
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+
+  const q = query(
+    collection(db, PICKUPS_COLLECTION),
+    where("createdAt", ">=", todayStart)
+  );
+  const snapshot = await getDocs(q);
+  const ids = new Set<string>();
+  snapshot.docs.forEach(d => {
+    const students = d.data().students || [];
+    students.forEach((s: { id: string }) => ids.add(s.id));
+  });
+  return ids;
+}
