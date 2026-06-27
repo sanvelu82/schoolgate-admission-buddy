@@ -1,6 +1,7 @@
 import { Label } from "@/components/ui/label";
 
 const ROLE_LABELS: Record<string, string> = {
+  principal: "Principal",
   teacher: "Teacher",
   driver: "Driver",
   support: "Support Staff",

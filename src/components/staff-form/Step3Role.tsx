@@ -39,6 +39,7 @@ export const Step3Role = ({ data, updateData }: { data: any, updateData: (d: any
               <SelectValue placeholder="Select a role" />
             </SelectTrigger>
             <SelectContent>
+              <SelectItem value="principal">Principal</SelectItem>
               <SelectItem value="teacher">Teacher / Faculty</SelectItem>
               <SelectItem value="support">Support Staff</SelectItem>
               <SelectItem value="driver">Bus/Van Driver</SelectItem>

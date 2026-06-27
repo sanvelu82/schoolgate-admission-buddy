@@ -14,6 +14,7 @@ import {
 import { subscribeBuses, type Bus as BusType } from "@/lib/transportService";
 
 const ROLE_LABELS: Record<StaffRole, string> = {
+  principal: "Principal",
   teacher: "Teacher",
   driver: "Driver",
   support: "Support Staff",

@@ -5,7 +5,7 @@ import {
 import { db } from "./firebase";
 import { uploadToCloudinary, getHighWaterMark, updateHighWaterMark } from "./firestoreService";
 
-export type StaffRole = "teacher" | "driver" | "support" | "transport_admin";
+export type StaffRole = "teacher" | "driver" | "support" | "transport_admin" | "principal";
 
 export interface StaffMember {
   id?: string;

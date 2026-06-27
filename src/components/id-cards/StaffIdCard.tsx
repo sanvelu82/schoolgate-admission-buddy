@@ -1,74 +1,179 @@
-import { Phone, Briefcase } from "lucide-react";
-import type { StaffMember } from "@/lib/facultyService";
+import React from "react";
+import Barcode from "react-barcode";
+import { fitTextToWidth } from "./ParentIdCard";
 
-interface StaffIdCardProps {
-  staff: StaffMember;
-  schoolName?: string;
-  schoolAddress?: string;
+const FRONT_TEMPLATE = "/id-card/Staff_id.png";
+
+// Original Template Dimensions (identical to student template)
+const TEMPLATE_WIDTH = 2177;
+const TEMPLATE_HEIGHT = 3467;
+
+// Viewing Dimensions (Scaled down for UI)
+const CARD_WIDTH = 378;
+const CARD_HEIGHT = 602;
+
+const toCardX = (value: number) => (value / TEMPLATE_WIDTH) * CARD_WIDTH;
+const toCardY = (value: number) => (value / TEMPLATE_HEIGHT) * CARD_HEIGHT;
+const scaleToCardX = (value: number) => `${toCardX(value)}px`;
+const scaleToCardY = (value: number) => `${toCardY(value)}px`;
+const reduce_y=100;
+// Bounding Boxes — exact same as StudentIdCard
+const PHOTO_BOX = { x: 567, y: 881, width: 1043, height: 1043};
+const NAME_BOX = { x: 108, y: 1968-reduce_y, width: 1961, height: 150 };
+const DOB_BOX = { x: 108, y: 2150-reduce_y, width: 1961, height: 120 };
+const FATHER_BOX = { x: 108, y: 2300-reduce_y, width: 1961, height: 120 };
+const PHONE_BOX = { x: 108, y: 2380-reduce_y, width: 1961, height: 120 };
+const ADDRESS_BOX = { x: 108, y: 2430-reduce_y, width: 1961, height: 150 };
+const REG_NO_BOX = { x: 970, y: 2630-reduce_y, width: 1100, height: 200 };
+const BARCODE_BOX = { x: 480, y: 3020, width: 1217, height: 180 };
+const EXPIRY_BOX = { x: 1180, y: 3320-reduce_y, width: 800, height: 120 };
+
+const ID_FONT_FAMILY = '"Arboria", sans-serif';
+
+const CARD_TEXT_EFFECT: React.CSSProperties = {
+	mixBlendMode: "multiply",
+	textShadow: "0 0 0.5px rgba(0,0,0,0.97)",
+};
+
+/**
+ * Calculate expiry date = 3 years from today.
+ * Handles edge cases like Feb 29 → Feb 28 in non-leap years.
+ */
+export function getStaffExpiryDate(): string {
+	const now = new Date();
+	const expiryYear = now.getFullYear() + 3;
+	const expiryMonth = now.getMonth(); // 0-indexed
+	const expiryDay = now.getDate();
+
+	// Clamp day to last valid day of the month in the expiry year
+	const lastDayOfExpiryMonth = new Date(expiryYear, expiryMonth + 1, 0).getDate();
+	const validDay = Math.min(expiryDay, lastDayOfExpiryMonth);
+
+	const pad = (n: number) => String(n).padStart(2, "0");
+	return `${pad(validDay)}/${pad(expiryMonth + 1)}/${expiryYear}`;
 }
 
-const ROLE_LABELS: Record<string, string> = {
-  teacher: "Teacher",
-  driver: "Driver",
-  support: "Support Staff",
-  transport_admin: "Transport Admin",
-};
+interface StaffIdCardProps {
+	name: string;
+	dob: string;
+	fatherName: string;
+	phone: string;
+	address: string;
+	staffId: string;
+	photoUrl: string | null;
+	expiryDate: string;
+}
 
-export const StaffIdCard = ({ staff, schoolName = "SchoolGate Academy", schoolAddress = "123 Education Hub, Knowledge City" }: StaffIdCardProps) => {
-  return (
-    <div className="w-[5.4cm] h-[8.6cm] bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden relative font-sans flex flex-col justify-between print:shadow-none print:border-gray-300">
-      {/* Header / Header background */}
-      <div className="bg-indigo-600 text-white text-center py-2 px-1 relative z-10">
-        <h2 className="text-[10px] font-bold tracking-wider leading-tight uppercase">{schoolName}</h2>
-      </div>
+export function StaffIdCardFront({
+	name,
+	dob,
+	fatherName,
+	phone,
+	address,
+	staffId,
+	photoUrl,
+	expiryDate,
+}: StaffIdCardProps) {
+	const displayName = name ? name.toUpperCase() : "\u2014";
+	const displayFather = fatherName ? fatherName.toUpperCase() : "\u2014";
+	const displayAddress = address ? address.toUpperCase() : "\u2014";
 
-      {/* Main Content */}
-      <div className="flex-1 flex flex-col items-center pt-4 px-3 text-center relative z-10">
-        <div className="w-[2cm] h-[2.2cm] bg-slate-100 rounded-md overflow-hidden border border-slate-300 mb-2 shadow-sm">
-          {staff.photo ? (
-            <img src={staff.photo} alt={staff.name} className="w-full h-full object-cover" />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center text-slate-300">
-              No Photo
-            </div>
-          )}
-        </div>
+	const nameFontSize = fitTextToWidth(displayName, toCardX(NAME_BOX.width), 22.79, ID_FONT_FAMILY);
+	const dobFontSize = fitTextToWidth(dob, toCardX(DOB_BOX.width), 18.0, ID_FONT_FAMILY); // Increased max font size for role
+	const fatherFontSize = fitTextToWidth(displayFather, toCardX(FATHER_BOX.width), 12.89, ID_FONT_FAMILY);
+	const phoneFontSize = fitTextToWidth(phone, toCardX(PHONE_BOX.width), 12.89, ID_FONT_FAMILY);
+	const addressFontSize = fitTextToWidth(displayAddress, toCardX(ADDRESS_BOX.width), 12.89, ID_FONT_FAMILY);
+	const regNoFontSize = fitTextToWidth(staffId.split("").join(" "), toCardX(REG_NO_BOX.width), 16.27, ID_FONT_FAMILY, 0.2);
+	const expiryFontSize = fitTextToWidth(expiryDate, toCardX(EXPIRY_BOX.width), 12.18, ID_FONT_FAMILY);
 
-        <h3 className="font-bold text-slate-900 text-[13px] leading-tight mb-1">{staff.name}</h3>
-        
-        <div className="bg-indigo-50 text-indigo-700 border border-indigo-100 rounded text-[9px] font-bold px-2 py-0.5 mb-2 uppercase tracking-wide">
-          {ROLE_LABELS[staff.role] || "Staff"}
-        </div>
+	const TEXT: React.CSSProperties = {
+		position: "absolute",
+		fontFamily: ID_FONT_FAMILY,
+		fontWeight: 700,
+		display: "flex",
+		alignItems: "center",
+		whiteSpace: "nowrap",
+		...CARD_TEXT_EFFECT,
+	};
 
-        <div className="w-full space-y-1 text-left mt-1 pl-1">
-          <div className="text-[9px] flex gap-1">
-            <span className="text-slate-500 font-semibold w-12 shrink-0">Staff ID:</span>
-            <span className="font-bold text-slate-800">{staff.staffId || "—"}</span>
-          </div>
-          <div className="text-[9px] flex gap-1 items-start">
-            <span className="text-slate-500 font-semibold w-12 shrink-0">Mobile:</span>
-            <span className="text-slate-800 font-medium">{staff.phone}</span>
-          </div>
-          {staff.role === "teacher" && staff.subject && (
-            <div className="text-[9px] flex gap-1 items-start">
-              <span className="text-slate-500 font-semibold w-12 shrink-0">Subject:</span>
-              <span className="text-slate-800 font-medium truncate">{staff.subject}</span>
-            </div>
-          )}
-        </div>
-      </div>
+	const CENTER_TEXT: React.CSSProperties = {
+		...TEXT,
+		justifyContent: "center",
+		textAlign: "center",
+	};
 
-      {/* Footer */}
-      <div className="bg-slate-50 border-t border-slate-200 p-2 text-center relative z-10 mt-auto">
-        <p className="text-[7px] text-slate-500 font-medium leading-tight">
-          {schoolAddress}
-        </p>
-      </div>
-      
-      {/* Background Watermark/Pattern (optional) */}
-      <div className="absolute inset-0 opacity-[0.02] pointer-events-none z-0 overflow-hidden flex items-center justify-center">
-        <Briefcase className="w-32 h-32" />
-      </div>
-    </div>
-  );
-};
+	return (
+		<div
+			className="id-card-front"
+			style={{
+				position: "relative",
+				width: `${CARD_WIDTH}px`,
+				height: `${CARD_HEIGHT}px`,
+				borderRadius: "10px",
+				overflow: "hidden",
+				boxShadow: "0 4px 16px rgba(0,0,0,0.22)",
+				flexShrink: 0,
+				backgroundColor: "#ffffff"
+			}}
+		>
+			<img
+				src={FRONT_TEMPLATE}
+				alt=""
+				crossOrigin="anonymous"
+				style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "fill", display: "block", userSelect: "none" }}
+				draggable={false}
+			/>
+
+			{/* Photo - Circle */}
+			<div style={{ position: "absolute", top: scaleToCardY(PHOTO_BOX.y), left: scaleToCardX(PHOTO_BOX.x), width: scaleToCardX(PHOTO_BOX.width), height: scaleToCardY(PHOTO_BOX.height), overflow: "hidden", borderRadius: "50%", backgroundColor: "white" }}>
+				{photoUrl && (
+					<img src={photoUrl} alt="Staff" crossOrigin="anonymous" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+				)}
+			</div>
+
+			{/* Name */}
+			<div style={{ ...CENTER_TEXT, top: scaleToCardY(NAME_BOX.y), left: scaleToCardX(NAME_BOX.x), width: scaleToCardX(NAME_BOX.width), height: scaleToCardY(NAME_BOX.height), fontSize: `${nameFontSize}pt`, color: "#f39016" }}>
+				{displayName}
+			</div>
+
+			{/* DOB (role/designation for staff) */}
+			<div style={{ ...CENTER_TEXT, top: scaleToCardY(DOB_BOX.y), left: scaleToCardX(DOB_BOX.x), width: scaleToCardX(DOB_BOX.width), height: scaleToCardY(DOB_BOX.height), fontSize: `${dobFontSize}pt`, color: "#16a34a", fontWeight: "normal" }}>
+				{dob}
+			</div>
+
+			{/* Father's Name (or emergency contact) */}
+			<div style={{ ...CENTER_TEXT, top: scaleToCardY(FATHER_BOX.y), left: scaleToCardX(FATHER_BOX.x), width: scaleToCardX(FATHER_BOX.width), height: scaleToCardY(FATHER_BOX.height), fontSize: `${fatherFontSize}pt`, color: "black" }}>
+				{displayFather}
+			</div>
+
+			{/* Phone */}
+			<div style={{ ...CENTER_TEXT, top: scaleToCardY(PHONE_BOX.y), left: scaleToCardX(PHONE_BOX.x), width: scaleToCardX(PHONE_BOX.width), height: scaleToCardY(PHONE_BOX.height), fontSize: `${phoneFontSize}pt`, color: "black" }}>
+				{phone}
+			</div>
+
+			{/* Address */}
+			<div style={{ ...CENTER_TEXT, top: scaleToCardY(ADDRESS_BOX.y), left: scaleToCardX(ADDRESS_BOX.x), width: scaleToCardX(ADDRESS_BOX.width), height: scaleToCardY(ADDRESS_BOX.height), fontSize: `${addressFontSize}pt`, color: "black" }}>
+				{displayAddress}
+			</div>
+
+			{/* Staff ID (same position as Reg No) */}
+			{staffId && (
+				<div style={{ ...TEXT, justifyContent: "flex-start", top: scaleToCardY(REG_NO_BOX.y), left: scaleToCardX(REG_NO_BOX.x), width: scaleToCardX(REG_NO_BOX.width), height: scaleToCardY(REG_NO_BOX.height), fontSize: `${regNoFontSize}pt`, color: "white", letterSpacing: "0.2em", textShadow: "none", mixBlendMode: "normal" }}>
+					{staffId.split("").join(" ")}
+				</div>
+			)}
+
+			{/* Barcode */}
+			{staffId && (
+				<div style={{ position: "absolute", top: scaleToCardY(BARCODE_BOX.y), left: scaleToCardX(BARCODE_BOX.x), width: scaleToCardX(BARCODE_BOX.width), height: scaleToCardY(BARCODE_BOX.height), display: "flex", justifyContent: "center", alignItems: "center" }}>
+					<Barcode value={staffId} format="CODE128" displayValue={false} background="transparent" width={2.2} height={45} margin={0} />
+				</div>
+			)}
+
+			{/* Expiry Date */}
+			<div style={{ ...TEXT, justifyContent: "flex-start", top: scaleToCardY(EXPIRY_BOX.y), left: scaleToCardX(EXPIRY_BOX.x), width: scaleToCardX(EXPIRY_BOX.width), height: scaleToCardY(EXPIRY_BOX.height), fontSize: `${expiryFontSize}pt`, color: "black" }}>
+				{expiryDate}
+			</div>
+		</div>
+	);
+}

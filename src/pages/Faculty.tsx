@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { Check, ChevronsUpDown } from "lucide-react";
 
 const ROLE_LABELS: Record<StaffRole, string> = {
+  principal: "Principal",
   teacher: "Teacher",
   driver: "Driver",
   support: "Support Staff",
@@ -46,6 +47,7 @@ const Faculty = ({ role: activeRole }: { role?: StaffRole }) => {
     return () => u1();
   }, []);
 
+  const principals = staff.filter((s) => s.role === "principal");
   const teachers = staff.filter((s) => s.role === "teacher");
   const support  = staff.filter((s) => s.role === "support");
 
@@ -71,7 +73,7 @@ const Faculty = ({ role: activeRole }: { role?: StaffRole }) => {
   const statCards = [
     { label: "Teachers",      value: teachers.length, icon: GraduationCap, iconBg: "bg-pink-100",    iconColor: "text-pink-600" },
     { label: "Support Staff", value: support.length,  icon: HeartHandshake,iconBg: "bg-violet-100",  iconColor: "text-violet-600" },
-    { label: "Total Faculty", value: teachers.length + support.length,    icon: Users,         iconBg: "bg-emerald-100", iconColor: "text-emerald-600" },
+    { label: "Total Faculty", value: principals.length + teachers.length + support.length,    icon: Users,         iconBg: "bg-emerald-100", iconColor: "text-emerald-600" },
   ];
 
   const sections: {
@@ -83,6 +85,7 @@ const Faculty = ({ role: activeRole }: { role?: StaffRole }) => {
     bg: string;
     members: StaffMember[];
   }[] = [
+    { role: "principal", title: "Principal", desc: "School Principal and Head of Institution", icon: Users, color: "text-blue-500", bg: "bg-blue-50", members: principals },
     { role: "teacher", title: "Teachers",              desc: "Subject teachers and class teachers", icon: GraduationCap,  color: "text-pink-500",   bg: "bg-pink-50",   members: teachers },
     { role: "support", title: "Support Staff (Aunty)", desc: "Ayahs, helpers and support staff",    icon: HeartHandshake, color: "text-violet-500", bg: "bg-violet-50", members: support  },
   ];
@@ -127,6 +130,7 @@ const Faculty = ({ role: activeRole }: { role?: StaffRole }) => {
                 {sec.title}
               </CardTitle>
               <p className="text-xs text-muted-foreground mt-0.5">
+                {sec.role === "principal" && "School Principal and Head of Institution"}
                 {sec.role === "teacher" && "Subject teachers and class teachers"}
                 {sec.role === "driver"  && "School bus and van drivers"}
                 {sec.role === "support" && "Ayahs, helpers and support staff"}
