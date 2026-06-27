@@ -287,7 +287,7 @@ function RouteStopsLayer({
           icon={createStopIcon(stop.name, false)}
           zIndexOffset={100}
         >
-          <Tooltip direction="top" offset={[0, -8]} className="font-medium text-xs py-1 px-2">
+          <Tooltip permanent direction="right" offset={[10, 0]} className="bg-white/90 text-slate-800 font-bold text-[10px] py-0.5 px-1.5 border-0 shadow-sm rounded">
             {stop.name}
           </Tooltip>
         </Marker>
