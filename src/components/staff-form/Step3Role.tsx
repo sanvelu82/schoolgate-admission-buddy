@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { subscribeBuses, subscribeStops, subscribeBusStopAssignments, type Bus as BusType, type BusStop, type BusStopAssignment } from "@/lib/transportService";
+import { subscribeBuses, subscribeStops, subscribeBusStopAssignments, subscribeRoutes, type Bus as BusType, type BusStop, type BusStopAssignment, type Route } from "@/lib/transportService";
 import { Bus, BookOpen } from "lucide-react";
 import { CLASS_OPTIONS } from "@/lib/admissionTypes";
 
@@ -10,12 +10,14 @@ export const Step3Role = ({ data, updateData }: { data: any, updateData: (d: any
   const [buses, setBuses] = useState<BusType[]>([]);
   const [stops, setStops] = useState<BusStop[]>([]);
   const [assignments, setAssignments] = useState<BusStopAssignment[]>([]);
+  const [routes, setRoutes] = useState<Route[]>([]);
 
   useEffect(() => {
     const unsub1 = subscribeBuses(setBuses);
     const unsub2 = subscribeStops(setStops);
     const unsub3 = subscribeBusStopAssignments(setAssignments);
-    return () => { unsub1(); unsub2(); unsub3(); };
+    const unsub4 = subscribeRoutes(setRoutes);
+    return () => { unsub1(); unsub2(); unsub3(); unsub4(); };
   }, []);
 
   const handleClassToggle = (cls: string) => {
@@ -97,35 +99,55 @@ export const Step3Role = ({ data, updateData }: { data: any, updateData: (d: any
               </div>
 
               {data.needsTransport && (
-                <div className="space-y-2 max-w-sm mt-3 pl-6">
-                  <Label>Assign Boarding Stop</Label>
-                  <Select 
-                    value={data.stopId && data.assignedBusId ? `${data.stopId}::${data.assignedBusId}` : ""} 
-                    onValueChange={(val) => {
-                      const [stopId, busId] = val.split("::");
-                      const busNumber = buses.find(b => b.id === busId)?.busNumber || "";
-                      updateData({ 
-                        stopId: stopId, 
-                        assignedBusId: busId, 
-                        assignedBusNumber: busNumber 
-                      });
-                    }}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Select a stop" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {assignments.map(a => {
-                        const stop = stops.find(s => s.id === a.stopId);
-                        if (!stop) return null;
-                        return (
-                          <SelectItem key={a.id} value={`${a.stopId}::${a.busId}`}>
-                            {stop.name} (Bus {a.busNumber})
-                          </SelectItem>
-                        );
-                      })}
-                    </SelectContent>
-                  </Select>
+                <div className="space-y-4 max-w-sm mt-3 pl-6">
+                  <div className="space-y-2">
+                    <Label>Assign Bus</Label>
+                    <Select
+                      value={data.assignedBusId || ""}
+                      onValueChange={(busId) => {
+                        const busNumber = buses.find((b) => b.id === busId)?.busNumber || "";
+                        updateData({ assignedBusId: busId, assignedBusNumber: busNumber, stopId: "" });
+                      }}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select a bus" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {buses.map((b) => (
+                          <SelectItem key={b.id} value={b.id!}>{b.busNumber}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {data.assignedBusId && (
+                    <div className="space-y-2">
+                      <Label>Assign Boarding Stop</Label>
+                      <Select 
+                        value={data.stopId || ""} 
+                        onValueChange={(stopId) => updateData({ stopId })}
+                      >
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select a stop" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {(() => {
+                            const filtered = stops.filter((s) => 
+                              assignments.some((a) => a.stopId === s.id && a.busId === data.assignedBusId) ||
+                              routes.some((r) => r.busId === data.assignedBusId && r.stopIds.includes(s.id!)) ||
+                              s.busId === data.assignedBusId
+                            );
+                            if (filtered.length === 0) {
+                              return <SelectItem value="__none__" disabled>No stops configured</SelectItem>;
+                            }
+                            return filtered.map((s) => (
+                              <SelectItem key={s.id} value={s.id!}>{s.name}</SelectItem>
+                            ));
+                          })()}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

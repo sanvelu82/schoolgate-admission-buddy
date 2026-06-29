@@ -1,6 +1,6 @@
 import {
   collection, doc, updateDoc, deleteDoc,
-  query, orderBy, serverTimestamp, onSnapshot, type Unsubscribe, setDoc, getDocs, where
+  query, orderBy, serverTimestamp, onSnapshot, type Unsubscribe, setDoc, getDocs, where, getDoc, writeBatch
 } from "firebase/firestore";
 import { db } from "./firebase";
 import { uploadToCloudinary, getHighWaterMark, updateHighWaterMark } from "./firestoreService";
@@ -52,19 +52,28 @@ export async function addStaff(member: Omit<StaffMember, "id" | "staffId" | "pin
   else if (member.role === "transport_admin") prefix = "SVVT";
   else if (member.role === "driver") prefix = "SVVD";
 
+  const counterRef = doc(db, "counters", "staff_counters");
+  const counterDoc = await getDoc(counterRef);
+  let savedMax = 0;
+  if (counterDoc.exists()) {
+    savedMax = counterDoc.data()[prefix] || 0;
+  }
+
   const q = query(collection(db, STAFF), where("staffId", ">=", prefix), where("staffId", "<", prefix + "\uf8ff"));
   const snapshot = await getDocs(q);
-  let maxNum = 0;
+  let currentMax = 0;
   snapshot.docs.forEach((d) => {
     const id = d.data().staffId as string;
     if (id && id.startsWith(prefix)) {
       const num = parseInt(id.replace(prefix, ""), 10);
-      if (!isNaN(num) && num > maxNum) maxNum = num;
+      if (!isNaN(num) && num > currentMax) currentMax = num;
     }
   });
   
-  const nextNum = maxNum + 1;
+  const nextNum = Math.max(savedMax, currentMax) + 1;
   const staffId = `${prefix}${nextNum.toString().padStart(2, "0")}`;
+
+  await setDoc(counterRef, { [prefix]: nextNum }, { merge: true });
   
   let pin = "123456";
   if (normalizedPhone.length >= 6) {
@@ -118,4 +127,80 @@ export function subscribeStaff(callback: (members: StaffMember[]) => void, onErr
       if (onError) onError(error);
     },
   );
+}
+
+export interface StaffAttendanceRecord {
+  id?: string;
+  staffId: string;
+  name: string;
+  role: string;
+  timestamp: any;
+  type: "check-in" | "check-out";
+}
+
+const ATTENDANCE = "staff_attendance";
+
+export async function logStaffAttendance(staff: StaffMember, type: "check-in" | "check-out"): Promise<void> {
+  const docRef = doc(collection(db, ATTENDANCE));
+  await setDoc(docRef, {
+    staffId: staff.staffId || staff.id,
+    name: staff.name,
+    role: staff.role,
+    type,
+    timestamp: serverTimestamp(),
+  });
+}
+
+export async function getTodayStaffAttendance(): Promise<StaffAttendanceRecord[]> {
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+
+  const q = query(
+    collection(db, ATTENDANCE),
+    where("timestamp", ">=", startOfToday),
+    orderBy("timestamp", "desc")
+  );
+
+  const snapshot = await getDocs(q);
+  return snapshot.docs.map(d => ({
+    id: d.id,
+    ...(d.data() as Omit<StaffAttendanceRecord, "id">)
+  }));
+}
+
+export async function deleteOldAttendanceRecords(): Promise<void> {
+  const cutoffDate = new Date();
+  cutoffDate.setDate(cutoffDate.getDate() - 60);
+
+  try {
+    const q = query(
+      collection(db, ATTENDANCE),
+      where("timestamp", "<", cutoffDate)
+    );
+    
+    const snapshot = await getDocs(q);
+    if (snapshot.empty) return;
+
+    // Delete in batches of 500 (Firestore limit)
+    let batch = writeBatch(db);
+    let count = 0;
+    
+    for (const docSnap of snapshot.docs) {
+      batch.delete(docSnap.ref);
+      count++;
+      
+      if (count === 500) {
+        await batch.commit();
+        batch = writeBatch(db);
+        count = 0;
+      }
+    }
+    
+    if (count > 0) {
+      await batch.commit();
+    }
+    console.log(`Deleted ${snapshot.docs.length} old attendance records.`);
+  } catch (error) {
+    console.error("Failed to delete old attendance records:", error);
+  }
 }

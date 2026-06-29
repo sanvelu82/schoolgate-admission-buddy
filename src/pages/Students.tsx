@@ -86,14 +86,21 @@ const Students = () => {
   const [assignments, setAssignments] = useState<BusStopAssignment[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [sortKey, setSortKey] = useState<SortKey | null>(null);
-  const [sortDir, setSortDir] = useState<SortDir>(null);
+  const [filterClass, setFilterClass] = useState("all");
+  const [filterStopId, setFilterStopId] = useState("all");
+  const [filterBusNumber, setFilterBusNumber] = useState("all");
+  const [sortKey, setSortKey] = useState<SortKey | null>("class");
+  const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [page, setPage] = useState(1);
   const [editingStudent, setEditingStudent] = useState<FirestoreStudent | null>(null);
   const [editDraft, setEditDraft] = useState<StudentFormData | null>(null);
   const [additionalFeesText, setAdditionalFeesText] = useState("[]");
   const [savingEdit, setSavingEdit] = useState(false);
   const [printingStudent, setPrintingStudent] = useState<FirestoreStudent | null>(null);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [selectedExportColumns, setSelectedExportColumns] = useState<string[]>([
+    "regNo", "admNo", "name", "gender", "dob", "class", "section", "father", "fatherMobile", "mother", "motherMobile", "bloodGroup", "stop", "busNumber", "rte", "address"
+  ]);
 
   useEffect(() => {
     const unsubscribe = subscribeStudents((data) => {
@@ -125,8 +132,10 @@ const Students = () => {
   };
 
   const getBusNumber = (stopId: string, fallbackVanNumber?: string) => {
+    if (fallbackVanNumber) return fallbackVanNumber;
+
     const stop = stops.find(s => s.id === stopId);
-    if (!stop) return fallbackVanNumber || "—";
+    if (!stop) return "—";
     
     // First, check bus_stop_assignments
     const assignment = assignments.find(a => a.stopId === stopId);
@@ -136,7 +145,7 @@ const Students = () => {
     }
 
     // Fallback to legacy stop.busId
-    return buses.find(b => b.id === stop.busId)?.busNumber || stop.busNumber || fallbackVanNumber || "—";
+    return buses.find(b => b.id === stop.busId)?.busNumber || stop.busNumber || "—";
   };
 
   const handleSort = (key: SortKey) => {
@@ -147,6 +156,15 @@ const Students = () => {
 
   const filtered = useMemo(() => {
     let list = [...students];
+    if (filterClass !== "all") {
+      list = list.filter(s => s.class === filterClass);
+    }
+    if (filterStopId !== "all") {
+      list = list.filter(s => s.stopId === filterStopId);
+    }
+    if (filterBusNumber !== "all") {
+      list = list.filter(s => getBusNumber(s.stopId, s.busNumber) === filterBusNumber);
+    }
     if (search) {
       const q = search.toLowerCase();
       list = list.filter(s =>
@@ -162,12 +180,24 @@ const Students = () => {
       list.sort((a, b) => {
         const av = String(a[sortKey] ?? "");
         const bv = String(b[sortKey] ?? "");
+        
+        if (sortKey === "class") {
+          const ai = CLASS_OPTIONS.indexOf(av);
+          const bi = CLASS_OPTIONS.indexOf(bv);
+          const aIndex = ai === -1 ? 999 : ai;
+          const bIndex = bi === -1 ? 999 : bi;
+          const cmp = aIndex - bIndex;
+          if (cmp !== 0) return sortDir === "asc" ? cmp : -cmp;
+          // Fallback if same class
+          return sortDir === "asc" ? av.localeCompare(bv) : bv.localeCompare(av);
+        }
+
         const cmp = av.localeCompare(bv);
         return sortDir === "asc" ? cmp : -cmp;
       });
     }
     return list;
-  }, [search, sortKey, sortDir, students, stops, buses, assignments]);
+  }, [search, filterClass, filterStopId, filterBusNumber, sortKey, sortDir, students, stops, buses, assignments]);
 
   const openEditDialog = (student: FirestoreStudent) => {
     const draft = buildEditDraft(student);
@@ -276,44 +306,45 @@ const Students = () => {
     }
   };
 
+  const EXPORT_COLUMNS = [
+    { id: "regNo", label: "Registration No", get: (s: FirestoreStudent) => s.registrationNumber || "" },
+    { id: "admNo", label: "Admission No", get: (s: FirestoreStudent) => s.admissionNumber || "" },
+    { id: "name", label: "Student Name", get: (s: FirestoreStudent) => s.studentFullName || "" },
+    { id: "gender", label: "Gender", get: (s: FirestoreStudent) => s.gender || "" },
+    { id: "dob", label: "Date of Birth", get: (s: FirestoreStudent) => s.dateOfBirth || "" },
+    { id: "class", label: "Class", get: (s: FirestoreStudent) => s.classApplyingFor || "" },
+    { id: "section", label: "Section", get: (s: FirestoreStudent) => s.section || "" },
+    { id: "father", label: "Father Name", get: (s: FirestoreStudent) => s.fatherName || "" },
+    { id: "fatherMobile", label: "Father Mobile", get: (s: FirestoreStudent) => s.fatherMobile || "" },
+    { id: "mother", label: "Mother Name", get: (s: FirestoreStudent) => s.motherName || "" },
+    { id: "motherMobile", label: "Mother Mobile", get: (s: FirestoreStudent) => s.motherMobile || "" },
+    { id: "aadhaar", label: "Aadhaar", get: (s: FirestoreStudent) => s.aadhaarNumber || "" },
+    { id: "bloodGroup", label: "Blood Group", get: (s: FirestoreStudent) => s.bloodGroup || "" },
+    { id: "religion", label: "Religion", get: (s: FirestoreStudent) => s.religion || "" },
+    { id: "community", label: "Community", get: (s: FirestoreStudent) => s.community || "" },
+    { id: "caste", label: "Caste", get: (s: FirestoreStudent) => s.caste || "" },
+    { id: "stop", label: "Boarding Stop", get: (s: FirestoreStudent) => getStopName(s.stopId) },
+    { id: "busNumber", label: "Bus Number", get: (s: FirestoreStudent) => getBusNumber(s.stopId, s.vanNumber) },
+    { id: "rte", label: "RTE Applied", get: (s: FirestoreStudent) => s.rteApplied || "" },
+    { id: "address", label: "Address", get: (s: FirestoreStudent) => [s.addressLine1, s.addressLine2, s.city, s.state, s.pincode].filter(Boolean).join(", ") },
+  ];
+
   const handleExportCSV = () => {
     if (filtered.length === 0) {
       toast.error("No students to export");
       return;
     }
+    setExportModalOpen(true);
+  };
 
-    const headers = [
-      "Registration No",
-      "Admission No",
-      "Student Name",
-      "Gender",
-      "Date of Birth",
-      "Class",
-      "Section",
-      "Father Name",
-      "Father Mobile",
-      "RTE Applied",
-      "Bus Number"
-    ];
-
+  const executeExport = () => {
+    const cols = EXPORT_COLUMNS.filter(c => selectedExportColumns.includes(c.id));
+    const headers = cols.map(c => c.label);
     const csvRows = [headers.join(",")];
     
     filtered.forEach((row) => {
       const s = row.record;
-      const values = [
-        s.registrationNumber || "",
-        s.admissionNumber || "",
-        s.studentFullName || "",
-        s.gender || "",
-        s.dateOfBirth || "",
-        s.classApplyingFor || "",
-        s.section || "",
-        s.fatherName || "",
-        s.fatherMobile || "",
-        s.rteApplied || "",
-        getBusNumber(s.stopId, s.vanNumber)
-      ].map(val => `"${String(val).replace(/"/g, '""')}"`);
-      
+      const values = cols.map(c => `"${String(c.get(s)).replace(/"/g, '""')}"`);
       csvRows.push(values.join(","));
     });
 
@@ -328,6 +359,7 @@ const Students = () => {
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
     toast.success("Student list exported successfully");
+    setExportModalOpen(false);
   };
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
@@ -368,9 +400,6 @@ const Students = () => {
           <Button variant="outline" size="sm" className="gap-2 text-slate-500 border-slate-200" onClick={handleExportCSV}>
             <Download className="h-4 w-4" /> Export CSV
           </Button>
-          <Button variant="outline" size="sm" className="gap-2 text-slate-500 border-slate-200">
-            <Filter className="h-4 w-4" /> Filter
-          </Button>
           <Button
             size="sm"
             className="gap-2 bg-blue-600 hover:bg-blue-700 text-white"
@@ -381,15 +410,53 @@ const Students = () => {
         </div>
       </div>
 
-      {/* ── Search bar ── */}
-      <div className="relative max-w-sm">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-        <Input
-          placeholder="Search by name, reg no, class…"
-          value={search}
-          onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-          className="pl-9 border-slate-200 bg-white text-sm"
-        />
+      {/* ── Search and Filter ── */}
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative w-full max-w-[200px] sm:max-w-sm">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+          <Input
+            placeholder="Search by name, reg no…"
+            value={search}
+            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+            className="pl-9 border-slate-200 bg-white text-sm"
+          />
+        </div>
+        <Select value={filterClass} onValueChange={(val) => { setFilterClass(val); setPage(1); }}>
+          <SelectTrigger className="w-[140px] bg-white border-slate-200">
+            <Filter className="w-4 h-4 mr-2 text-slate-500 shrink-0" />
+            <SelectValue placeholder="All Classes" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Classes</SelectItem>
+            {CLASS_OPTIONS.map((c) => (
+              <SelectItem key={c} value={c}>{c}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select value={filterStopId} onValueChange={(val) => { setFilterStopId(val); setPage(1); }}>
+          <SelectTrigger className="w-[140px] bg-white border-slate-200">
+            <Filter className="w-4 h-4 mr-2 text-slate-500 shrink-0" />
+            <SelectValue placeholder="All Stops" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Stops</SelectItem>
+            {stops.map((s) => (
+              <SelectItem key={s.id} value={s.id!}>{s.name}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select value={filterBusNumber} onValueChange={(val) => { setFilterBusNumber(val); setPage(1); }}>
+          <SelectTrigger className="w-[140px] bg-white border-slate-200">
+            <Filter className="w-4 h-4 mr-2 text-slate-500 shrink-0" />
+            <SelectValue placeholder="All Buses" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Buses</SelectItem>
+            {buses.map((b) => (
+              <SelectItem key={b.id} value={b.busNumber}>{b.busNumber}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
 
       {/* ── Table ── */}
@@ -624,11 +691,58 @@ const Students = () => {
 
       {printingStudent && (
         <PrintIdCardModal
-          isOpen={!!printingStudent}
-          onClose={() => setPrintingStudent(null)}
-          student={printingStudent}
-        />
+        isOpen={!!printingStudent}
+        onClose={() => setPrintingStudent(null)}
+        student={printingStudent!}
+        getStopName={getStopName}
+        getBusNumber={getBusNumber}
+      />
       )}
+
+      <Dialog open={exportModalOpen} onOpenChange={setExportModalOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Export CSV</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 max-h-[60vh] overflow-y-auto pr-2 mt-2">
+            <p className="text-sm text-slate-500">Select the columns to include in the export:</p>
+            <div className="flex flex-col gap-2">
+              <label className="flex items-center gap-2 cursor-pointer pb-3 border-b">
+                <input
+                  type="checkbox"
+                  checked={selectedExportColumns.length === EXPORT_COLUMNS.length}
+                  onChange={(e) => {
+                    if (e.target.checked) setSelectedExportColumns(EXPORT_COLUMNS.map(c => c.id));
+                    else setSelectedExportColumns([]);
+                  }}
+                  className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-600 w-4 h-4"
+                />
+                <span className="font-semibold text-sm">Select All</span>
+              </label>
+              {EXPORT_COLUMNS.map(col => (
+                <label key={col.id} className="flex items-center gap-2 cursor-pointer py-1 hover:bg-slate-50 rounded px-1 -mx-1">
+                  <input
+                    type="checkbox"
+                    checked={selectedExportColumns.includes(col.id)}
+                    onChange={(e) => {
+                      if (e.target.checked) setSelectedExportColumns([...selectedExportColumns, col.id]);
+                      else setSelectedExportColumns(selectedExportColumns.filter(id => id !== col.id));
+                    }}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-600 w-4 h-4"
+                  />
+                  <span className="text-sm">{col.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+          <DialogFooter className="mt-4 border-t pt-4">
+            <Button variant="outline" onClick={() => setExportModalOpen(false)}>Cancel</Button>
+            <Button onClick={executeExport} disabled={selectedExportColumns.length === 0} className="bg-emerald-600 hover:bg-emerald-700 text-white">
+              Export {filtered.length} rows
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

@@ -3,7 +3,7 @@ import { StudentFormData } from "@/lib/admissionTypes";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { FormField } from "./FormField";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { subscribeBuses, subscribeStops, type Bus, type BusStop } from "@/lib/transportService";
+import { subscribeBuses, subscribeStops, type Bus, type BusStop, subscribeBusStopAssignments, type BusStopAssignment, subscribeRoutes, type Route } from "@/lib/transportService";
 import { Badge } from "@/components/ui/badge";
 import { Bus, Check, ChevronsUpDown, IndianRupee, MapPin } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -19,19 +19,68 @@ interface Props {
 export const Step7Transport = ({ data, onChange }: Props) => {
   const [stops, setStops] = useState<BusStop[]>([]);
   const [buses, setBuses] = useState<Bus[]>([]);
+  const [assignments, setAssignments] = useState<BusStopAssignment[]>([]);
+  const [routes, setRoutes] = useState<Route[]>([]);
   const [stopPickerOpen, setStopPickerOpen] = useState(false);
+  const [selectedBusId, setSelectedBusId] = useState<string>("");
+
+  useEffect(() => {
+    if (data.stopId && stops.length > 0 && buses.length > 0 && !selectedBusId) {
+      // 1. Try to find the exact bus explicitly saved for this student
+      if (data.vanNumber) {
+        const savedBus = buses.find(b => b.busNumber === data.vanNumber);
+        if (savedBus) {
+          setSelectedBusId(savedBus.id!);
+          return;
+        }
+      }
+
+      // 2. Fall back to the first assignment for this stop
+      const assignment = assignments.find((a) => a.stopId === data.stopId);
+      if (assignment) {
+        setSelectedBusId(assignment.busId);
+      } else {
+        const route = routes.find((r) => r.stopIds.includes(data.stopId));
+        if (route) {
+          setSelectedBusId(route.busId);
+        } else {
+          const stop = stops.find((s) => s.id === data.stopId);
+          if (stop?.busId) setSelectedBusId(stop.busId);
+        }
+      }
+    }
+  }, [data.stopId, data.vanNumber, stops, buses, assignments, routes, selectedBusId]);
+
+  const filteredStops = selectedBusId 
+    ? stops.filter((s) => 
+        assignments.some((a) => a.stopId === s.id && a.busId === selectedBusId) || 
+        routes.some((r) => r.busId === selectedBusId && r.stopIds.includes(s.id!)) ||
+        s.busId === selectedBusId
+      ) 
+    : [];
 
   useEffect(() => {
     const unsubscribeStops = subscribeStops(setStops);
     const unsubscribeBuses = subscribeBuses(setBuses);
+    const unsubscribeAssignments = subscribeBusStopAssignments(setAssignments);
+    const unsubscribeRoutes = subscribeRoutes(setRoutes);
     return () => {
       unsubscribeStops();
       unsubscribeBuses();
+      unsubscribeAssignments();
+      unsubscribeRoutes();
     };
   }, []);
 
   const getBusNumber = (stop: BusStop) => {
-    return buses.find((b) => b.id === stop.busId)?.busNumber || stop.busNumber || "";
+    if (selectedBusId) {
+      const bus = buses.find((b) => b.id === selectedBusId);
+      if (bus) return bus.busNumber;
+    }
+    const assignment = assignments.find((a) => a.stopId === stop.id);
+    const route = routes.find((r) => r.stopIds.includes(stop.id!));
+    const busId = assignment ? assignment.busId : (route ? route.busId : stop.busId);
+    return buses.find((b) => b.id === busId)?.busNumber || stop.busNumber || "";
   };
 
   const handleStopSelect = (stopId: string) => {
@@ -110,60 +159,79 @@ export const Step7Transport = ({ data, onChange }: Props) => {
 
           {data.transportRequired === "Yes" && (
             <>
-              <FormField label="Select Bus Stop" required>
-                {stops.length === 0 ? (
-                  <p className="text-sm text-muted-foreground italic">
-                    No stops configured yet. Please add stops in Transport → Manage Stops.
-                  </p>
-                ) : (
-                  <Popover open={stopPickerOpen} onOpenChange={setStopPickerOpen}>
-                    <PopoverTrigger asChild>
-                      <Button
-                        variant="outline"
-                        role="combobox"
-                        aria-expanded={stopPickerOpen}
-                        className="w-full max-w-md justify-between"
-                      >
-                        {selectedStop ? stopLabel(selectedStop) : "Choose a stop..."}
-                        <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-[420px] p-0" align="start">
-                      <Command>
-                        <CommandInput placeholder="Search stop, bus, landmark..." />
-                        <CommandList>
-                          <CommandEmpty>No stop found.</CommandEmpty>
-                          <CommandGroup>
-                            <CommandItem
-                              value="none"
-                              onSelect={() => {
-                                handleStopSelect("__none__");
-                                setStopPickerOpen(false);
-                              }}
-                            >
-                              <Check className={cn("mr-2 h-4 w-4", !selectedStop ? "opacity-100" : "opacity-0")} />
-                              — Select a stop —
-                            </CommandItem>
-                            {stops.map((stop) => (
+              <FormField label="Select Bus" required>
+                <Select
+                  value={selectedBusId}
+                  onValueChange={(val) => {
+                    setSelectedBusId(val);
+                    if (data.stopId) handleStopSelect("__none__");
+                  }}
+                >
+                  <SelectTrigger className="w-full max-w-md"><SelectValue placeholder="Choose a bus..." /></SelectTrigger>
+                  <SelectContent>
+                    {buses.map((b) => (
+                      <SelectItem key={b.id} value={b.id!}>{b.busNumber}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </FormField>
+
+              {selectedBusId && (
+                <FormField label="Select Bus Stop" required>
+                  {filteredStops.length === 0 ? (
+                    <p className="text-sm text-muted-foreground italic">
+                      No stops configured for this bus.
+                    </p>
+                  ) : (
+                    <Popover open={stopPickerOpen} onOpenChange={setStopPickerOpen}>
+                      <PopoverTrigger asChild>
+                        <Button
+                          variant="outline"
+                          role="combobox"
+                          aria-expanded={stopPickerOpen}
+                          className="w-full max-w-md justify-between"
+                        >
+                          {selectedStop ? stopLabel(selectedStop) : "Choose a stop..."}
+                          <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                        </Button>
+                      </PopoverTrigger>
+                      <PopoverContent className="w-[420px] p-0" align="start">
+                        <Command>
+                          <CommandInput placeholder="Search stop, bus, landmark..." />
+                          <CommandList>
+                            <CommandEmpty>No stop found.</CommandEmpty>
+                            <CommandGroup>
                               <CommandItem
-                                key={stop.id}
-                                value={`${stop.name} ${stop.landmark || ""} ${getBusNumber(stop)} ${stop.busFee ?? 0}`}
+                                value="none"
                                 onSelect={() => {
-                                  handleStopSelect(stop.id!);
+                                  handleStopSelect("__none__");
                                   setStopPickerOpen(false);
                                 }}
                               >
-                                <Check className={cn("mr-2 h-4 w-4", data.stopId === stop.id ? "opacity-100" : "opacity-0")} />
-                                {stopLabel(stop)}
+                                <Check className={cn("mr-2 h-4 w-4", !selectedStop ? "opacity-100" : "opacity-0")} />
+                                — Select a stop —
                               </CommandItem>
-                            ))}
-                          </CommandGroup>
-                        </CommandList>
-                      </Command>
-                    </PopoverContent>
-                  </Popover>
-                )}
-              </FormField>
+                              {filteredStops.map((stop) => (
+                                <CommandItem
+                                  key={stop.id}
+                                  value={`${stop.name} ${stop.landmark || ""} ${getBusNumber(stop)} ${stop.busFee ?? 0}`}
+                                  onSelect={() => {
+                                    handleStopSelect(stop.id!);
+                                    setStopPickerOpen(false);
+                                  }}
+                                >
+                                  <Check className={cn("mr-2 h-4 w-4", data.stopId === stop.id ? "opacity-100" : "opacity-0")} />
+                                  {stopLabel(stop)}
+                                </CommandItem>
+                              ))}
+                            </CommandGroup>
+                          </CommandList>
+                        </Command>
+                      </PopoverContent>
+                    </Popover>
+                  )}
+                </FormField>
+              )}
 
               {selectedStop && (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 rounded-lg border bg-muted/30">

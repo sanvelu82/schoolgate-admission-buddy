@@ -378,12 +378,16 @@ export default function Pickup() {
     }, 150);
   };
 
-  const stopScanner = useCallback(() => {
+  const stopScanner = useCallback(async () => {
     if (html5QrCodeRef.current) {
-      if (html5QrCodeRef.current.isScanning) {
-        html5QrCodeRef.current.stop().catch(console.error);
+      try {
+        if (html5QrCodeRef.current.isScanning || html5QrCodeRef.current.getState?.() === 2) {
+          await html5QrCodeRef.current.stop();
+        }
+        try { html5QrCodeRef.current.clear(); } catch (e) {}
+      } catch (err) {
+        console.error("Failed to stop scanner", err);
       }
-      html5QrCodeRef.current.clear();
       html5QrCodeRef.current = null;
     }
     setScanStatus("idle");
@@ -391,9 +395,21 @@ export default function Pickup() {
 
   useEffect(() => {
     return () => {
-      stopScanner();
+      if (html5QrCodeRef.current) {
+        try {
+          if (html5QrCodeRef.current.isScanning || html5QrCodeRef.current.getState?.() === 2) {
+            html5QrCodeRef.current.stop().then(() => {
+              try { html5QrCodeRef.current?.clear(); } catch (e) {}
+            }).catch(console.error);
+          } else {
+            try { html5QrCodeRef.current.clear(); } catch (e) {}
+          }
+        } catch (err) {
+          console.error("Cleanup error", err);
+        }
+      }
     };
-  }, [stopScanner]);
+  }, []);
 
   const resetAll = () => {
     setScannedStudents([]);

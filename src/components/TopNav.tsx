@@ -1,6 +1,6 @@
 import {
   UserPlus, Users, IndianRupee, Bell, Bus, Boxes, PackagePlus, ScanLine, Send, GraduationCap, Car, HeartHandshake, LayoutDashboard, LogOut, Key, Settings,
-  Menu, Sparkles, ShieldCheck,
+  Menu, Sparkles, ShieldCheck, CheckCircle2
 } from "lucide-react";
 import { useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
@@ -40,7 +40,9 @@ const studentItems = [
 
 const facultyItems = [
   { title: "All Faculty", url: "/faculty", icon: Users, desc: "Overview of all staff members", color: "bg-gradient-to-br from-indigo-500 to-purple-500" },
-  { title: "Teachers", url: "/faculty/teachers", icon: GraduationCap, desc: "Manage teaching staff", color: "bg-gradient-to-br from-rose-500 to-pink-500" },
+  { title: "Attendance", url: "/faculty/attendance", icon: CheckCircle2, desc: "Scan staff ID for check-in/out", color: "bg-gradient-to-br from-emerald-500 to-teal-500" },
+  { title: "Report", url: "/faculty/report", icon: LayoutDashboard, desc: "Attendance summary & CSV export", color: "bg-gradient-to-br from-amber-500 to-orange-500" },
+  { title: "Teachers", url: "/faculty/teachers", icon: GraduationCap, desc: "Manage teaching staff", color: "bg-gradient-to-br from-pink-500 to-rose-500" },
   { title: "Support", url: "/faculty/staff", icon: HeartHandshake, desc: "Manage support staff", color: "bg-gradient-to-br from-violet-500 to-purple-500" },
 ];
 
@@ -335,6 +337,7 @@ export function TopNav() {
                 <MobileNavLink title="Students" url="/students" icon={Users} active={isStudentActive} />
                 <MobileNavLink title="Emergency Pickup" url="/pickup" icon={ShieldCheck} active={location.pathname === "/pickup"} />
                 <MobileNavLink title="Faculty" url="/faculty" icon={GraduationCap} active={isFacultyActive} />
+                <MobileNavLink title="Attendance" url="/faculty/attendance" icon={CheckCircle2} active={location.pathname === "/faculty/attendance"} />
                 <MobileNavLink title="Transport" url="/transport" icon={Bus} active={isTransportActive} />
                 <MobileNavLink title="Stock" url="/stock" icon={Boxes} active={isStockActive} />
                 <MobileNavLink title="Fees" url="/fees" icon={IndianRupee} active={location.pathname === "/fees"} />
