@@ -857,7 +857,32 @@ export async function updateStudent(id: string, data: Partial<StudentFormData>):
     updatedParentPhotos = true;
   }
 
-  await updateDoc(doc(db, STUDENTS_COLLECTION, id), updates);
+  if (reg !== id) {
+    // Document ID needs to change (Registration Number was updated)
+    const newDocRef = doc(db, STUDENTS_COLLECTION, reg);
+    const oldDocRef = doc(db, STUDENTS_COLLECTION, id);
+    
+    const [newSnap, oldSnap] = await Promise.all([
+      getDoc(newDocRef),
+      getDoc(oldDocRef)
+    ]);
+    
+    if (oldSnap.exists()) {
+      if (newSnap.exists()) {
+        throw new Error(`Cannot update: Another student already uses Registration Number ${reg}`);
+      }
+      // Migrate all data to new ID
+      const mergedData = { ...oldSnap.data(), ...updates };
+      await setDoc(newDocRef, mergedData);
+      await deleteDoc(oldDocRef);
+    } else {
+      // Old document was already deleted (stale UI state), just merge updates into the new ID
+      await setDoc(newDocRef, updates, { merge: true });
+    }
+  } else {
+    // ID hasn't changed, use setDoc with merge: true to prevent "No document to update" errors on stale UI
+    await setDoc(doc(db, STUDENTS_COLLECTION, id), updates, { merge: true });
+  }
 
   // If we uploaded new parent photos, ensure the parents collection is also updated with the new URLs
   // This ensures other students sharing this parent get the new cache-busted URL as well
