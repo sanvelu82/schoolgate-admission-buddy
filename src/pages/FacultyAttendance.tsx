@@ -170,9 +170,33 @@ export default function FacultyAttendance() {
       return;
     }
 
-    // Determine check-in vs check-out using the synchronously updated ref to prevent network race conditions
+    // Determine check-in vs check-out based on the last scan for this staff member
     const staffLogsToday = recentLogsRef.current.filter(log => log.staffId === member.staffId || log.staffId === member.id);
-    const type = staffLogsToday.length % 2 === 0 ? "check-in" : "check-out";
+    
+    let type: "check-in" | "check-out" = "check-in";
+    if (staffLogsToday.length > 0) {
+      const lastLog = staffLogsToday[0];
+      if (lastLog.type === "check-in") {
+        let lastTimeMs = Date.now();
+        if (lastLog.timestamp) {
+          lastTimeMs = typeof lastLog.timestamp.toMillis === 'function' 
+            ? lastLog.timestamp.toMillis() 
+            : new Date(lastLog.timestamp).getTime();
+        }
+        
+        const thirtyMinsMs = 30 * 60 * 1000;
+        if (Date.now() - lastTimeMs < thirtyMinsMs) {
+          // Less than 30 minutes since last check-in -> treat as check-in
+          type = "check-in";
+        } else {
+          // 30+ minutes passed -> treat as check-out
+          type = "check-out";
+        }
+      } else {
+        // Last was check-out -> next is check-in
+        type = "check-in";
+      }
+    }
     
     // Optimistically push to ref immediately so rapid subsequent scans see the updated length
     recentLogsRef.current = [
