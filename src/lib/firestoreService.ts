@@ -1020,7 +1020,7 @@ export async function getNextSerial(): Promise<number> {
 }
 
 
-export async function checkAadhaarExists(aadhaarNumber: string, excludeStudentId?: string): Promise<boolean> {
+export async function checkAadhaarExists(aadhaarNumber: string, excludeStudentIds?: string | string[]): Promise<string | false> {
   if (!aadhaarNumber || aadhaarNumber.length !== 12) return false;
   try {
     const q = query(
@@ -1030,11 +1030,12 @@ export async function checkAadhaarExists(aadhaarNumber: string, excludeStudentId
     const snap = await getDocs(q);
     if (snap.empty) return false;
     
-    if (excludeStudentId) {
-      // Return true if any doc matches and its ID is not the excluded ID
-      return snap.docs.some(doc => doc.id !== excludeStudentId);
+    if (excludeStudentIds) {
+      const excludes = Array.isArray(excludeStudentIds) ? excludeStudentIds : [excludeStudentIds];
+      const match = snap.docs.find(doc => !excludes.includes(doc.id));
+      return match ? match.id : false;
     }
-    return true;
+    return snap.docs[0].id;
   } catch (err) {
     console.error("Error checking Aadhaar existence", err);
     return false;

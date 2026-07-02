@@ -255,7 +255,8 @@ const Students = () => {
       }
 
       if (editDraft.aadhaarNumber?.length === 12) {
-        const existsId = await checkAadhaarExists(editDraft.aadhaarNumber, editingStudent.id);
+        const targetId = editDraft.registrationNumber || editDraft.admissionNumber || editingStudent.id;
+        const existsId = await checkAadhaarExists(editDraft.aadhaarNumber, [editingStudent.id, targetId]);
         if (existsId) {
           throw new Error(`Another student (ID: ${existsId}) is already admitted with Aadhaar Number ${editDraft.aadhaarNumber}`);
         }
