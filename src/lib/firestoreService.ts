@@ -628,20 +628,29 @@ export async function getNextRegistrationNumber(data: Pick<StudentFormData, "bat
 
   const batch = data.batch?.trim();
   const completion = twoDigitYear(data.completionYear);
-  const classApplyingFor = data.classApplyingFor?.trim();
 
-  if (!batch || !completion || !classApplyingFor) return "";
+  if (!batch || !completion) return "";
 
   const q = query(collection(db, STUDENTS_COLLECTION), where("batch", "==", batch));
   const snapshot = await getDocs(q);
 
-  const matchingCount = snapshot.docs.filter((docSnap) => {
-    const row = docSnap.data() as Partial<StudentFormData>;
-    return twoDigitYear(row.completionYear ?? "") === completion && row.classApplyingFor === classApplyingFor;
-  }).length;
+  const prefix = `${batch}${completion}`;
+  let maxSerial = 0;
 
-  const serial = leftPadSerial(matchingCount + 1);
-  return `${batch}${completion}${serial}`;
+  snapshot.docs.forEach((docSnap) => {
+    const row = docSnap.data() as Partial<StudentFormData>;
+    const regNo = String(row.registrationNumber ?? "").trim();
+    if (regNo.startsWith(prefix)) {
+      const serialStr = regNo.slice(prefix.length);
+      if (/^\d+$/.test(serialStr)) {
+        const serial = parseInt(serialStr, 10);
+        if (serial > maxSerial) maxSerial = serial;
+      }
+    }
+  });
+
+  const serial = leftPadSerial(maxSerial + 1);
+  return `${prefix}${serial}`;
 }
 
 export async function getStudentByAdmissionNumber(admissionNumber: string): Promise<StudentFormData | null> {

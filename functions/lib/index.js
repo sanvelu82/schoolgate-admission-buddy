@@ -36,15 +36,34 @@ export const getAdmissionMetaPublic = onCall({
     const studentsSnap = await firestore.collection(STUDENTS_COLLECTION).get();
     const admissionNumber = await peekNextAdmissionNumberServer();
     let registrationNumber = "";
-    if (batch && completionYear && classApplyingFor) {
+    if (batch && completionYear) {
         const completion = twoDigitYear(completionYear);
-        const matchingCount = studentsSnap.docs.filter((docSnap) => {
-            const row = docSnap.data();
-            return (twoDigitYear(String(row.completionYear ?? "")) === completion &&
-                String(row.classApplyingFor ?? "") === classApplyingFor &&
-                String(row.batch ?? "").trim() === batch);
-        }).length;
-        registrationNumber = `${batch}${completion}${leftPadSerial(matchingCount + 1)}`;
+        const prefix = `${batch}${completion}`;
+        registrationNumber = await firestore.runTransaction(async (t) => {
+            const counterRef = firestore.collection(COUNTERS_COLLECTION).doc(`REG_${prefix}`);
+            const counterDoc = await t.get(counterRef);
+            let maxSerial = Number(counterDoc.get("lastIssued") ?? 0);
+            if (maxSerial === 0) {
+                const q = firestore.collection(STUDENTS_COLLECTION)
+                    .where("registrationNumber", ">=", prefix)
+                    .where("registrationNumber", "<", prefix + "\uf8ff")
+                    .orderBy("registrationNumber", "desc")
+                    .limit(1);
+                const snap = await t.get(q);
+                if (!snap.empty) {
+                    const regNo = String(snap.docs[0].get("registrationNumber") ?? "").trim();
+                    if (regNo.startsWith(prefix)) {
+                        const serialStr = regNo.slice(prefix.length);
+                        if (/^\d+$/.test(serialStr)) {
+                            maxSerial = parseInt(serialStr, 10);
+                        }
+                    }
+                }
+            }
+            const nextSerial = maxSerial + 1;
+            t.set(counterRef, { lastIssued: nextSerial, updatedAt: new Date() }, { merge: true });
+            return `${prefix}${leftPadSerial(nextSerial)}`;
+        });
     }
     return {
         admissionNumber,
@@ -57,24 +76,36 @@ export const registerStudentPublic = onCall({
     const payload = (request.data ?? {});
     const student = (payload.student ?? {});
     const studentsSnap = await firestore.collection(STUDENTS_COLLECTION).get();
-    const requestedAdmissionNumber = String(student.admissionNumber ?? "").trim();
-    const admissionNumber = requestedAdmissionNumber || String(await issueNextAdmissionNumberServer());
-    if (requestedAdmissionNumber) {
-        await ensureAdmissionCounterAtLeastServer(requestedAdmissionNumber);
-    }
+    // Always issue a fresh admission number to prevent duplicate assignments/race conditions.
+    const admissionNumber = String(await issueNextAdmissionNumberServer());
     const batch = String(student.batch ?? "").trim();
     const completionYear = String(student.completionYear ?? "").trim();
     const classApplyingFor = String(student.classApplyingFor ?? "").trim();
     let registrationNumber = String(student.registrationNumber ?? "").trim();
-    if (!registrationNumber && batch && completionYear && classApplyingFor) {
+    if (batch && completionYear) {
         const completion = twoDigitYear(completionYear);
-        const matchingCount = studentsSnap.docs.filter((docSnap) => {
-            const row = docSnap.data();
-            return (twoDigitYear(String(row.completionYear ?? "")) === completion &&
-                String(row.classApplyingFor ?? "") === classApplyingFor &&
-                String(row.batch ?? "").trim() === batch);
-        }).length;
-        registrationNumber = `${batch}${completion}${leftPadSerial(matchingCount + 1)}`;
+        const prefix = `${batch}${completion}`;
+        const counterRef = firestore.collection(COUNTERS_COLLECTION).doc(`REG_${prefix}`);
+        const counterDoc = await counterRef.get();
+        let maxSerial = Number(counterDoc.get("lastIssued") ?? 0);
+        if (maxSerial === 0) {
+            const q = firestore.collection(STUDENTS_COLLECTION)
+                .where("registrationNumber", ">=", prefix)
+                .where("registrationNumber", "<", prefix + "\uf8ff")
+                .orderBy("registrationNumber", "desc")
+                .limit(1);
+            const snap = await q.get();
+            if (!snap.empty) {
+                const regNo = String(snap.docs[0].get("registrationNumber") ?? "").trim();
+                if (regNo.startsWith(prefix)) {
+                    const serialStr = regNo.slice(prefix.length);
+                    if (/^\d+$/.test(serialStr)) {
+                        maxSerial = parseInt(serialStr, 10);
+                    }
+                }
+            }
+        }
+        registrationNumber = `${prefix}${leftPadSerial(maxSerial + 1)}`;
     }
     const fatherMobile = normalizePhoneNumber(String(student.fatherMobile ?? ""));
     const existingParent = fatherMobile ? await lookupParentFromParentsCollectionWithRef(fatherMobile) : null;
