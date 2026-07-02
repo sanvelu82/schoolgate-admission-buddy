@@ -18,8 +18,9 @@ export const Step1StudentInfo = ({ data, onChange, editingStudentId }: Props & {
   useEffect(() => {
     if (data.aadhaarNumber && data.aadhaarNumber.length === 12) {
       setIsValidating(true);
-      checkAadhaarExists(data.aadhaarNumber, editingStudentId)
-        .then(exists => setDuplicateError(exists))
+      const targetId = data.registrationNumber || data.admissionNumber || editingStudentId;
+      checkAadhaarExists(data.aadhaarNumber, [editingStudentId, targetId])
+        .then(exists => setDuplicateError(!!exists))
         .catch(() => setDuplicateError(false))
         .finally(() => setIsValidating(false));
     } else {
