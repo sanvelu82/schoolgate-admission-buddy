@@ -39,6 +39,48 @@ export const getAdmissionMetaPublic = onCall({
     if (batch && completionYear) {
         const completion = twoDigitYear(completionYear);
         const prefix = `${batch}${completion}`;
+        const counterRef = firestore.collection(COUNTERS_COLLECTION).doc(`REG_${prefix}`);
+        const counterDoc = await counterRef.get();
+        let maxSerial = Number(counterDoc.get("lastIssued") ?? 0);
+        if (maxSerial === 0) {
+            const q = firestore.collection(STUDENTS_COLLECTION)
+                .where("registrationNumber", ">=", prefix)
+                .where("registrationNumber", "<", prefix + "\uf8ff")
+                .orderBy("registrationNumber", "desc")
+                .limit(1);
+            const snap = await q.get();
+            if (!snap.empty) {
+                const regNo = String(snap.docs[0].get("registrationNumber") ?? "").trim();
+                if (regNo.startsWith(prefix)) {
+                    const serialStr = regNo.slice(prefix.length);
+                    if (/^\d+$/.test(serialStr)) {
+                        maxSerial = parseInt(serialStr, 10);
+                    }
+                }
+            }
+        }
+        registrationNumber = `${prefix}${leftPadSerial(maxSerial + 1)}`;
+    }
+    return {
+        admissionNumber,
+        registrationNumber,
+    };
+});
+export const registerStudentPublic = onCall({
+    region: "asia-southeast1",
+}, async (request) => {
+    const payload = (request.data ?? {});
+    const student = (payload.student ?? {});
+    const studentsSnap = await firestore.collection(STUDENTS_COLLECTION).get();
+    // Always issue a fresh admission number to prevent duplicate assignments/race conditions.
+    const admissionNumber = String(await issueNextAdmissionNumberServer());
+    const batch = String(student.batch ?? "").trim();
+    const completionYear = String(student.completionYear ?? "").trim();
+    const classApplyingFor = String(student.classApplyingFor ?? "").trim();
+    let registrationNumber = String(student.registrationNumber ?? "").trim();
+    if (batch && completionYear) {
+        const completion = twoDigitYear(completionYear);
+        const prefix = `${batch}${completion}`;
         registrationNumber = await firestore.runTransaction(async (t) => {
             const counterRef = firestore.collection(COUNTERS_COLLECTION).doc(`REG_${prefix}`);
             const counterDoc = await t.get(counterRef);
@@ -64,48 +106,6 @@ export const getAdmissionMetaPublic = onCall({
             t.set(counterRef, { lastIssued: nextSerial, updatedAt: new Date() }, { merge: true });
             return `${prefix}${leftPadSerial(nextSerial)}`;
         });
-    }
-    return {
-        admissionNumber,
-        registrationNumber,
-    };
-});
-export const registerStudentPublic = onCall({
-    region: "asia-southeast1",
-}, async (request) => {
-    const payload = (request.data ?? {});
-    const student = (payload.student ?? {});
-    const studentsSnap = await firestore.collection(STUDENTS_COLLECTION).get();
-    // Always issue a fresh admission number to prevent duplicate assignments/race conditions.
-    const admissionNumber = String(await issueNextAdmissionNumberServer());
-    const batch = String(student.batch ?? "").trim();
-    const completionYear = String(student.completionYear ?? "").trim();
-    const classApplyingFor = String(student.classApplyingFor ?? "").trim();
-    let registrationNumber = String(student.registrationNumber ?? "").trim();
-    if (batch && completionYear) {
-        const completion = twoDigitYear(completionYear);
-        const prefix = `${batch}${completion}`;
-        const counterRef = firestore.collection(COUNTERS_COLLECTION).doc(`REG_${prefix}`);
-        const counterDoc = await counterRef.get();
-        let maxSerial = Number(counterDoc.get("lastIssued") ?? 0);
-        if (maxSerial === 0) {
-            const q = firestore.collection(STUDENTS_COLLECTION)
-                .where("registrationNumber", ">=", prefix)
-                .where("registrationNumber", "<", prefix + "\uf8ff")
-                .orderBy("registrationNumber", "desc")
-                .limit(1);
-            const snap = await q.get();
-            if (!snap.empty) {
-                const regNo = String(snap.docs[0].get("registrationNumber") ?? "").trim();
-                if (regNo.startsWith(prefix)) {
-                    const serialStr = regNo.slice(prefix.length);
-                    if (/^\d+$/.test(serialStr)) {
-                        maxSerial = parseInt(serialStr, 10);
-                    }
-                }
-            }
-        }
-        registrationNumber = `${prefix}${leftPadSerial(maxSerial + 1)}`;
     }
     const fatherMobile = normalizePhoneNumber(String(student.fatherMobile ?? ""));
     const existingParent = fatherMobile ? await lookupParentFromParentsCollectionWithRef(fatherMobile) : null;
@@ -1168,11 +1168,15 @@ async function peekNextAdmissionNumberServer() {
     return lastIssued + 1;
 }
 async function issueNextAdmissionNumberServer() {
+    await getLastIssuedAdmissionNumberServer();
     const counterRef = firestore.collection(COUNTERS_COLLECTION).doc(ADMISSION_COUNTER_DOC);
-    const lastIssued = await getLastIssuedAdmissionNumberServer();
-    const next = lastIssued + 1;
-    await counterRef.set({ lastIssued: next, updatedAt: new Date() }, { merge: true });
-    return next;
+    return await firestore.runTransaction(async (t) => {
+        const doc = await t.get(counterRef);
+        const current = Number(doc.get("lastIssued") ?? 699);
+        const next = current + 1;
+        t.set(counterRef, { lastIssued: next, updatedAt: new Date() }, { merge: true });
+        return next;
+    });
 }
 async function ensureAdmissionCounterAtLeastServer(value) {
     const parsed = parseAdmissionNumber(value);
