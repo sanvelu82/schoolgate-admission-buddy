@@ -59,7 +59,14 @@ export const getAdmissionMetaPublic = onCall({
                 }
             }
         }
-        registrationNumber = `${prefix}${leftPadSerial(maxSerial + 1)}`;
+        const availableGaps = counterDoc.get("availableGaps") ?? [];
+        if (availableGaps.length > 0) {
+            availableGaps.sort((a, b) => a - b);
+            registrationNumber = `${prefix}${leftPadSerial(availableGaps[0])}`;
+        }
+        else {
+            registrationNumber = `${prefix}${leftPadSerial(maxSerial + 1)}`;
+        }
     }
     return {
         admissionNumber,
@@ -101,6 +108,13 @@ export const registerStudentPublic = onCall({
                         }
                     }
                 }
+            }
+            const availableGaps = counterDoc.get("availableGaps") ?? [];
+            if (availableGaps.length > 0) {
+                availableGaps.sort((a, b) => a - b);
+                const nextSerial = availableGaps.shift();
+                t.set(counterRef, { availableGaps, updatedAt: new Date() }, { merge: true });
+                return `${prefix}${leftPadSerial(nextSerial)}`;
             }
             const nextSerial = maxSerial + 1;
             t.set(counterRef, { lastIssued: nextSerial, updatedAt: new Date() }, { merge: true });

@@ -110,7 +110,14 @@ export const getAdmissionMetaPublic = onCall(
            }
          }
       }
-      registrationNumber = `${prefix}${leftPadSerial(maxSerial + 1)}`;
+      
+      const availableGaps: number[] = counterDoc.get("availableGaps") ?? [];
+      if (availableGaps.length > 0) {
+        availableGaps.sort((a, b) => a - b);
+        registrationNumber = `${prefix}${leftPadSerial(availableGaps[0])}`;
+      } else {
+        registrationNumber = `${prefix}${leftPadSerial(maxSerial + 1)}`;
+      }
     }
 
     return {
@@ -161,6 +168,13 @@ export const registerStudentPublic = onCall(
                }
              }
            }
+        }
+        const availableGaps: number[] = counterDoc.get("availableGaps") ?? [];
+        if (availableGaps.length > 0) {
+          availableGaps.sort((a, b) => a - b);
+          const nextSerial = availableGaps.shift() as number;
+          t.set(counterRef, { availableGaps, updatedAt: new Date() }, { merge: true });
+          return `${prefix}${leftPadSerial(nextSerial)}`;
         }
         
         const nextSerial = maxSerial + 1;

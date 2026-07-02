@@ -635,6 +635,20 @@ export async function getNextRegistrationNumber(data: Pick<StudentFormData, "bat
   const snapshot = await getDocs(q);
 
   const prefix = `${batch}${completion}`;
+
+  try {
+    const counterDoc = await getDoc(doc(db, COUNTERS_COLLECTION, `REG_${prefix}`));
+    if (counterDoc.exists()) {
+      const availableGaps: number[] = counterDoc.data().availableGaps ?? [];
+      if (availableGaps.length > 0) {
+        availableGaps.sort((a, b) => a - b);
+        return `${prefix}${leftPadSerial(availableGaps[0])}`;
+      }
+    }
+  } catch (err) {
+    console.error("Failed to fetch available gaps:", err);
+  }
+
   let maxSerial = 0;
 
   snapshot.docs.forEach((docSnap) => {
