@@ -878,7 +878,15 @@ export async function updateStudent(id: string, data: Partial<StudentFormData>):
     
     if (oldSnap.exists()) {
       if (newSnap.exists()) {
-        throw new Error(`Cannot update: Another student already uses Registration Number ${reg}`);
+        const newData = newSnap.data() || {};
+        const oldData = oldSnap.data() || {};
+        const isSameStudent = 
+          (newData.admissionNumber && newData.admissionNumber === oldData.admissionNumber) ||
+          (newData.aadhaarNumber && newData.aadhaarNumber === oldData.aadhaarNumber);
+
+        if (!isSameStudent) {
+          throw new Error(`Cannot update: Another student (Admission No: ${newData.admissionNumber || 'Unknown'}) already uses Registration Number ${reg}`);
+        }
       }
       // Migrate all data to new ID
       const mergedData = { ...oldSnap.data(), ...updates };
