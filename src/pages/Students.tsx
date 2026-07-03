@@ -187,20 +187,20 @@ const Students = () => {
           const aIndex = ai === -1 ? 999 : ai;
           const bIndex = bi === -1 ? 999 : bi;
           const cmp = aIndex - bIndex;
-          if (cmp !== 0) return sortDir === asc ? cmp : -cmp;
+          if (cmp !== 0) return sortDir === "asc" ? cmp : -cmp;
           
           // Fallback if same class
-          const areg = String(a.reg ?? );
-          const breg = String(b.reg ?? );
+          const areg = String(a.reg ?? "");
+          const breg = String(b.reg ?? "");
           return areg.localeCompare(breg);
         }
 
         const cmp = av.localeCompare(bv);
-        if (cmp !== 0) return sortDir === asc ? cmp : -cmp;
+        if (cmp !== 0) return sortDir === "asc" ? cmp : -cmp;
         
         // Secondary sort by reg no asc
-        const areg = String(a.reg ?? );
-        const breg = String(b.reg ?? );
+        const areg = String(a.reg ?? "");
+        const breg = String(b.reg ?? "");
         return areg.localeCompare(breg);
 
       });
