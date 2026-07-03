@@ -181,7 +181,7 @@ const Students = () => {
         const av = String(a[sortKey] ?? "");
         const bv = String(b[sortKey] ?? "");
         
-        if (sortKey === class) {
+        if (sortKey === "class") {
           const ai = CLASS_OPTIONS.indexOf(av);
           const bi = CLASS_OPTIONS.indexOf(bv);
           const aIndex = ai === -1 ? 999 : ai;
