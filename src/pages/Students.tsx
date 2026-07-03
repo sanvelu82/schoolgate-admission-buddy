@@ -181,19 +181,28 @@ const Students = () => {
         const av = String(a[sortKey] ?? "");
         const bv = String(b[sortKey] ?? "");
         
-        if (sortKey === "class") {
+        if (sortKey === class) {
           const ai = CLASS_OPTIONS.indexOf(av);
           const bi = CLASS_OPTIONS.indexOf(bv);
           const aIndex = ai === -1 ? 999 : ai;
           const bIndex = bi === -1 ? 999 : bi;
           const cmp = aIndex - bIndex;
-          if (cmp !== 0) return sortDir === "asc" ? cmp : -cmp;
+          if (cmp !== 0) return sortDir === asc ? cmp : -cmp;
+          
           // Fallback if same class
-          return sortDir === "asc" ? av.localeCompare(bv) : bv.localeCompare(av);
+          const areg = String(a.reg ?? );
+          const breg = String(b.reg ?? );
+          return areg.localeCompare(breg);
         }
 
         const cmp = av.localeCompare(bv);
-        return sortDir === "asc" ? cmp : -cmp;
+        if (cmp !== 0) return sortDir === asc ? cmp : -cmp;
+        
+        // Secondary sort by reg no asc
+        const areg = String(a.reg ?? );
+        const breg = String(b.reg ?? );
+        return areg.localeCompare(breg);
+
       });
     }
     return list;
