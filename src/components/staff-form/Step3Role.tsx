@@ -82,6 +82,30 @@ export const Step3Role = ({ data, updateData }: { data: any, updateData: (d: any
                 ))}
               </div>
             </div>
+
+            <div className="space-y-2 pt-2">
+              <Label>Assigned Sections</Label>
+              <div className="flex flex-wrap gap-2 mt-2">
+                {['A', 'B', 'C', 'D', 'E', 'F', 'G'].map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => {
+                      const prev = data.sections || [];
+                      const updated = prev.includes(sec) ? prev.filter((s: string) => s !== sec) : [...prev, sec];
+                      updateData({ sections: updated });
+                    }}
+                    className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors border ${
+                      (data.sections || []).includes(sec) 
+                        ? "bg-indigo-100 border-indigo-200 text-indigo-700" 
+                        : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    {sec}
+                  </button>
+                ))}
+              </div>
+            </div>
             
             <div className="pt-4 mt-4 border-t border-slate-200/50">
               <div className="flex items-center gap-2">

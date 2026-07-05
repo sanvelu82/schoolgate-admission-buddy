@@ -3,6 +3,7 @@ import { initializeApp } from "firebase-admin/app";
 import { getDatabase } from "firebase-admin/database";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import { getMessaging } from "firebase-admin/messaging";
+import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { onValueWritten } from "firebase-functions/v2/database";
 import { onCall } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
@@ -1709,3 +1710,48 @@ export const cleanupOldPickups = onSchedule("every 24 hours", async (event: any)
   await batch.commit();
   console.log(`Successfully deleted ${count} old pickup records.`);
 });
+
+// Notify parent when a new exam mark is added
+export const notifyParentOnNewMark = onDocumentCreated("marks/{docId}", async (event) => {
+  const data = event.data?.data();
+  if (!data) return;
+
+  const { studentId, subject, title, score, maxScore } = data;
+  if (!studentId) return;
+
+  try {
+    const studentDoc = await firestore.collection("students").doc(studentId).get();
+    if (!studentDoc.exists) return;
+
+    const parentId = studentDoc.get("parentId");
+    if (!parentId) return;
+
+    // Use the document ID to find the parent
+    const parentDoc = await firestore.collection("parents").doc(parentId).get();
+    if (!parentDoc.exists) return;
+
+    const fcmTokens = parentDoc.get("fcmTokens") || [];
+    if (fcmTokens.length === 0) return;
+
+    const studentName = studentDoc.get("name") || "your child";
+    const notificationTitle = `New Exam Marks for ${studentName}`;
+    const notificationBody = `Score for ${subject} (${title}): ${score}/${maxScore}`;
+
+    await messaging.sendEachForMulticast({
+      tokens: fcmTokens,
+      notification: {
+        title: notificationTitle,
+        body: notificationBody,
+      },
+      data: {
+        type: "exam_mark",
+        studentId: studentId,
+      },
+    });
+    
+    console.log(`Notified parent ${parentId} of marks for ${studentId}`);
+  } catch (error) {
+    console.error("Error notifying parent for new mark:", error);
+  }
+});
+
