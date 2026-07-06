@@ -3,6 +3,7 @@ import { initializeApp } from "firebase-admin/app";
 import { getDatabase } from "firebase-admin/database";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import { getMessaging } from "firebase-admin/messaging";
+import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { onValueWritten } from "firebase-functions/v2/database";
 import { onCall } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
@@ -1389,4 +1390,101 @@ export const cleanupOldPickups = onSchedule("every 24 hours", async (event) => {
     });
     await batch.commit();
     console.log(`Successfully deleted ${count} old pickup records.`);
+});
+// Notify parent when a new exam mark is added
+export const notifyParentOnNewMark = onDocumentCreated("marks/{docId}", async (event) => {
+    const data = event.data?.data();
+    if (!data)
+        return;
+    const { studentId, subject, title, score, maxScore } = data;
+    if (!studentId)
+        return;
+    try {
+        const studentDoc = await firestore.collection("students").doc(studentId).get();
+        if (!studentDoc.exists)
+            return;
+        const parentId = studentDoc.get("parentId");
+        if (!parentId)
+            return;
+        // Use the document ID to find the parent
+        const parentDoc = await firestore.collection("parents").doc(parentId).get();
+        if (!parentDoc.exists)
+            return;
+        const fcmTokens = parentDoc.get("fcmTokens") || [];
+        if (fcmTokens.length === 0)
+            return;
+        const studentName = studentDoc.get("name") || "your child";
+        const notificationTitle = `New Exam Marks for ${studentName}`;
+        const notificationBody = `Score for ${subject} (${title}): ${score}/${maxScore}`;
+        await messaging.sendEachForMulticast({
+            tokens: fcmTokens,
+            notification: {
+                title: notificationTitle,
+                body: notificationBody,
+            },
+            data: {
+                type: "exam_mark",
+                studentId: studentId,
+            },
+        });
+        console.log(`Notified parent ${parentId} of marks for ${studentId}`);
+    }
+    catch (error) {
+        console.error("Error notifying parent for new mark:", error);
+    }
+});
+// Notify parents when new homework is posted
+export const notifyParentOnNewHomework = onDocumentCreated("homeworks/{docId}", async (event) => {
+    const data = event.data?.data();
+    if (!data)
+        return;
+    const { className, section, subject, title, description } = data;
+    if (!className || !section)
+        return;
+    try {
+        const studentsSnapshot = await firestore
+            .collection("students")
+            .where("classApplyingFor", "==", className)
+            // Use lowercase comparison for section to be safe
+            .get();
+        if (studentsSnapshot.empty)
+            return;
+        const parentIds = new Set();
+        studentsSnapshot.docs.forEach(doc => {
+            const studentSection = (doc.get("section") || "").toLowerCase().trim();
+            if (studentSection === section.toLowerCase().trim()) {
+                const parentId = doc.get("parentId");
+                if (parentId)
+                    parentIds.add(parentId);
+            }
+        });
+        if (parentIds.size === 0)
+            return;
+        const allTokens = [];
+        for (const parentId of Array.from(parentIds)) {
+            const parentDoc = await firestore.collection("parents").doc(parentId).get();
+            if (parentDoc.exists) {
+                const tokens = parentDoc.get("fcmTokens") || [];
+                allTokens.push(...tokens);
+            }
+        }
+        if (allTokens.length === 0)
+            return;
+        const notificationTitle = `New Homework: ${subject} (${title})`;
+        const notificationBody = description;
+        await messaging.sendEachForMulticast({
+            tokens: allTokens,
+            notification: {
+                title: notificationTitle,
+                body: notificationBody,
+            },
+            data: {
+                type: "homework",
+            },
+        });
+        console.log(`Notified ${allTokens.length} devices of new homework in ${className}-${section}`);
+    }
+    catch (error) {
+        console.error("Error notifying parents for new homework:", error);
+    }
 });

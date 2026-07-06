@@ -14,12 +14,14 @@ import {
   type FeeStructure, type StopFee, type FeeBill,
 } from "@/lib/feeService";
 import { fetchStops, type BusStop } from "@/lib/transportService";
+import { fetchStudents } from "@/lib/firestoreService";
 import { CLASS_OPTIONS, type StudentFormData } from "@/lib/admissionTypes";
 
 const FeeStructurePage = () => {
   const [stops, setStops] = useState<BusStop[]>([]);
   const [structures, setStructures] = useState<FeeStructure[]>([]);
   const [bills, setBills] = useState<FeeBill[]>([]);
+  const [allStudents, setAllStudents] = useState<(StudentFormData & { id: string })[]>([]);
   const [isFetchingData, setIsFetchingData] = useState(true);
 
   // Tab 3: Config State
@@ -50,9 +52,10 @@ const FeeStructurePage = () => {
   const [paymentNotes, setPaymentNotes] = useState("");
   const [submittingPayment, setSubmittingPayment] = useState(false);
 
-  // Load stops once on mount
+  // Load stops and students once on mount
   useEffect(() => {
     fetchStops().then(setStops).catch(() => {});
+    fetchStudents().then(setAllStudents).catch(() => {});
   }, []);
 
   // Subscribe to saved fee structures
@@ -610,6 +613,79 @@ const FeeStructurePage = () => {
               </Card>
             </div>
           )}
+
+          {foundStudent && (
+            <div className="mt-8">
+              <Card className="border-0 shadow-sm border-t-4 border-t-slate-800">
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base font-semibold flex items-center gap-2">
+                    <Printer className="h-4 w-4" /> Previous Receipts
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="p-0">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead className="bg-slate-50 border-y text-slate-500">
+                        <tr>
+                          <th className="text-left px-4 py-3 font-medium w-28">Bill No</th>
+                          <th className="text-left px-4 py-3 font-medium">Date</th>
+                          <th className="text-left px-4 py-3 font-medium">Mode</th>
+                          <th className="text-right px-4 py-3 font-medium">Paid (₹)</th>
+                          <th className="text-right px-4 py-3 font-medium">Bal (₹)</th>
+                          <th className="text-center px-4 py-3 font-medium w-16">Receipt</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(() => {
+                          const studentBills = bills
+                            .filter(b => b.regNo === foundStudent.registrationNumber || b.regNo === foundStudent.admissionNumber)
+                            .sort((a, b) => {
+                               const ta = a.createdAt?.seconds || 0;
+                               const tb = b.createdAt?.seconds || 0;
+                               return tb - ta;
+                            });
+                            
+                          if (studentBills.length === 0) {
+                            return <tr><td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">No previous payments found.</td></tr>;
+                          }
+
+                          // Compute dynamic running balance backward from the CURRENT live outstanding balance
+                          let runningBalance = (academicTotalDue + busTotalDue) - (academicPreviouslyPaid + busPreviouslyPaid);
+                          runningBalance = Math.max(0, runningBalance);
+
+                          return studentBills.map((bill, index) => {
+                            const { date } = formatBillDateTime(bill.createdAt);
+                            const billNumber = bill.billNumber ? `BL-${String(bill.billNumber).padStart(4, "0")}` : "N/A";
+                            const modeLabel = bill.paymentMode ? bill.paymentMode.charAt(0).toUpperCase() + bill.paymentMode.slice(1).replace("-", " ") : "N/A";
+                            const paidThisTime = Math.max(0, Number(bill.totalPaid || 0));
+                            
+                            const displayBalance = runningBalance;
+                            // Add this payment back for the next older bill in the iteration
+                            runningBalance += paidThisTime;
+
+                            return (
+                              <tr key={bill.id} className="border-b last:border-0 hover:bg-muted/20">
+                                <td className="px-4 py-3 font-semibold text-slate-900">{billNumber}</td>
+                                <td className="px-4 py-3">{date}</td>
+                                <td className="px-4 py-3"><span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">{modeLabel}</span></td>
+                                <td className="px-4 py-3 text-right font-medium text-emerald-700">₹{paidThisTime.toLocaleString("en-IN")}</td>
+                                <td className="px-4 py-3 text-right font-medium text-amber-700">₹{displayBalance.toLocaleString("en-IN")}</td>
+                                <td className="px-4 py-3 text-center">
+                                  <button type="button" onClick={() => handlePrintReceipt(bill)} className="inline-flex h-8 w-8 items-center justify-center rounded-md text-blue-600 transition-colors hover:bg-blue-100 hover:text-blue-800" title="Print Receipt">
+                                    <Printer className="h-4 w-4" />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          });
+                        })()}
+                      </tbody>
+                    </table>
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
+          )}
         </TabsContent>
 
 
@@ -698,29 +774,62 @@ const FeeStructurePage = () => {
                       ) : filteredBills.length === 0 ? (
                         <tr><td colSpan={9} className="px-4 py-10 text-center text-muted-foreground">No bills found for the selected interval.</td></tr>
                       ) : (
-                        filteredBills.map((bill) => {
-                          const { date } = formatBillDateTime(bill.createdAt);
-                          const billNumber = bill.billNumber ? `BL-${String(bill.billNumber).padStart(4, "0")}` : "N/A";
-                          const modeLabel = bill.paymentMode ? bill.paymentMode.charAt(0).toUpperCase() + bill.paymentMode.slice(1).replace("-", " ") : "N/A";
+                        (() => {
+                          return filteredBills.map((bill) => {
+                            const { date } = formatBillDateTime(bill.createdAt);
+                            const billNumber = bill.billNumber ? `BL-${String(bill.billNumber).padStart(4, "0")}` : "N/A";
+                            const modeLabel = bill.paymentMode ? bill.paymentMode.charAt(0).toUpperCase() + bill.paymentMode.slice(1).replace("-", " ") : "N/A";
+                            const paidThisTime = Math.max(0, Number(bill.totalPaid || 0));
+                            
+                            let displayBalance = Math.max(0, Number(bill.balanceAmount || 0)); // fallback
+                            
+                            const student = allStudents.find(s => s.registrationNumber === bill.regNo || s.admissionNumber === bill.regNo);
+                            if (student) {
+                               const baseBusFee = Number(student.vanFee || 0);
+                               const totalFinalFee = Number(student.finalFee || student.totalFee || 0);
+                               const baseAcademicFee = Math.max(0, totalFinalFee - baseBusFee);
+                               const currentTotalDue = baseAcademicFee + baseBusFee;
+                               
+                               const allTheirBills = bills.filter(b => b.regNo === bill.regNo).sort((a, b) => {
+                                  const ta = a.createdAt?.seconds || 0;
+                                  const tb = b.createdAt?.seconds || 0;
+                                  return tb - ta; // newest first
+                               });
+                               
+                               let totalPaidAllTime = 0;
+                               allTheirBills.forEach(b => totalPaidAllTime += Number(b.totalPaid || 0));
+                               
+                               let runningBalance = Math.max(0, currentTotalDue - totalPaidAllTime);
+                               
+                               for (let i = 0; i < allTheirBills.length; i++) {
+                                  const b = allTheirBills[i];
+                                  if (b.id === bill.id) {
+                                     displayBalance = runningBalance;
+                                     break;
+                                  }
+                                  runningBalance += Number(b.totalPaid || 0);
+                               }
+                            }
 
-                          return (
-                            <tr key={bill.id} className="border-b last:border-0 hover:bg-muted/20">
-                              <td className="px-4 py-2.5 font-semibold text-slate-900">{billNumber}</td>
-                              <td className="px-4 py-2.5 font-medium">{bill.studentName}</td>
-                              <td className="px-4 py-2.5 text-muted-foreground">{bill.regNo}</td>
-                              <td className="px-4 py-2.5">{bill.className}</td>
-                              <td className="px-4 py-2.5">{date}</td>
-                              <td className="px-4 py-2.5"><span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">{modeLabel}</span></td>
-                              <td className="px-4 py-2.5 text-right font-medium text-emerald-700">₹{Math.max(0, Number(bill.totalPaid || 0)).toLocaleString("en-IN")}</td>
-                              <td className="px-4 py-2.5 text-right font-medium text-amber-700">₹{Math.max(0, Number(bill.balanceAmount || 0)).toLocaleString("en-IN")}</td>
-                              <td className="px-4 py-2.5 text-center">
-                                <button type="button" onClick={() => handlePrintReceipt(bill)} className="inline-flex h-8 w-8 items-center justify-center rounded-md text-blue-600 transition-colors hover:bg-blue-100 hover:text-blue-800" title="Print Receipt">
-                                  <Printer className="h-4 w-4" />
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })
+                            return (
+                              <tr key={bill.id} className="border-b last:border-0 hover:bg-muted/20">
+                                <td className="px-4 py-2.5 font-semibold text-slate-900">{billNumber}</td>
+                                <td className="px-4 py-2.5 font-medium">{bill.studentName}</td>
+                                <td className="px-4 py-2.5 text-muted-foreground">{bill.regNo}</td>
+                                <td className="px-4 py-2.5">{bill.className}</td>
+                                <td className="px-4 py-2.5">{date}</td>
+                                <td className="px-4 py-2.5"><span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">{modeLabel}</span></td>
+                                <td className="px-4 py-2.5 text-right font-medium text-emerald-700">₹{paidThisTime.toLocaleString("en-IN")}</td>
+                                <td className="px-4 py-2.5 text-right font-medium text-amber-700">₹{displayBalance.toLocaleString("en-IN")}</td>
+                                <td className="px-4 py-2.5 text-center">
+                                  <button type="button" onClick={() => handlePrintReceipt(bill)} className="inline-flex h-8 w-8 items-center justify-center rounded-md text-blue-600 transition-colors hover:bg-blue-100 hover:text-blue-800" title="Print Receipt">
+                                    <Printer className="h-4 w-4" />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          });
+                        })()
                       )}
                     </tbody>
                   </table>

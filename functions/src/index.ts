@@ -1755,3 +1755,63 @@ export const notifyParentOnNewMark = onDocumentCreated("marks/{docId}", async (e
   }
 });
 
+// Notify parents when new homework is posted
+export const notifyParentOnNewHomework = onDocumentCreated("homeworks/{docId}", async (event) => {
+  const data = event.data?.data();
+  if (!data) return;
+
+  const { className, section, subject, title, description } = data;
+  if (!className || !section) return;
+
+  try {
+    const studentsSnapshot = await firestore
+      .collection("students")
+      .where("classApplyingFor", "==", className)
+      // Use lowercase comparison for section to be safe
+      .get();
+      
+    if (studentsSnapshot.empty) return;
+
+    const parentIds = new Set<string>();
+    studentsSnapshot.docs.forEach(doc => {
+      const studentSection = (doc.get("section") || "").toLowerCase().trim();
+      if (studentSection === section.toLowerCase().trim()) {
+        const parentId = doc.get("parentId");
+        if (parentId) parentIds.add(parentId);
+      }
+    });
+
+    if (parentIds.size === 0) return;
+
+    const allTokens: string[] = [];
+    for (const parentId of Array.from(parentIds)) {
+      const parentDoc = await firestore.collection("parents").doc(parentId).get();
+      if (parentDoc.exists) {
+        const tokens = parentDoc.get("fcmTokens") || [];
+        allTokens.push(...tokens);
+      }
+    }
+
+    if (allTokens.length === 0) return;
+
+    const notificationTitle = `New Homework: ${subject} (${title})`;
+    const notificationBody = description;
+
+    await messaging.sendEachForMulticast({
+      tokens: allTokens,
+      notification: {
+        title: notificationTitle,
+        body: notificationBody,
+      },
+      data: {
+        type: "homework",
+      },
+    });
+    
+    console.log(`Notified ${allTokens.length} devices of new homework in ${className}-${section}`);
+  } catch (error) {
+    console.error("Error notifying parents for new homework:", error);
+  }
+});
+
+
