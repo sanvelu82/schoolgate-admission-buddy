@@ -894,9 +894,19 @@ export async function updateStudent(id: string, data: Partial<StudentFormData>):
       if (newSnap.exists()) {
         const newData = newSnap.data() || {};
         const oldData = oldSnap.data() || {};
+        const oldAdm = oldData.admissionNumber ? String(oldData.admissionNumber).trim() : null;
+        const newAdm = newData.admissionNumber ? String(newData.admissionNumber).trim() : null;
+        const oldAadhaar = oldData.aadhaarNumber ? String(oldData.aadhaarNumber).trim() : null;
+        const newAadhaar = newData.aadhaarNumber ? String(newData.aadhaarNumber).trim() : null;
+        const oldPhone = oldData.fatherMobile ? String(oldData.fatherMobile).trim() : null;
+        const newPhone = newData.fatherMobile ? String(newData.fatherMobile).trim() : null;
+        const oldName = oldData.studentFullName ? String(oldData.studentFullName).trim().toLowerCase() : null;
+        const newName = newData.studentFullName ? String(newData.studentFullName).trim().toLowerCase() : null;
+
         const isSameStudent = 
-          (newData.admissionNumber && newData.admissionNumber === oldData.admissionNumber) ||
-          (newData.aadhaarNumber && newData.aadhaarNumber === oldData.aadhaarNumber);
+          (newAdm && oldAdm && newAdm === oldAdm) ||
+          (newAadhaar && oldAadhaar && newAadhaar === oldAadhaar) ||
+          (oldName && newName && oldName === newName && oldPhone && newPhone && oldPhone === newPhone);
 
         if (!isSameStudent) {
           throw new Error(`Cannot update: Another student (Admission No: ${newData.admissionNumber || 'Unknown'}) already uses Registration Number ${reg}`);

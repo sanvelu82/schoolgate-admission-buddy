@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { format, parseISO, startOfDay, endOfDay, differenceInMinutes } from "date-fns";
+import { format, parseISO, startOfDay, endOfDay, differenceInMinutes, parse } from "date-fns";
 import { collection, query, where, getDocs, orderBy } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { StaffAttendanceRecord, subscribeStaff, StaffMember } from "@/lib/facultyService";
@@ -7,7 +7,8 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Download, CalendarIcon, Users, Loader2, Clock } from "lucide-react";
+import { Download, CalendarIcon, Users, Loader2, Clock, AlertCircle } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
@@ -16,6 +17,7 @@ const ATTENDANCE = "staff_attendance";
 export default function FacultyReport() {
   const [fromDate, setFromDate] = useState<string>(format(new Date(), "yyyy-MM-dd"));
   const [toDate, setToDate] = useState<string>(format(new Date(), "yyyy-MM-dd"));
+  const [selectedStaffId, setSelectedStaffId] = useState<string>("all");
   const [loading, setLoading] = useState(false);
   const [logs, setLogs] = useState<StaffAttendanceRecord[]>([]);
   const [staffMap, setStaffMap] = useState<Record<string, StaffMember>>({});
@@ -31,6 +33,8 @@ export default function FacultyReport() {
     });
     return () => unsub();
   }, []);
+
+  const staffList = useMemo(() => Object.values(staffMap), [staffMap]);
 
   const loadReport = async () => {
     if (!fromDate || !toDate) {
@@ -80,7 +84,7 @@ export default function FacultyReport() {
       grouped[dateStr][log.staffId].push(log);
     });
 
-    const rows: { date: string, staffId: string, name: string, role: string, firstIn: string, lastOut: string, totalMinutes: number, inOutSessions: number }[] = [];
+    const rows: { date: string, staffId: string, name: string, role: string, firstIn: string, lastOut: string, totalMinutes: number, inOutSessions: number, isDelayed: boolean }[] = [];
 
     Object.keys(grouped).sort().reverse().forEach(date => {
       Object.keys(grouped[date]).forEach(staffId => {
@@ -110,6 +114,15 @@ export default function FacultyReport() {
           }
         }
 
+        let isDelayed = false;
+        if (firstIn) {
+          const checkInTime = parse(firstIn, "hh:mm a", new Date());
+          const cutoffTime = parse("09:05 AM", "hh:mm a", new Date());
+          if (checkInTime > cutoffTime) {
+            isDelayed = true;
+          }
+        }
+
         const name = staffMap[staffId]?.name || dailyLogs[0].name || staffId;
         const role = staffMap[staffId]?.role || dailyLogs[0].role || "";
 
@@ -121,13 +134,33 @@ export default function FacultyReport() {
           firstIn: firstIn || "-",
           lastOut: lastOut || "-",
           totalMinutes,
-          inOutSessions
+          inOutSessions,
+          isDelayed
         });
       });
     });
 
+    if (selectedStaffId !== "all") {
+      return rows.filter(r => r.staffId === selectedStaffId);
+    }
+
     return rows;
-  }, [logs, staffMap]);
+  }, [logs, staffMap, selectedStaffId]);
+
+  const individualStats = useMemo(() => {
+    if (selectedStaffId === "all" || reportData.length === 0) return null;
+    let daysPresent = 0;
+    let daysDelayed = 0;
+    let totalSessions = 0;
+
+    reportData.forEach(row => {
+      if (row.firstIn !== "-") daysPresent++;
+      if (row.isDelayed) daysDelayed++;
+      totalSessions += row.inOutSessions;
+    });
+
+    return { daysPresent, daysDelayed, totalSessions };
+  }, [reportData, selectedStaffId]);
 
   const formatHours = (minutes: number) => {
     if (minutes === 0) return "-";
@@ -142,7 +175,7 @@ export default function FacultyReport() {
       return;
     }
 
-    const headers = ["Date", "Staff ID", "Name", "Role", "First In", "Last Out", "Total Time", "Sessions"];
+    const headers = ["Date", "Staff ID", "Name", "Role", "First In", "Last Out", "Total Time", "Sessions", "Status"];
     const csvRows = [headers.join(",")];
 
     reportData.forEach(row => {
@@ -154,7 +187,8 @@ export default function FacultyReport() {
         row.firstIn,
         row.lastOut,
         formatHours(row.totalMinutes),
-        row.inOutSessions
+        row.inOutSessions,
+        row.isDelayed ? "Delayed" : "On Time"
       ];
       csvRows.push(csvRow.join(","));
     });
@@ -183,7 +217,23 @@ export default function FacultyReport() {
 
       <Card className="border-slate-200/60 shadow-sm rounded-2xl overflow-hidden bg-white/50 backdrop-blur-xl">
         <CardHeader className="bg-slate-50/50 border-b border-slate-100 pb-4">
-          <div className="flex flex-col sm:flex-row gap-4 items-end">
+          <div className="flex flex-col md:flex-row gap-4 items-end">
+            <div className="space-y-1.5 flex-1 min-w-[200px]">
+              <label className="text-sm font-semibold text-slate-700">Staff Member</label>
+              <Select value={selectedStaffId} onValueChange={setSelectedStaffId}>
+                <SelectTrigger className="w-full rounded-xl border-slate-200 bg-white">
+                  <SelectValue placeholder="All Staff" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Staff</SelectItem>
+                  {staffList.map(s => (
+                    <SelectItem key={s.id || s.staffId} value={s.staffId}>
+                      {s.name} ({s.staffId})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             <div className="space-y-1.5 flex-1">
               <label className="text-sm font-semibold text-slate-700">From Date</label>
               <div className="relative">
@@ -204,6 +254,25 @@ export default function FacultyReport() {
           </div>
         </CardHeader>
         
+        {individualStats && (
+          <div className="grid grid-cols-3 divide-x divide-slate-100 border-b border-slate-100 bg-white">
+            <div className="p-4 text-center">
+              <div className="text-sm font-medium text-slate-500 mb-1">Days Present</div>
+              <div className="text-2xl font-bold text-slate-900">{individualStats.daysPresent}</div>
+            </div>
+            <div className="p-4 text-center">
+              <div className="text-sm font-medium text-slate-500 mb-1">Days Delayed</div>
+              <div className={cn("text-2xl font-bold", individualStats.daysDelayed > 0 ? "text-rose-600" : "text-emerald-600")}>
+                {individualStats.daysDelayed}
+              </div>
+            </div>
+            <div className="p-4 text-center">
+              <div className="text-sm font-medium text-slate-500 mb-1">Total Sessions</div>
+              <div className="text-2xl font-bold text-indigo-600">{individualStats.totalSessions}</div>
+            </div>
+          </div>
+        )}
+
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="text-xs text-slate-500 uppercase bg-slate-50/50 border-b border-slate-100">
@@ -213,13 +282,14 @@ export default function FacultyReport() {
                 <th className="px-6 py-4 font-semibold text-center">First In</th>
                 <th className="px-6 py-4 font-semibold text-center">Last Out</th>
                 <th className="px-6 py-4 font-semibold text-center">Sessions</th>
+                <th className="px-6 py-4 font-semibold text-center">Status</th>
                 <th className="px-6 py-4 font-semibold text-right">Total Time</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-100 bg-white">
               {reportData.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center text-slate-400">
+                  <td colSpan={7} className="px-6 py-12 text-center text-slate-400">
                     {loading ? "Loading..." : "No attendance data found for this date range."}
                   </td>
                 </tr>
@@ -245,6 +315,20 @@ export default function FacultyReport() {
                     </td>
                     <td className="px-6 py-4 text-center text-slate-500">
                       {row.inOutSessions}
+                    </td>
+                    <td className="px-6 py-4 text-center">
+                      {row.isDelayed ? (
+                        <Badge variant="outline" className="bg-rose-50 text-rose-700 border-rose-200 gap-1.5 font-medium">
+                          <AlertCircle className="w-3 h-3" />
+                          Delayed
+                        </Badge>
+                      ) : row.firstIn !== "-" ? (
+                        <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 font-medium">
+                          On Time
+                        </Badge>
+                      ) : (
+                        <span className="text-slate-400">-</span>
+                      )}
                     </td>
                     <td className="px-6 py-4 text-right font-semibold text-indigo-700">
                       <div className="flex items-center justify-end gap-1.5">
