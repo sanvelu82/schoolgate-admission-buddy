@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "909807254330",
+    "project_id": "agenticai-recuitment",
+    "storage_bucket": "agenticai-recuitment.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:909807254330:android:8ca302f268c16288ccae03",
+        "android_client_info": {
+          "package_name": "com.sandeepv.svv_ecampus"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCEELHyQt3m2KtRz1dgP8kvGHaWFgWWI2c"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,0 +1,88 @@
+name: schoolgate_app
+description: "SVV - Parent tracking and driver management in one app with role-based login."
+publish_to: 'none'
+
+version: 1.0.1+5
+
+environment:
+  sdk: '>=3.1.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # Firebase
+  firebase_core: ^2.24.2
+  firebase_database: ^10.5.7
+  cloud_firestore: ^4.14.0
+  firebase_messaging: ^14.9.4
+  flutter_local_notifications: ^17.2.4
+
+  # Maps & Location
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
+  geolocator: ^9.0.2
+
+  # State Management
+  provider: ^6.1.5
+
+  # UI
+  flutter_svg: ^2.0.7
+  intl: ^0.19.0
+
+  # Networking
+  http: ^1.1.0
+
+  # Local Storage
+  shared_preferences: ^2.2.2
+  sqflite: ^2.3.0
+  mobile_scanner: ^5.2.3
+  path: ^1.8.3
+
+  # Utils
+  uuid: ^4.0.0
+  equatable: ^2.0.5
+  device_info_plus: ^10.1.2
+  video_player: ^2.8.6
+  flutter_tts: any
+  url_launcher: ^6.3.2
+  fl_chart: ^1.2.0
+  csv: ^8.0.0
+  path_provider: ^2.1.6
+  share_plus: ^10.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  flutter_lints: ^3.0.0
+  flutter_launcher_icons: ^0.14.4
+  change_app_package_name: ^1.5.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/nav_arrow.png
+    - assets/intro_video.mp4
+    - assets/logo.png
+    - assets/bus_intro.mp4
+    - assets/coin.png
+    - assets/home_icon.png
+    - assets/wallet_icon.png
+    - assets/cart_icon.png
+    - assets/history_icon.png
+    - assets/profile_icon.png
+    - assets/bus_track_icon.png
+    - assets/call_driver_icon.png
+    - assets/attendance_icon.png
+    - assets/bus_right.png
+    - assets/recenter_icon.png
+    - assets/bus_front.png
+    - assets/bus_left.png
+    - assets/school_icon.png
+    - assets/home_mark_icon.png
+    - assets/profile_placeholder.png
+flutter_icons:
+  android: true
+  ios: true
+  image_path: "assets/app_icon.png"

@@ -1,0 +1,464 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:geolocator/geolocator.dart';
+import '../services/firebase_service.dart';
+import '../services/connectivity_service.dart';
+import '../services/local_storage_service.dart';
+import 'driver_qr_attendance_page.dart';
+
+class DriverStudentsPage extends StatefulWidget {
+  final String? busId;
+  final Position? lastPosition;
+  final bool isAdmin;
+  final VoidCallback? onExport;
+
+  const DriverStudentsPage({
+    Key? key,
+    required this.busId,
+    this.lastPosition,
+    this.isAdmin = false,
+    this.onExport,
+  }) : super(key: key);
+
+  @override
+  State<DriverStudentsPage> createState() => _DriverStudentsPageState();
+}
+
+class _DriverStudentsPageState extends State<DriverStudentsPage> {
+  bool _isLoading = true;
+  String _tripType = 'morning'; // 'morning' or 'evening'
+  List<Map<String, dynamic>> _busStudents = [];
+  Set<String> _morningScans = {};
+  Set<String> _eveningScans = {};
+  Set<String> _permittedScans = {}; // For non-bus students
+  Map<String, List<Map<String, dynamic>>> _studentsByStop = {};
+
+  // Track connectivity for offline sync
+  StreamSubscription<bool>? _connectivitySub;
+  bool _isOnline = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _tripType = DateTime.now().hour < 12 ? 'morning' : 'evening';
+    _fetchData();
+    
+    // Start connectivity monitoring
+    final connectivity = ConnectivityService();
+    connectivity.startMonitoring(onReconnect: () {
+      if (mounted) {
+        context.read<FirebaseService>().syncOfflineScans();
+        _fetchData(); // Refresh data after sync
+      }
+    });
+    _connectivitySub = connectivity.onlineStream.listen((online) {
+      if (mounted) setState(() => _isOnline = online);
+    });
+  }
+
+  @override
+  void dispose() {
+    _connectivitySub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(DriverStudentsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.busId != widget.busId) {
+      _fetchData();
+    }
+  }
+
+  Future<void> _fetchData() async {
+    if (widget.busId == null || widget.busId!.trim().isEmpty) {
+      setState(() => _isLoading = false);
+      return;
+    }
+
+    setState(() => _isLoading = true);
+    try {
+      final firebase = context.read<FirebaseService>();
+      
+      // Fetch students for this bus
+      final students = await firebase.getStudentsForBus(widget.busId!);
+      
+      // Group by stop
+      final grouped = <String, List<Map<String, dynamic>>>{};
+      for (final s in students) {
+        final stop = s['pickupLocation']?.toString().trim() ?? 'Unknown Stop';
+        grouped.putIfAbsent(stop, () => []).add(s);
+      }
+      
+      // Sort students in each stop by name
+      for (final list in grouped.values) {
+        list.sort((a, b) => (a['studentFullName']?.toString() ?? '')
+            .compareTo(b['studentFullName']?.toString() ?? ''));
+      }
+
+      // Fetch today's scans
+      final morningScansList = await firebase.getTodayAttendanceForBus(widget.busId!, 'morning');
+      final eveningScansList = await firebase.getTodayAttendanceForBus(widget.busId!, 'evening');
+      
+      final mScans = <String>{};
+      final pScans = <String>{};
+      for (final scan in morningScansList) {
+        final sid = scan['studentId']?.toString();
+        if (sid != null && sid.isNotEmpty) mScans.add(sid);
+        if (scan['isPermittedGuest'] == true) {
+           pScans.add(sid ?? '');
+        }
+      }
+      
+      final eScans = <String>{};
+      for (final scan in eveningScansList) {
+        final sid = scan['studentId']?.toString();
+        if (sid != null && sid.isNotEmpty) eScans.add(sid);
+        if (scan['isPermittedGuest'] == true) {
+           pScans.add(sid ?? '');
+        }
+      }
+      
+      // Start caching photos in background
+      _cacheStudentPhotos(students);
+
+      if (mounted) {
+        setState(() {
+          _busStudents = students;
+          _studentsByStop = grouped;
+          _morningScans = mScans;
+          _eveningScans = eScans;
+          _permittedScans = pScans;
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      debugPrint('Error fetching student data: $e');
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
+  }
+
+  Future<void> _cacheStudentPhotos(List<Map<String, dynamic>> students) async {
+    if (!mounted) return;
+    try {
+      final localStorage = LocalStorageService();
+      for (final s in students) {
+        final sid = s['docId']?.toString();
+        final photoUrl = s['photoUrl']?.toString();
+        if (sid == null || photoUrl == null || photoUrl.isEmpty) continue;
+        
+        // Check if already cached
+        final existing = await localStorage.getStudentPhoto(sid);
+        if (existing != null && existing.isNotEmpty) continue;
+        
+        // Download and cache
+        try {
+          final request = await HttpClient().getUrl(Uri.parse(photoUrl));
+          final response = await request.close();
+          if (response.statusCode == 200) {
+            final bytes = await consolidateHttpClientResponseBytes(response);
+            await localStorage.cacheStudentPhoto(studentId: sid, photoBytes: bytes);
+            if (mounted) setState(() {}); // Trigger rebuild to show photo
+          }
+        } catch (e) {
+          debugPrint('Failed to cache photo for $sid: $e');
+        }
+      }
+    } catch (e) {
+      debugPrint('Error in photo caching: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isLoading) {
+      return const Center(child: CircularProgressIndicator(color: Colors.pink));
+    }
+
+    if (widget.busId == null || widget.busId!.trim().isEmpty) {
+      return const Center(child: Text('No bus assigned.'));
+    }
+
+    final currentScans = _tripType == 'morning' ? _morningScans : _eveningScans;
+    int present = 0;
+    int absent = 0;
+    int missing = 0; // Present morning, absent evening
+
+    for (final s in _busStudents) {
+      final sid = s['docId']?.toString();
+      if (sid == null) continue;
+      
+      final isScannedNow = currentScans.contains(sid);
+      if (isScannedNow) {
+        present++;
+      } else {
+        if (_tripType == 'evening' && _morningScans.contains(sid)) {
+          missing++;
+        } else {
+          absent++;
+        }
+      }
+    }
+
+    return Column(
+      children: [
+        // Top Controls
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            boxShadow: [BoxShadow(color: Colors.grey.withOpacity(0.1), blurRadius: 4, offset: const Offset(0, 2))],
+          ),
+          child: Column(
+            children: [
+              // Online/Offline Indicator
+              if (!_isOnline)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.shade100,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.wifi_off_rounded, size: 16, color: Colors.orange.shade800),
+                      const SizedBox(width: 8),
+                      Text('Offline Mode (Scans will be saved)', style: TextStyle(color: Colors.orange.shade800, fontSize: 12, fontWeight: FontWeight.bold)),
+                    ],
+                  ),
+                ),
+
+              // Toggle
+              Container(
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade200,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => setState(() => _tripType = 'morning'),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          decoration: BoxDecoration(
+                            color: _tripType == 'morning' ? Colors.white : Colors.transparent,
+                            borderRadius: BorderRadius.circular(12),
+                            boxShadow: _tripType == 'morning' ? [const BoxShadow(color: Colors.black12, blurRadius: 4)] : [],
+                          ),
+                          child: Center(
+                            child: Text('Morning Trip', 
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold, 
+                                color: _tripType == 'morning' ? Colors.pink : Colors.grey.shade600
+                              )
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => setState(() => _tripType = 'evening'),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          decoration: BoxDecoration(
+                            color: _tripType == 'evening' ? Colors.white : Colors.transparent,
+                            borderRadius: BorderRadius.circular(12),
+                            boxShadow: _tripType == 'evening' ? [const BoxShadow(color: Colors.black12, blurRadius: 4)] : [],
+                          ),
+                          child: Center(
+                            child: Text('Evening Trip', 
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold, 
+                                color: _tripType == 'evening' ? Colors.purple : Colors.grey.shade600
+                              )
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              // Stats
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: [
+                  _buildStatColumn('Total', _busStudents.length.toString(), Colors.blue),
+                  _buildStatColumn('Present', present.toString(), Colors.green),
+                  _buildStatColumn('Absent', absent.toString(), Colors.grey),
+                  if (_tripType == 'evening')
+                    _buildStatColumn('Missing', missing.toString(), Colors.red),
+                ],
+              ),
+            ],
+          ),
+        ),
+
+        // FAB replacement - big scan button
+        if (!widget.isAdmin)
+          Padding(
+            padding: const EdgeInsets.all(16.0),
+          child: GestureDetector(
+            onTap: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => DriverQrAttendancePage(
+                    busId: widget.busId,
+                    lastPosition: widget.lastPosition,
+                    tripType: _tripType,
+                  ),
+                ),
+              );
+              // Refresh when returning
+              _fetchData();
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: _tripType == 'morning' 
+                      ? [Colors.pink.shade400, Colors.pink.shade600]
+                      : [Colors.purple.shade400, Colors.purple.shade600],
+                ),
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 8, offset: Offset(0, 4))],
+              ),
+              child: const Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.qr_code_scanner, color: Colors.white, size: 28),
+                  SizedBox(width: 12),
+                  Text('SCAN STUDENT', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold, letterSpacing: 1)),
+                ],
+              ),
+            ),
+          ),
+        ),
+
+        // List
+        Expanded(
+          child: _busStudents.isEmpty
+              ? const Center(child: Text('No students assigned to this bus.'))
+              : ListView.builder(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  itemCount: _studentsByStop.keys.length,
+                  itemBuilder: (context, index) {
+                    final stopName = _studentsByStop.keys.elementAt(index);
+                    final studentsInStop = _studentsByStop[stopName]!;
+                    
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // Stop Header
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.location_on, size: 18, color: Colors.pink),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  stopName,
+                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.black87),
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(color: Colors.grey.shade200, borderRadius: BorderRadius.circular(10)),
+                                child: Text('${studentsInStop.length}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                              )
+                            ],
+                          ),
+                        ),
+                        // Students in this stop
+                        ...studentsInStop.map((s) => _buildStudentCard(s)).toList(),
+                        const SizedBox(height: 12),
+                      ],
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStatColumn(String label, String value, Color color) {
+    return Column(
+      children: [
+        Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: color)),
+        Text(label, style: const TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.w600)),
+      ],
+    );
+  }
+
+  Widget _buildStudentCard(Map<String, dynamic> student) {
+    final sid = student['docId']?.toString();
+    final name = student['studentFullName']?.toString() ?? 'Unknown';
+    final reg = student['registrationNumber']?.toString() ?? 'N/A';
+    final cls = '${student['classApplyingFor'] ?? ''} ${student['section'] ?? ''}'.trim();
+    
+    final isScannedNow = sid != null && (_tripType == 'morning' ? _morningScans.contains(sid) : _eveningScans.contains(sid));
+    final wasScannedMorning = sid != null && _morningScans.contains(sid);
+    
+    // Determine card color
+    Color bgColor = Colors.white;
+    Color borderColor = Colors.transparent;
+    
+    if (isScannedNow) {
+      bgColor = Colors.green.shade50;
+      borderColor = Colors.green.shade300;
+    } else if (_tripType == 'evening' && wasScannedMorning) {
+      // Missing in evening!
+      bgColor = Colors.red.shade50;
+      borderColor = Colors.red.shade400;
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor, width: 1.5),
+        boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 2, offset: Offset(0, 1))],
+      ),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        leading: FutureBuilder<List<int>?>(
+          future: sid != null ? LocalStorageService().getStudentPhoto(sid) : Future.value(null),
+          builder: (context, snapshot) {
+            final hasPhoto = snapshot.hasData && snapshot.data != null;
+            return CircleAvatar(
+              backgroundColor: isScannedNow ? Colors.green.shade100 : (_tripType == 'evening' && wasScannedMorning ? Colors.red.shade100 : Colors.grey.shade200),
+              backgroundImage: hasPhoto ? MemoryImage(Uint8List.fromList(snapshot.data!)) : null,
+              child: hasPhoto ? null : Text(
+                name.isNotEmpty ? name[0].toUpperCase() : '?',
+                style: TextStyle(
+                  color: isScannedNow ? Colors.green.shade800 : (_tripType == 'evening' && wasScannedMorning ? Colors.red.shade800 : Colors.grey.shade700),
+                  fontWeight: FontWeight.bold
+                ),
+              ),
+            );
+          }
+        ),
+        title: Text(name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+        subtitle: Text('Reg: $reg • Class: $cls', style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
+        trailing: isScannedNow
+            ? const Icon(Icons.check_circle, color: Colors.green)
+            : (_tripType == 'evening' && wasScannedMorning)
+                ? const Icon(Icons.warning_rounded, color: Colors.red)
+                : const Icon(Icons.radio_button_unchecked, color: Colors.grey),
+      ),
+    );
+  }
+}

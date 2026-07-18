@@ -880,6 +880,19 @@ export async function updateStudent(id: string, data: Partial<StudentFormData>):
     updatedParentPhotos = true;
   }
 
+  // Recalculate parentId if fatherMobile or parentIdNumber is being updated
+  if (updates.fatherMobile !== undefined || updates.parentIdNumber !== undefined) {
+    const newFatherMobile = normalizePhoneNumber(readString(updates.fatherMobile) ?? null);
+    const newParentIdNumber = typeof updates.parentIdNumber === "string" ? updates.parentIdNumber.trim() : "";
+    
+    if (newFatherMobile) {
+      (updates as any).parentId = newFatherMobile;
+    } else if (newParentIdNumber) {
+      (updates as any).parentId = newParentIdNumber;
+    }
+  }
+
+
   if (reg !== id) {
     // Document ID needs to change (Registration Number was updated)
     const newDocRef = doc(db, STUDENTS_COLLECTION, reg);
@@ -914,6 +927,13 @@ export async function updateStudent(id: string, data: Partial<StudentFormData>):
       }
       // Migrate all data to new ID
       const mergedData = { ...oldSnap.data(), ...updates };
+      
+      if (!mergedData.parentId) {
+        mergedData.parentId = normalizePhoneNumber(mergedData.fatherMobile) || mergedData.parentIdNumber;
+      } else if (updates.fatherMobile !== undefined) {
+        mergedData.parentId = normalizePhoneNumber(updates.fatherMobile) || mergedData.parentIdNumber;
+      }
+
       await setDoc(newDocRef, mergedData);
       await deleteDoc(oldDocRef);
     } else {

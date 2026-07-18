@@ -34,7 +34,7 @@ type TrackViewMode = "all" | "split";
 type LiveBus = {
   bus: Bus;
   location: BusLocation;
-  route?: Route;
+  routes?: Route[];
   routeStops: Array<{ id: string; name: string; lat: number; lng: number; time?: string }>;
   driver?: { name: string; phone: string; photo?: string };
   nextStop?: { name: string; distanceKm: number; etaMin: number; index: number };
@@ -378,15 +378,23 @@ function SingleBusMapCard({ item }: { item: LiveBus }) {
       >
         <MapResizeHandler />
         <RouteMapTiles />
-        <RoutePolylineLayer route={item.route} />
+        {item.routes?.map(r => <RoutePolylineLayer key={r.id} route={r} />)}
         <RouteStopsLayer stops={item.routeStops} />
         <Marker position={center} icon={markerIcon} />
       </MapContainer>
       
-      <div className="absolute top-4 left-4 z-[1000]">
-        <Badge variant="secondary" className="bg-white/90 backdrop-blur shadow-sm text-slate-800 border-none px-3 py-1 text-xs font-bold">
-          {item.route?.routeName ?? "No route"}
-        </Badge>
+      <div className="absolute top-4 left-4 z-[1000] flex flex-col gap-2">
+        {item.routes && item.routes.length > 0 ? (
+          item.routes.map(r => (
+            <Badge key={r.id} variant="secondary" className="bg-white/90 backdrop-blur shadow-sm text-slate-800 border-none px-3 py-1 text-xs font-bold w-fit">
+              {r.routeName}
+            </Badge>
+          ))
+        ) : (
+          <Badge variant="secondary" className="bg-white/90 backdrop-blur shadow-sm text-slate-800 border-none px-3 py-1 text-xs font-bold w-fit">
+            No route
+          </Badge>
+        )}
       </div>
 
       <FloatingBusOverlay item={item} />
@@ -424,12 +432,14 @@ function AllBusesMap({ buses, isFullscreen }: { buses: LiveBus[]; isFullscreen: 
           <RouteMapTiles />
           <FitLiveBounds buses={buses} />
 
-          {buses.map((item) => (
-            <RoutePolylineLayer key={`route-${item.bus.id}-${item.route?.id ?? "none"}`} route={item.route} />
-          ))}
+          {buses.flatMap((item) => 
+            item.routes?.map((route) => (
+              <RoutePolylineLayer key={`route-${item.bus.id}-${route.id}`} route={route} />
+            )) ?? []
+          )}
 
           {buses.map((item) => (
-            <RouteStopsLayer key={`stops-${item.bus.id}-${item.route?.id ?? "none"}`} stops={item.routeStops} />
+            <RouteStopsLayer key={`stops-${item.bus.id}`} stops={item.routeStops} />
           ))}
 
           {buses.map((item) => (
@@ -526,28 +536,31 @@ export function LiveTracking({ staff = [] }: { staff?: StaffMember[] }) {
 
   const liveBuses = useMemo<LiveBus[]>(() => {
     const stopById = new Map<string, BusStop>(stops.filter((s) => s.id).map((s) => [s.id as string, s]));
-    const mapRouteStops = (route?: Route) => {
-      if (!route?.stopIds?.length) {
-        return [] as Array<{ id: string; name: string; lat: number; lng: number; time?: string }>;
-      }
+    const mapRouteStops = (busRoutes: Route[]) => {
+      const allStops: Array<{ id: string; name: string; lat: number; lng: number; time?: string }> = [];
+      const seenStopIds = new Set<string>();
 
-      return route.stopIds
-        .map((stopId) => {
+      for (const route of busRoutes) {
+        if (!route.stopIds?.length) continue;
+        
+        for (const stopId of route.stopIds) {
+          if (seenStopIds.has(stopId)) continue;
+          
           const stop = stopById.get(stopId);
-          if (!stop) {
-            return null;
-          }
+          if (!stop) continue;
 
           const time = route.tripType === "evening" ? stop.eveningTime : stop.morningTime;
-          return {
+          allStops.push({
             id: stop.id ?? stopId,
             name: stop.name,
             lat: stop.lat,
             lng: stop.lng,
             time: time || undefined,
-          };
-        })
-        .filter((stop): stop is { id: string; name: string; lat: number; lng: number; time?: string } => stop !== null);
+          });
+          seenStopIds.add(stopId);
+        }
+      }
+      return allStops;
     };
 
     const locationsByKey = new Map<string, BusLocation>();
@@ -588,8 +601,8 @@ export function LiveTracking({ staff = [] }: { staff?: StaffMember[] }) {
           .find((entry): entry is BusLocation => Boolean(entry));
 
         if (!location) return null;
-        const route = routes.find((r) => r.busId === bus.id);
-        const routeStops = mapRouteStops(route);
+        const busRoutes = routes.filter((r) => r.busId === bus.id);
+        const routeStops = mapRouteStops(busRoutes);
         
         let driver;
         const assignedStaff = staff.find(s => s.role === "driver" && s.assignedBusId === bus.id);
@@ -646,7 +659,7 @@ export function LiveTracking({ staff = [] }: { staff?: StaffMember[] }) {
           };
         }
 
-        return { bus, location, route, routeStops, driver, nextStop } as LiveBus;
+        return { bus, location, routes: busRoutes, routeStops, driver, nextStop } as LiveBus;
       })
       .filter((item): item is LiveBus => item !== null);
 
