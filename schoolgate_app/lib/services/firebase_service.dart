@@ -483,6 +483,12 @@ class FirebaseService {
       final byBusId = await routes.where('busId', isEqualTo: candidate).get();
       for (final routeDoc in byBusId.docs) {
         final routeData = routeDoc.data() as Map<String, dynamic>;
+        
+        final status = routeData['status']?.toString().toLowerCase();
+        final isActive = routeData['isActive'];
+        if (status != null && status != 'active') continue;
+        if (isActive != null && isActive == false) continue;
+
         try {
           await _localStorage.cacheRoute(
             routeId: routeDoc.id,
@@ -498,6 +504,12 @@ class FirebaseService {
       final byBusNumber = await routes.where('busNumber', isEqualTo: candidate).get();
       for (final routeDoc in byBusNumber.docs) {
         final routeData = routeDoc.data() as Map<String, dynamic>;
+
+        final status = routeData['status']?.toString().toLowerCase();
+        final isActive = routeData['isActive'];
+        if (status != null && status != 'active') continue;
+        if (isActive != null && isActive == false) continue;
+
         try {
           await _localStorage.cacheRoute(
             routeId: routeDoc.id,
@@ -971,6 +983,37 @@ class FirebaseService {
     return results;
   }
 
+  /// Get today's guest scans (where isPermittedGuest == true) across ALL buses
+  Future<List<Map<String, dynamic>>> getTodayGuestScans(String tripType) async {
+    final now = DateTime.now();
+
+    // Query only by isPermittedGuest to avoid composite index
+    final snapshot = await _firestore.collection('attendanceScans')
+        .where('isPermittedGuest', isEqualTo: true)
+        .get();
+
+    final List<Map<String, dynamic>> results = [];
+    for (final doc in snapshot.docs) {
+      final data = doc.data();
+      if (data['tripType']?.toString() != tripType) continue;
+      
+      final scannedAt = data['scannedAt'];
+      if (scannedAt is Timestamp) {
+        final dt = scannedAt.toDate();
+        if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+          results.add(data);
+        }
+      } else if (scannedAt is String) {
+        final dt = DateTime.tryParse(scannedAt);
+        if (dt != null && dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+          results.add(data);
+        }
+      }
+    }
+
+    return results;
+  }
+
   /// Sync offline scan queue to Firestore
   Future<void> syncOfflineScans() async {
     final unsynced = await _localStorage.getUnsyncedScans();
@@ -1041,6 +1084,8 @@ class FirebaseService {
             .firstMatch(trimmedPayload);
         if (fromPrefix != null) {
           studentId = fromPrefix.group(1);
+        } else if (assignmentId == null) {
+          studentId = trimmedPayload; // Fallback to raw string
         }
       }
     }
@@ -1065,6 +1110,7 @@ class FirebaseService {
       'tripType': tripType,
       'isPermittedGuest': isPermittedGuest,
       'scannedAt': FieldValue.serverTimestamp(),
+      'expiresAt': DateTime.now().add(const Duration(hours: 24)), // 24-hour TTL
     });
   }
 
@@ -1144,6 +1190,7 @@ class FirebaseService {
 
     for (final parentDoc in parentDocs) {
       await _firestore.collection(parentsCollection).doc(parentDoc.id).set({
+        'fcmToken': FieldValue.delete(),
         'fcmTokens': FieldValue.arrayRemove(<String>[normalizedToken]),
         'fcmTokenUpdatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));

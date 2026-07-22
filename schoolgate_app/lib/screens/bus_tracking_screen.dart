@@ -600,7 +600,7 @@ class _LiveBusMapState extends State<_LiveBusMap> {
     }
   }
 
-  Future<void> _loadCachedRoute(String routeId) async {
+  Future<void> _loadCachedRoute(String routeId, int routeIndex) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString('route_cache_$routeId');
@@ -641,7 +641,7 @@ class _LiveBusMapState extends State<_LiveBusMap> {
         }
       }
 
-      final polylines = _buildStyledPolylines(encodedPolyline);
+      final polylines = _buildStyledPolylines(encodedPolyline, routeIndex);
       if (!mounted) {
         return;
       }
@@ -900,14 +900,15 @@ class _LiveBusMapState extends State<_LiveBusMap> {
       return;
     }
 
-    for (final routeId in routeIds) {
+    for (int i = 0; i < routeIds.length; i++) {
+      final routeId = routeIds[i];
       final cached = _routePolylineCache[routeId];
       if (cached != null) {
         _activePolylinesMap[routeId] = cached.polylines;
         _activeStopsMap[routeId] = cached.stops;
         _activeRouteSignatures[routeId] = cached.signature;
       } else {
-        await _loadCachedRoute(routeId);
+        await _loadCachedRoute(routeId, i);
       }
     }
     
@@ -935,7 +936,8 @@ class _LiveBusMapState extends State<_LiveBusMap> {
         }
 
         final encodedPolyline = routeData?['encodedPolyline']?.toString() ?? '';
-        final polylines = _buildStyledPolylines(encodedPolyline);
+        final routeIndex = routeIds.indexOf(routeId);
+        final polylines = _buildStyledPolylines(encodedPolyline, routeIndex >= 0 ? routeIndex : 0);
         final stops = await _buildRouteStops(routeId, routeData, firebaseService);
         
         _routePolylineCache[routeId] = _RoutePolylineCacheEntry(
@@ -1098,7 +1100,15 @@ class _LiveBusMapState extends State<_LiveBusMap> {
     return '$updatedAt|$metricsUpdatedAt|$pointCount|$encoded';
   }
 
-  List<Polyline> _buildStyledPolylines(String encodedPolyline) {
+  static const List<Color> _routeColors = [
+    Color(0xFF2563EB), // Blue
+    Color(0xFF10B981), // Green
+    Color(0xFF8B5CF6), // Purple
+    Color(0xFFF59E0B), // Yellow
+    Color(0xFFEF4444), // Red
+  ];
+
+  List<Polyline> _buildStyledPolylines(String encodedPolyline, [int colorIndex = 0]) {
     if (encodedPolyline.isEmpty) {
       return const <Polyline>[];
     }
@@ -1108,11 +1118,23 @@ class _LiveBusMapState extends State<_LiveBusMap> {
       return const <Polyline>[];
     }
 
-    // Match web Create Route style: white casing, blue route, light-blue glow.
+    final baseColor = _routeColors[colorIndex % _routeColors.length];
+    final glowColor = baseColor.withOpacity(0.6);
+
+    final turnSegments = _buildTurnHighlightSegments(points);
+
     return [
-      Polyline(points: points, color: Colors.white, strokeWidth: 10, borderStrokeWidth: 0),
-      Polyline(points: points, color: const Color(0xFF2563EB), strokeWidth: 6, borderStrokeWidth: 0),
-      Polyline(points: points, color: const Color(0xFF60A5FA), strokeWidth: 2, borderStrokeWidth: 0),
+      Polyline(points: points, color: Colors.white, strokeWidth: 13, borderStrokeWidth: 0),
+      Polyline(points: points, color: baseColor, strokeWidth: 9, borderStrokeWidth: 0),
+      Polyline(points: points, color: glowColor, strokeWidth: 5, borderStrokeWidth: 0),
+      ...turnSegments.map(
+        (segment) => Polyline(
+          points: segment,
+          color: const Color(0xEBF59E0B),
+          strokeWidth: 11,
+          borderStrokeWidth: 0,
+        ),
+      ),
     ];
   }
 
@@ -1364,20 +1386,31 @@ class _LiveBusMapState extends State<_LiveBusMap> {
 
   latlng.LatLng _smoothAlignToRoute(
     latlng.LatLng rawPoint,
-    List<latlng.LatLng> routePoints,
+    List<Polyline> allPolylines,
   ) {
-    if (routePoints.length < 2) {
+    if (allPolylines.isEmpty) {
       return rawPoint;
     }
 
-    final projection = _projectPointToRouteWithProgress(rawPoint, routePoints);
-    if (projection == null) {
+    _RouteProjectionResult? bestProjection;
+
+    for (final poly in allPolylines) {
+      if (poly.points.isEmpty) continue;
+      final projection = _projectPointToRouteWithProgress(rawPoint, poly.points);
+      if (projection == null) continue;
+
+      if (bestProjection == null || projection.distanceKm < bestProjection.distanceKm) {
+        bestProjection = projection;
+      }
+    }
+
+    if (bestProjection == null) {
       return rawPoint;
     }
 
-    final snapped = projection.point;
-    final snapDistanceKm = projection.distanceKm;
-    final projectedProgressKm = projection.progressKm;
+    final snapped = bestProjection.point;
+    final snapDistanceKm = bestProjection.distanceKm;
+    final projectedProgressKm = bestProjection.progressKm;
 
     // Free movement by default. Only align to route when bus is within ~200m.
     if (snapDistanceKm > 0.2) {
@@ -1866,11 +1899,7 @@ class _LiveBusMapState extends State<_LiveBusMap> {
               currentLocation: busLatLng,
             );
             final speed = _toDouble(data['speed']);
-            final timestamp = data['timestamp']?.toString() ?? 'Unknown';
-            final routePoints = _routePolylines.isNotEmpty
-                ? _routePolylines.first.points
-                : const <latlng.LatLng>[];
-            final alignedBusLatLng = _smoothAlignToRoute(busLatLng, routePoints);
+            final alignedBusLatLng = _smoothAlignToRoute(busLatLng, _routePolylines);
             final packetAt = _parsePacketTimestamp(data['timestamp']);
             final isOutOfOrderPacket = packetAt != null &&
                 _lastIngestedPacketAt != null &&
@@ -1902,10 +1931,14 @@ class _LiveBusMapState extends State<_LiveBusMap> {
                 'lng=${alignedBusLatLng.longitude.toStringAsFixed(6)}');
             }
             
-            final routeDisplayPolylines = _buildNavigationPolylines(
-              routePoints: routePoints,
-            );
-            final routeTurnMarkers = _buildTurnPointMarkers(routePoints);
+            final routeDisplayPolylines = _routePolylines;
+            final routeTurnMarkers = <Marker>[];
+            for (final poly in _routePolylines) {
+              if (poly.strokeWidth == 13) {
+                routeTurnMarkers.addAll(_buildTurnPointMarkers(poly.points));
+              }
+            }
+
             if (isFreshPacket) {
               _lastIngestedPacketKey = packetKey;
               _lastIngestedPacketAt = packetAt ?? DateTime.now();
@@ -1930,7 +1963,7 @@ class _LiveBusMapState extends State<_LiveBusMap> {
             final displayedBusLatLng = _displayBusLocation ?? alignedBusLatLng;
             _evaluateStopAlerts(
               busLocation: displayedBusLatLng,
-              routePoints: routePoints,
+              routePoints: _routePolylines.expand((p) => p.points).toList(),
             );
             final etaResult = _buildEta(
               now: DateTime.now(),
@@ -1946,6 +1979,7 @@ class _LiveBusMapState extends State<_LiveBusMap> {
                 final isTarget = stop.stopId == widget.targetStopId;
                 return Marker(
                   point: stop.location,
+                  rotate: true,
                   width: 140,
                   height: 60,
                   alignment: Alignment.topCenter,
@@ -1987,6 +2021,7 @@ class _LiveBusMapState extends State<_LiveBusMap> {
               // Bus location marker with name label on top
               Marker(
                 point: displayedBusLatLng,
+                rotate: true,
                 width: 120,
                 height: 100,
                 alignment: Alignment.center,
@@ -2052,6 +2087,7 @@ class _LiveBusMapState extends State<_LiveBusMap> {
               if (stopLatLng != null)
                 Marker(
                   point: stopLatLng,
+                  rotate: true,
                   width: 48,
                   height: 48,
                   child: Tooltip(

@@ -33,9 +33,11 @@ class AuthService extends ChangeNotifier {
   bool _isInitializing = true;
   AuthUser? _currentUser;
   String? _errorMessage;
+  bool _isLoggingOut = false;
 
   bool get isAuthenticated => _isAuthenticated;
   bool get isInitializing => _isInitializing;
+  bool get isLoggingOut => _isLoggingOut;
   AuthUser? get currentUser => _currentUser;
   String? get errorMessage => _errorMessage;
 
@@ -150,12 +152,17 @@ class AuthService extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    _isLoggingOut = true;
+    notifyListeners();
+    
     await _clearLocalDeviceToken();
     await _releaseSingleDeviceSession();
     await _clearPersistedSession();
     _isAuthenticated = false;
     _currentUser = null;
     _errorMessage = null;
+    
+    _isLoggingOut = false;
     notifyListeners();
   }
 

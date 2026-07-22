@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:provider/provider.dart';
 import '../services/auth_service.dart';
 import '../services/firebase_service.dart';
@@ -20,6 +21,13 @@ class _TransportAdminHomeScreenState extends State<TransportAdminHomeScreen> {
   @override
   void initState() {
     super.initState();
+    // Subscribe to admin tracking alerts
+    try {
+      FirebaseMessaging.instance.subscribeToTopic('admin_alerts');
+    } catch (e) {
+      print('Failed to subscribe to admin alerts: $e');
+    }
+
     _loadDriverNames();
   }
 
@@ -198,6 +206,40 @@ class _TransportAdminHomeScreenState extends State<TransportAdminHomeScreen> {
               ),
               const SizedBox(height: 24),
               Text('Welcome back, $adminName!', style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 16),
+              // Tracking Toggle
+              StreamBuilder<DocumentSnapshot>(
+                stream: FirebaseFirestore.instance.collection('app_settings').doc('global').snapshots(),
+                builder: (context, snapshot) {
+                  final isEnabled = snapshot.data?.data() is Map<String, dynamic> 
+                      ? ((snapshot.data!.data() as Map<String, dynamic>)['parentTrackingEnabled'] ?? true) as bool
+                      : true;
+                  return Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.2),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Parent Tracking View', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                        Switch(
+                          value: isEnabled,
+                          activeColor: Colors.white,
+                          activeTrackColor: Colors.green.shade400,
+                          onChanged: (val) {
+                            FirebaseFirestore.instance.collection('app_settings').doc('global').set(
+                              {'parentTrackingEnabled': val},
+                              SetOptions(merge: true),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
             ],
           ),
         ),

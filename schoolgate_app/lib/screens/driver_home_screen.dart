@@ -69,6 +69,17 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     super.dispose();
   }
 
+  void _subscribeToBusAdminControl(String busId) {
+    _busSubscription?.cancel();
+    _busSubscription = FirebaseFirestore.instance.collection('buses').doc(busId).snapshots().listen((snapshot) {
+      if (snapshot.exists && mounted) {
+        setState(() {
+          _isLocationUploadBlocked = snapshot.data()?['stopLocationUpload'] == true;
+        });
+      }
+    });
+  }
+
   Future<void> _resolveBusId() async {
     final auth = context.read<AuthService>();
     final firebase = context.read<FirebaseService>();
@@ -77,22 +88,30 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       return;
     }
 
-    final resolved = await firebase.resolveDriverBusId(driverId);
-    if (!mounted) {
-      return;
-    }
-    setState(() => _busId = resolved);
+    final prefs = await SharedPreferences.getInstance();
+    final cacheKey = 'driver_bus_id_$driverId';
 
-    // Subscribe to bus document to track admin location control
-    _busSubscription?.cancel();
-    if (resolved != null && resolved.isNotEmpty) {
-      _busSubscription = FirebaseFirestore.instance.collection('buses').doc(resolved).snapshots().listen((snapshot) {
-        if (snapshot.exists && mounted) {
-          setState(() {
-            _isLocationUploadBlocked = snapshot.data()?['stopLocationUpload'] == true;
-          });
+    // 1. Load instantly from cache for offline support
+    final cachedBusId = prefs.getString(cacheKey);
+    if (cachedBusId != null && cachedBusId.isNotEmpty && mounted) {
+      setState(() => _busId = cachedBusId);
+      _subscribeToBusAdminControl(cachedBusId);
+    }
+
+    // 2. Sync with network
+    try {
+      final resolved = await firebase.resolveDriverBusId(driverId).timeout(const Duration(seconds: 8));
+      if (!mounted) return;
+
+      if (resolved != null && resolved.isNotEmpty) {
+        await prefs.setString(cacheKey, resolved);
+        if (_busId != resolved) {
+          setState(() => _busId = resolved);
+          _subscribeToBusAdminControl(resolved);
         }
-      });
+      }
+    } catch (e) {
+      print('Offline or timeout resolving bus ID: $e');
     }
   }
 
@@ -132,6 +151,24 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     await _startGpsTracking(showFeedback: false, persistPreference: false);
   }
 
+  
+  Future<void> _notifyAdminTracking(bool started) async {
+    try {
+      final auth = context.read<AuthService>();
+      final driverName = auth.currentUser?.name ?? 'Driver';
+      
+      await FirebaseFirestore.instance.collection('admin_notifications').add({
+        'type': 'tracking_toggled',
+        'busId': _busId,
+        'driverName': driverName,
+        'started': started,
+        'timestamp': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      print('Failed to notify admin: $e');
+    }
+  }
+
   Future<void> _toggleGpsTracking() async {
     if (_isBusy) {
       return;
@@ -157,6 +194,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     if (!mounted) {
       return;
     }
+    _notifyAdminTracking(false);
     setState(() {
       _isGpsActive = false;
       _isBusy = false;
@@ -243,6 +281,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         });
       }
     }
+
+    _notifyAdminTracking(true);
 
     _positionSubscription = Geolocator.getPositionStream(
       locationSettings: locationSettings,
@@ -875,13 +915,26 @@ class _DriverLiveMap extends StatefulWidget {
 
 class _DriverLiveMapState extends State<_DriverLiveMap> {
   final MapController _mapController = MapController();
-  StreamSubscription<DocumentSnapshot>? _routeSubscription;
+  final List<StreamSubscription<DocumentSnapshot>> _routeSubscriptions = [];
+  
+  Map<String, List<Polyline>> _activePolylinesMap = {};
+  Map<String, List<Marker>> _activeStopsMap = {};
+  
   List<Polyline> _routePolylines = const <Polyline>[];
   List<Marker> _stopMarkers = const <Marker>[];
+  
   bool _loadingRoute = true;
   String _routeStatus = 'Loading route...';
   bool _isMapReady = false;
   bool _followDriver = true;
+
+  static const List<Color> _routeColors = [
+    Color(0xFF2563EB), // Blue
+    Color(0xFF16A34A), // Green
+    Color(0xFF9333EA), // Purple
+    Color(0xFFE11D48), // Rose/Red
+    Color(0xFFD97706), // Amber
+  ];
 
   @override
   void initState() {
@@ -894,7 +947,9 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
     super.didUpdateWidget(oldWidget);
 
     if (oldWidget.busId != widget.busId) {
-      _routeSubscription?.cancel();
+      _cancelSubscriptions();
+      _activePolylinesMap.clear();
+      _activeStopsMap.clear();
       _routePolylines = const <Polyline>[];
       _stopMarkers = const <Marker>[];
       _loadingRoute = true;
@@ -905,6 +960,13 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
     if (_isMapReady && _followDriver && widget.lastPosition != null) {
       _moveToDriver();
     }
+  }
+
+  void _cancelSubscriptions() {
+    for (var sub in _routeSubscriptions) {
+      sub.cancel();
+    }
+    _routeSubscriptions.clear();
   }
 
   void _moveToDriver({double minZoom = 15}) {
@@ -921,7 +983,7 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
 
   @override
   void dispose() {
-    _routeSubscription?.cancel();
+    _cancelSubscriptions();
     super.dispose();
   }
 
@@ -937,12 +999,11 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
     }
 
     final firebase = context.read<FirebaseService>();
-    final routeId = await _resolveRouteIdForBus(activeBusId, firebase);
-    if (!mounted) {
-      return;
-    }
+    final routeIds = await firebase.resolveRouteIdsForBusCachedFirst(activeBusId);
+    
+    if (!mounted) return;
 
-    if (routeId == null || routeId.isEmpty) {
+    if (routeIds.isEmpty) {
       setState(() {
         _loadingRoute = false;
         _routeStatus = 'No route linked to this bus.';
@@ -950,59 +1011,66 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
       return;
     }
 
-    final cachedRouteData = await firebase.getRouteDataCachedFirst(routeId);
-    if (cachedRouteData != null && mounted) {
-      final encodedPolyline = cachedRouteData['encodedPolyline']?.toString() ?? '';
-      final cachedPolylines = _buildStyledPolylines(encodedPolyline);
-      final cachedStopMarkers = await _loadStopMarkers(
-        routeId: routeId,
-        routeData: cachedRouteData,
-        firebase: firebase,
-      );
-      if (!mounted) {
-        return;
+    for (int i = 0; i < routeIds.length; i++) {
+      final routeId = routeIds[i];
+      final cachedRouteData = await firebase.getRouteDataCachedFirst(routeId);
+      if (cachedRouteData != null && mounted) {
+        final encodedPolyline = cachedRouteData['encodedPolyline']?.toString() ?? '';
+        final cachedPolylines = _buildStyledPolylines(encodedPolyline, i);
+        final cachedStopMarkers = await _loadStopMarkers(
+          routeId: routeId,
+          routeData: cachedRouteData,
+          firebase: firebase,
+        );
+        if (mounted) {
+          _activePolylinesMap[routeId] = cachedPolylines;
+          _activeStopsMap[routeId] = cachedStopMarkers;
+          _refreshCombinedRouteState();
+        }
       }
-      setState(() {
-        _routePolylines = cachedPolylines;
-        _stopMarkers = cachedStopMarkers;
-        _loadingRoute = false;
-        _routeStatus = cachedPolylines.isEmpty
-            ? 'Using cached route (polyline unavailable).'
-            : 'Using cached route (${cachedStopMarkers.length} stops).';
+
+      final sub = firebase.streamStudentRoute(routeId).listen((snapshot) async {
+        final data = snapshot.data() as Map<String, dynamic>?;
+        final encodedPolyline = data?['encodedPolyline']?.toString() ?? '';
+        final polylines = _buildStyledPolylines(encodedPolyline, i);
+        final stopMarkers = await _loadStopMarkers(routeId: routeId, routeData: data, firebase: firebase);
+
+        if (!mounted) return;
+
+        _activePolylinesMap[routeId] = polylines;
+        _activeStopsMap[routeId] = stopMarkers;
+        _refreshCombinedRouteState();
+      }, onError: (_) {
+        if (!mounted) return;
+        setState(() {
+          _routeStatus = 'Failed to sync route $routeId stream.';
+        });
       });
+      _routeSubscriptions.add(sub);
     }
-
-    _routeSubscription = firebase.streamStudentRoute(routeId).listen((snapshot) async {
-      final data = snapshot.data() as Map<String, dynamic>?;
-      final encodedPolyline = data?['encodedPolyline']?.toString() ?? '';
-      final polylines = _buildStyledPolylines(encodedPolyline);
-      final stopMarkers = await _loadStopMarkers(routeId: routeId, routeData: data, firebase: firebase);
-
-      if (!mounted) {
-        return;
-      }
-
-      setState(() {
-        _routePolylines = polylines;
-        _stopMarkers = stopMarkers;
-        _loadingRoute = false;
-        _routeStatus = polylines.isEmpty
-            ? 'Route connected, but encoded polyline is missing.'
-            : 'Route loaded (${stopMarkers.length} stops).';
-      });
-    }, onError: (_) {
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _loadingRoute = false;
-        _routeStatus = 'Failed to sync route stream.';
-      });
-    });
   }
 
-  Future<String?> _resolveRouteIdForBus(String busId, FirebaseService firebase) async {
-    return firebase.resolveRouteIdForBusCachedFirst(busId);
+  void _refreshCombinedRouteState() {
+    if (!mounted) return;
+    
+    final allPolylines = <Polyline>[];
+    for (final polylines in _activePolylinesMap.values) {
+      allPolylines.addAll(polylines);
+    }
+    
+    final allStops = <Marker>[];
+    for (final stops in _activeStopsMap.values) {
+      allStops.addAll(stops);
+    }
+    
+    setState(() {
+      _routePolylines = allPolylines;
+      _stopMarkers = allStops;
+      _loadingRoute = false;
+      _routeStatus = allPolylines.isEmpty
+          ? 'Route connected, but encoded polyline is missing.'
+          : 'Route loaded (${allStops.length} stops).';
+    });
   }
 
   Future<List<Marker>> _loadStopMarkers({
@@ -1016,87 +1084,51 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
     }
 
     final markers = <Marker>[];
-    final tripType = routeData?['tripType']?.toString().toLowerCase();
     for (var i = 0; i < stopIds.length; i++) {
       final stopId = stopIds[i].toString();
       try {
         final data = await firebase.getStopCachedFirst(stopId);
-        if (data == null) {
-          continue;
-        }
+        if (data == null) continue;
+        
         final lat = _toDouble(data['lat'] ?? data['latitude']);
         final lng = _toDouble(data['lng'] ?? data['longitude'] ?? data['lon']);
-        if (lat == null || lng == null) {
-          continue;
-        }
+        if (lat == null || lng == null) continue;
+        
         final name = data['name']?.toString() ?? data['stopName']?.toString() ?? 'Stop ${i + 1}';
-        final stopTime = tripType == 'evening'
-            ? (data['eveningTime']?.toString() ?? data['morningTime']?.toString())
-            : (data['morningTime']?.toString() ?? data['eveningTime']?.toString());
-        final stopColor = _stopColor(i, stopIds.length);
-
+        
         markers.add(
           Marker(
             point: latlng.LatLng(lat, lng),
-            width: 220,
-            height: 86,
-            child: Stack(
-              clipBehavior: Clip.none,
-              alignment: Alignment.center,
+            rotate: true,
+            width: 140,
+            height: 60,
+            alignment: Alignment.topCenter,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Positioned(
-                  top: 0,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: const Color(0xF2FFFFFF),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Color(0x1A000000),
-                          blurRadius: 4,
-                          offset: Offset(0, 1),
-                        ),
-                      ],
-                    ),
-                    child: Text(
-                      '[${i + 1}] $name - ${stopTime ?? '--:--'}',
-                      style: const TextStyle(
-                        color: Color(0xFF1E293B),
-                        fontWeight: FontWeight.w600,
-                        fontSize: 11,
-                      ),
-                    ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.black87,
+                    borderRadius: BorderRadius.circular(8),
+                    boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 2))],
+                  ),
+                  child: Text(
+                    name,
+                    style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                Positioned(
-                  top: 40,
-                  child: Container(
-                    width: 26,
-                    height: 26,
-                    decoration: BoxDecoration(
-                      color: stopColor,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 3),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Color(0x470F172A),
-                          blurRadius: 8,
-                          offset: Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: Center(
-                      child: Text(
-                        '${i + 1}',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ),
+                const SizedBox(height: 4),
+                Container(
+                  width: 12,
+                  height: 12,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    border: Border.all(color: Colors.black87, width: 2),
+                    shape: BoxShape.circle,
                   ),
                 ),
               ],
@@ -1111,17 +1143,82 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
     return markers;
   }
 
-  Color _stopColor(int index, int total) {
-    if (index == 0) {
-      return const Color(0xFF16A34A);
-    }
-    if (index == total - 1) {
-      return const Color(0xFFDC2626);
-    }
-    return const Color(0xFF2563EB);
+  double _segmentLengthDegrees(latlng.LatLng a, latlng.LatLng b) {
+    final dx = b.longitude - a.longitude;
+    final dy = b.latitude - a.latitude;
+    return math.sqrt(dx * dx + dy * dy);
   }
 
-  List<Polyline> _buildStyledPolylines(String encodedPolyline) {
+  double _degToRad(double deg) {
+    return deg * (math.pi / 180.0);
+  }
+
+  double _bearingDegrees(latlng.LatLng from, latlng.LatLng to) {
+    final lat1 = _degToRad(from.latitude);
+    final lat2 = _degToRad(to.latitude);
+    final dLon = _degToRad(to.longitude - from.longitude);
+
+    final y = math.sin(dLon) * math.cos(lat2);
+    final x = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(dLon);
+    final bearing = math.atan2(y, x) * (180 / math.pi);
+
+    return (bearing + 360) % 360;
+  }
+
+  double _turnAngleDegrees(double fromBearing, double toBearing) {
+    final diff = (toBearing - fromBearing + 540) % 360 - 180;
+    return diff.abs();
+  }
+
+  List<List<latlng.LatLng>> _buildTurnHighlightSegments(List<latlng.LatLng> points) {
+    if (points.length < 3) return const <List<latlng.LatLng>>[];
+    final segments = <List<latlng.LatLng>>[];
+    for (var i = 1; i < points.length - 1; i++) {
+      final prev = points[i - 1];
+      final curr = points[i];
+      final next = points[i + 1];
+      if (_segmentLengthDegrees(prev, curr) < 0.00005 || _segmentLengthDegrees(curr, next) < 0.00005) continue;
+      final inBearing = _bearingDegrees(prev, curr);
+      final outBearing = _bearingDegrees(curr, next);
+      final turnAngle = _turnAngleDegrees(inBearing, outBearing);
+      if (turnAngle >= 22) segments.add([curr, next]);
+    }
+    return segments;
+  }
+
+  List<Marker> _buildTurnPointMarkers(List<latlng.LatLng> points) {
+    if (points.length < 3) return const <Marker>[];
+    final markers = <Marker>[];
+    for (var i = 1; i < points.length - 1; i++) {
+      final prev = points[i - 1];
+      final curr = points[i];
+      final next = points[i + 1];
+      if (_segmentLengthDegrees(prev, curr) < 0.00005 || _segmentLengthDegrees(curr, next) < 0.00005) continue;
+      final inBearing = _bearingDegrees(prev, curr);
+      final outBearing = _bearingDegrees(curr, next);
+      final turnAngle = _turnAngleDegrees(inBearing, outBearing);
+      if (turnAngle < 22) continue;
+      markers.add(
+        Marker(
+          point: curr,
+          width: 12,
+          height: 12,
+          child: IgnorePointer(
+            child: Container(
+              decoration: BoxDecoration(
+                color: const Color(0xFFF59E0B),
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 2),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    return markers;
+  }
+
+  List<Polyline> _buildStyledPolylines(String encodedPolyline, [int colorIndex = 0]) {
     if (encodedPolyline.isEmpty) {
       return const <Polyline>[];
     }
@@ -1131,10 +1228,22 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
       return const <Polyline>[];
     }
 
+    final baseColor = _routeColors[colorIndex % _routeColors.length];
+    final glowColor = baseColor.withValues(alpha: 0.6);
+    final turnSegments = _buildTurnHighlightSegments(points);
+
     return [
-      Polyline(points: points, color: Colors.white, strokeWidth: 10, borderStrokeWidth: 0),
-      Polyline(points: points, color: const Color(0xFF2563EB), strokeWidth: 6, borderStrokeWidth: 0),
-      Polyline(points: points, color: const Color(0xFF60A5FA), strokeWidth: 2, borderStrokeWidth: 0),
+      Polyline(points: points, color: Colors.white, strokeWidth: 13, borderStrokeWidth: 0),
+      Polyline(points: points, color: baseColor, strokeWidth: 9, borderStrokeWidth: 0),
+      Polyline(points: points, color: glowColor, strokeWidth: 5, borderStrokeWidth: 0),
+      ...turnSegments.map(
+        (segment) => Polyline(
+          points: segment,
+          color: const Color(0xEBF59E0B),
+          strokeWidth: 11,
+          borderStrokeWidth: 0,
+        ),
+      ),
     ];
   }
 
@@ -1157,10 +1266,19 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
         : latlng.LatLng(driverPosition.latitude, driverPosition.longitude);
     final headingDeg = (driverPosition?.heading ?? 0).isFinite ? (driverPosition?.heading ?? 0) : 0;
 
+    final routeTurnMarkers = <Marker>[];
+    for (final poly in _routePolylines) {
+      if (poly.strokeWidth == 13) {
+        routeTurnMarkers.addAll(_buildTurnPointMarkers(poly.points));
+      }
+    }
+
     final markers = <Marker>[
+      ...routeTurnMarkers,
       if (driverPosition != null)
         Marker(
           point: latlng.LatLng(driverPosition.latitude, driverPosition.longitude),
+          rotate: true,
           width: 66,
           height: 66,
           child: Stack(

@@ -396,17 +396,15 @@ async function processStopArrivals({ busId, busPosition, sourceKey, payloadTimes
             distanceMeters: Math.round(distanceKm * 1000),
         });
         nowNotifiedIds.push(stop.id);
-        if (lastNotifiedIds.has(stop.id)) {
-            const lastSentKey = `${busId}:${stop.id}`;
-            const lastSentSnap = await realtimeDb.ref(`${RUNTIME_ROOT}/lastSent/${lastSentKey}`).get();
-            const lastSentAt = lastSentSnap.val() ?? 0;
-            const timeSinceLastMs = nowMs - lastSentAt;
-            if (timeSinceLastMs < NOTIFICATION_COOLDOWN_MS) {
-                logger.info("Skipping: cooldown active", {
-                    busId, stopId: stop.id, timeSinceLastMs, cooldownMs: NOTIFICATION_COOLDOWN_MS,
-                });
-                continue;
-            }
+        const lastSentKey = `${busId}:${stop.id}`;
+        const lastSentSnap = await realtimeDb.ref(`${RUNTIME_ROOT}/lastSent/${lastSentKey}`).get();
+        const lastSentAt = lastSentSnap.val() ?? 0;
+        const timeSinceLastMs = nowMs - lastSentAt;
+        if (timeSinceLastMs < NOTIFICATION_COOLDOWN_MS) {
+            logger.info("Skipping: cooldown active", {
+                busId, stopId: stop.id, timeSinceLastMs, cooldownMs: NOTIFICATION_COOLDOWN_MS,
+            });
+            continue;
         }
         const tokenLookup = await getParentTokensForStop(stop.id, stop.stopIdField, stop.name, busAliases);
         const parentTokens = tokenLookup.tokens;
@@ -1486,5 +1484,109 @@ export const notifyParentOnNewHomework = onDocumentCreated("homeworks/{docId}", 
     }
     catch (error) {
         console.error("Error notifying parents for new homework:", error);
+    }
+});
+export const onAdminTrackingAlert = onDocumentCreated({
+    document: "admin_notifications/{docId}",
+    region: "asia-southeast1",
+}, async (event) => {
+    const snap = event.data;
+    if (!snap)
+        return;
+    const data = snap.data();
+    if (data.type !== 'tracking_toggled')
+        return;
+    const driverName = data.driverName || 'Driver';
+    const busId = data.busId || 'A Bus';
+    const started = data.started;
+    try {
+        await messaging.send({
+            topic: 'admin_alerts',
+            data: {
+                type: 'admin_voice_alert',
+                driverName: String(driverName),
+                busId: String(busId),
+                started: String(started)
+            },
+            android: {
+                priority: 'high',
+                ttl: 0,
+            },
+            apns: {
+                headers: { "apns-priority": "10" },
+                payload: {
+                    aps: {
+                        contentAvailable: true,
+                    }
+                }
+            }
+        });
+        logger.info('Admin TTS alert sent', { busId, started });
+    }
+    catch (e) {
+        logger.error('Failed to send admin TTS alert', { error: String(e) });
+    }
+});
+// Notify parent when a student is scanned
+export const notifyParentOnScan = onDocumentCreated("attendanceScans/{docId}", async (event) => {
+    const data = event.data?.data();
+    if (!data)
+        return;
+    const { studentId, busId } = data;
+    if (!studentId)
+        return;
+    try {
+        // Try to find the student by admissionNumber or registrationNumber or doc ID
+        let studentDoc;
+        const directDoc = await firestore.collection(STUDENTS_COLLECTION).doc(studentId).get();
+        if (directDoc.exists) {
+            studentDoc = directDoc;
+        }
+        else {
+            const byAdmission = await firestore.collection(STUDENTS_COLLECTION).where("admissionNumber", "==", studentId).limit(1).get();
+            if (!byAdmission.empty) {
+                studentDoc = byAdmission.docs[0];
+            }
+            else {
+                const byRegistration = await firestore.collection(STUDENTS_COLLECTION).where("registrationNumber", "==", studentId).limit(1).get();
+                if (!byRegistration.empty) {
+                    studentDoc = byRegistration.docs[0];
+                }
+            }
+        }
+        if (!studentDoc)
+            return;
+        const parentId = studentDoc.get("parentId");
+        if (!parentId)
+            return;
+        // We can also try other fields like we do elsewhere, but direct ID is standard
+        const parentDoc = await firestore.collection(PARENTS_COLLECTION).doc(parentId).get();
+        if (!parentDoc.exists)
+            return;
+        const fcmTokens = parentDoc.get("fcmTokens") || [];
+        if (fcmTokens.length === 0)
+            return;
+        const studentName = studentDoc.get("studentFullName") || studentDoc.get("name") || "Your child";
+        // Format the current time for the notification (IST)
+        const now = new Date();
+        const timeOptions = { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true };
+        const timeString = now.toLocaleTimeString('en-US', timeOptions);
+        const notificationTitle = "Student Boarded Bus";
+        const notificationBody = `${studentName}, has been successfully scanned and has boarded the school bus ${busId || ''} at ${timeString}`;
+        await messaging.sendEachForMulticast({
+            tokens: fcmTokens,
+            notification: {
+                title: notificationTitle,
+                body: notificationBody,
+            },
+            data: {
+                type: "attendance_scan",
+                studentId: studentId,
+            },
+        });
+        logger.info(`Notified parent ${parentId} of scan for ${studentId}`);
+    }
+    catch (error) {
+        logger.error("Error notifying parent for scan:", error);
     }
 });

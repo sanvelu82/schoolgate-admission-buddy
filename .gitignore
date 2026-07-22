@@ -28,3 +28,4 @@ dist-ssr
 
 schoolgate_app/*.apk
 *.mjs
+*.apk

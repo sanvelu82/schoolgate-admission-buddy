@@ -103,7 +103,7 @@ class _AppRootState extends State<AppRoot> {
           : Consumer<AuthService>(
               key: const ValueKey('auth'),
               builder: (context, authService, _) {
-                if (authService.isInitializing) {
+                if (authService.isInitializing || authService.isLoggingOut) {
                   return const Scaffold(
                     body: Center(
                       child: CircularProgressIndicator(),

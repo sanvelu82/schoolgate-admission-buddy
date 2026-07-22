@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'dart:convert';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
@@ -8,6 +11,34 @@ import 'firebase_service.dart';
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   // Message delivery in background/terminated state is handled by the OS tray.
+
+    if (message.data['type'] == 'admin_voice_alert') {
+      final driverName = message.data['driverName'] ?? 'Driver';
+      final busId = message.data['busId'] ?? 'A Bus';
+      final started = message.data['started'] == 'true';
+      
+      final prefs = await SharedPreferences.getInstance();
+      final userJson = prefs.getString('schoolgate_session_user');
+      String adminName = 'Admin';
+      if (userJson != null) {
+        try {
+          final userData = jsonDecode(userJson);
+          adminName = userData['name']?.toString().split(' ').first ?? 'Admin';
+        } catch (_) {}
+      }
+
+      final hour = DateTime.now().hour;
+      final greeting = hour < 12 ? 'Good Morning' : (hour < 17 ? 'Good Afternoon' : 'Good Evening');
+      final action = started ? 'started' : 'stopped';
+      
+      final speechText = "$greeting Admin Mr $adminName, $busId has $action sharing Location";
+      
+      final flutterTts = FlutterTts();
+      await flutterTts.awaitSpeakCompletion(true);
+      await flutterTts.setVolume(1.0);
+      await flutterTts.speak(speechText);
+      return;
+    }
 }
 
 class NotificationService {
@@ -81,6 +112,35 @@ class NotificationService {
     final body = notification?.body ??
         (message.data['body']?.toString() ?? 'Bus status updated');
 
+    
+    if (message.data['type'] == 'admin_voice_alert') {
+      final driverName = message.data['driverName'] ?? 'Driver';
+      final busId = message.data['busId'] ?? 'A Bus';
+      final started = message.data['started'] == 'true';
+      
+      final prefs = await SharedPreferences.getInstance();
+      final userJson = prefs.getString('schoolgate_session_user');
+      String adminName = 'Admin';
+      if (userJson != null) {
+        try {
+          final userData = jsonDecode(userJson);
+          adminName = userData['name']?.toString().split(' ').first ?? 'Admin';
+        } catch (_) {}
+      }
+
+      final hour = DateTime.now().hour;
+      final greeting = hour < 12 ? 'Good Morning' : (hour < 17 ? 'Good Afternoon' : 'Good Evening');
+      final action = started ? 'started' : 'stopped';
+      
+      final speechText = "$greeting Admin Mr $adminName, $busId has $action sharing Location";
+      
+      final flutterTts = FlutterTts();
+      await flutterTts.awaitSpeakCompletion(true);
+      await flutterTts.setVolume(1.0);
+      await flutterTts.speak(speechText);
+      return;
+    }
+
     final isBusArrival = message.data['type'] == 'bus_arrival' ||
         title.toLowerCase().contains('reached') ||
         title.toLowerCase().contains('arriv') ||
@@ -93,10 +153,19 @@ class NotificationService {
     );
   }
 
+  final Map<String, DateTime> _lastStopArrivalAlertTime = {};
+
   Future<void> showStopArrivalAlert({
     required String stopName,
     required int distanceMeters,
   }) {
+    final now = DateTime.now();
+    final lastAlert = _lastStopArrivalAlertTime[stopName];
+    if (lastAlert != null && now.difference(lastAlert).inMinutes < 2) {
+      return Future.value();
+    }
+    _lastStopArrivalAlertTime[stopName] = now;
+
     return _showLocalNotification(
       title: 'Bus reached $stopName',
       body: 'Bus is near your selected stop ($distanceMeters m).',

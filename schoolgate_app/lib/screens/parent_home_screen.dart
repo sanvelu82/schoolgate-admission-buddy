@@ -405,7 +405,19 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
                           label: 'Bus Tracking',
                           icon: Icons.directions_bus_filled_rounded,
                           color: Colors.blue,
-                          onTap: () {
+                          onTap: () async {
+
+                            final doc = await FirebaseFirestore.instance.collection('app_settings').doc('global').get();
+                            final isEnabled = doc.data()?['parentTrackingEnabled'] ?? true;
+                            if (!isEnabled) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('Tracking is currently disabled by the Transport Admin.')),
+                                );
+                              }
+                              return;
+                            }
+
                             final targetStudentId = (_parentData?.students.isNotEmpty == true && _selectedStudentIndex < _parentData!.students.length) 
                                ? _parentData!.students[_selectedStudentIndex].id 
                                : null;

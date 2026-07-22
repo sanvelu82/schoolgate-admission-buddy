@@ -92,7 +92,7 @@ class _DriverQrAttendancePageState extends State<DriverQrAttendancePage> {
     } catch (e) {
       debugPrint('Error processing scan: $e');
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Error processing QR code. Please try again.'), backgroundColor: Colors.red),
+        const SnackBar(content: Text('Error processing barcode. Please try again.'), backgroundColor: Colors.red),
       );
     } finally {
       if (mounted) setState(() => _isProcessing = false);
@@ -125,10 +125,15 @@ class _DriverQrAttendancePageState extends State<DriverQrAttendancePage> {
       if (fromPrefix != null) studentId = fromPrefix.group(1);
     }
     
+    // If no explicit prefix or JSON was found, assume the entire payload is the student ID
     if (studentId == null && assignmentId == null) {
-       _flutterTts.speak("Invalid QR code format.");
-       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Invalid QR code format')));
-       return;
+      if (trimmedPayload.isNotEmpty) {
+        studentId = trimmedPayload;
+      } else {
+        _flutterTts.speak("Invalid barcode format.");
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Invalid barcode format')));
+        return;
+      }
     }
 
     // Check if student belongs to this bus
@@ -275,7 +280,7 @@ class _DriverQrAttendancePageState extends State<DriverQrAttendancePage> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         leading: const BackButton(color: Colors.white),
-        title: const Text('Scan QR Code', style: TextStyle(color: Colors.white)),
+        title: const Text('Scan barcode', style: TextStyle(color: Colors.white)),
         actions: [
           IconButton(
             icon: const Icon(Icons.flip_camera_ios, color: Colors.white),
@@ -334,7 +339,7 @@ class _DriverQrAttendancePageState extends State<DriverQrAttendancePage> {
                   ),
                   const SizedBox(height: 8),
                   const Text(
-                    'Point camera at student QR code to mark attendance',
+                    'Point camera at student barcode to mark attendance',
                     style: TextStyle(color: Colors.white70, fontSize: 14),
                     textAlign: TextAlign.center,
                   ),

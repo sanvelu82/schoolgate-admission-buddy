@@ -223,13 +223,24 @@ const Index = () => {
       </div>
 
       {/* Main Content — full width */}
-      <div className="p-8 w-full">
+      <form
+        className="p-8 w-full"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (currentStep === 11) {
+            handleSubmit();
+          } else {
+            goNext();
+          }
+        }}
+      >
         {renderStep()}
 
         {/* Navigation Buttons — hidden on step 12 (it has its own actions) */}
         {currentStep !== 12 && (
           <div className="flex justify-between items-center mt-8 pb-8">
             <Button
+              type="button"
               variant="outline"
               onClick={goPrev}
               disabled={currentIdx === 0}
@@ -238,20 +249,20 @@ const Index = () => {
             </Button>
 
             {currentStep === 11 ? (
-              <Button onClick={handleSubmit} size="lg" disabled={isSubmitting}>
+              <Button type="submit" size="lg" disabled={isSubmitting}>
                 <UserPlus className="h-4 w-4 mr-2" />
                 {isSubmitting ? (
                   <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Saving...</>
                 ) : "Register Student"}
               </Button>
             ) : (
-              <Button onClick={goNext} disabled={isValidatingAadhaar}>
+              <Button type="submit" disabled={isValidatingAadhaar}>
                 {isValidatingAadhaar ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Verifying...</> : <>Next <ChevronRight className="h-4 w-4 ml-1" /></>}
               </Button>
             )}
           </div>
         )}
-      </div>
+      </form>
     </div>
   );
 };
