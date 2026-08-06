@@ -812,14 +812,6 @@ class FirebaseService {
     required double? reportedHeading,
   }) {
     final previous = _lastBusPositions[busId];
-    final hasReportedHeading = reportedHeading != null && reportedHeading.isFinite && reportedHeading > 0.5;
-
-    if (hasReportedHeading) {
-      final normalized = reportedHeading % 360;
-      _lastBusPositions[busId] = _LastBusPosition(latitude: latitude, longitude: longitude);
-      _lastResolvedHeading[busId] = normalized;
-      return normalized;
-    }
 
     if (previous != null) {
       final distanceKm = _distanceKm(previous.latitude, previous.longitude, latitude, longitude);
@@ -946,9 +938,9 @@ class FirebaseService {
     }).toList();
   }
 
-  /// Get today's attendance scans for a bus and trip type (morning/evening)
-  Future<List<Map<String, dynamic>>> getTodayAttendanceForBus(String busId, String tripType) async {
-    final now = DateTime.now();
+  /// Get attendance scans for a bus and trip type (morning/evening) on a specific date
+  Future<List<Map<String, dynamic>>> getTodayAttendanceForBus(String busId, String tripType, {DateTime? targetDate}) async {
+    final date = targetDate ?? DateTime.now();
 
     // Query only by busId to avoid needing a composite index in Firestore
     final snapshot = await _firestore.collection('attendanceScans')
@@ -969,12 +961,12 @@ class FirebaseService {
       final scannedAt = data['scannedAt'];
       if (scannedAt is Timestamp) {
         final dt = scannedAt.toDate();
-        if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+        if (dt.year == date.year && dt.month == date.month && dt.day == date.day) {
           results.add(data);
         }
       } else if (scannedAt is String) {
         final dt = DateTime.tryParse(scannedAt);
-        if (dt != null && dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+        if (dt != null && dt.year == date.year && dt.month == date.month && dt.day == date.day) {
           results.add(data);
         }
       }
@@ -983,9 +975,9 @@ class FirebaseService {
     return results;
   }
 
-  /// Get today's guest scans (where isPermittedGuest == true) across ALL buses
-  Future<List<Map<String, dynamic>>> getTodayGuestScans(String tripType) async {
-    final now = DateTime.now();
+  /// Get guest scans (where isPermittedGuest == true) across ALL buses for a specific date
+  Future<List<Map<String, dynamic>>> getTodayGuestScans(String tripType, {DateTime? targetDate}) async {
+    final date = targetDate ?? DateTime.now();
 
     // Query only by isPermittedGuest to avoid composite index
     final snapshot = await _firestore.collection('attendanceScans')
@@ -1000,12 +992,12 @@ class FirebaseService {
       final scannedAt = data['scannedAt'];
       if (scannedAt is Timestamp) {
         final dt = scannedAt.toDate();
-        if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+        if (dt.year == date.year && dt.month == date.month && dt.day == date.day) {
           results.add(data);
         }
       } else if (scannedAt is String) {
         final dt = DateTime.tryParse(scannedAt);
-        if (dt != null && dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+        if (dt != null && dt.year == date.year && dt.month == date.month && dt.day == date.day) {
           results.add(data);
         }
       }
@@ -1110,7 +1102,7 @@ class FirebaseService {
       'tripType': tripType,
       'isPermittedGuest': isPermittedGuest,
       'scannedAt': FieldValue.serverTimestamp(),
-      'expiresAt': DateTime.now().add(const Duration(hours: 24)), // 24-hour TTL
+      'expiresAt': Timestamp.fromDate(DateTime.now().add(const Duration(hours: 24))), // 24-hour TTL
     });
   }
 

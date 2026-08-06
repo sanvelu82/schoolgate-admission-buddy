@@ -71,6 +71,10 @@ export function StudentIdCardFront({
 	const regNoFontSize = fitTextToWidth(regNo.split("").join(" "), toCardX(REG_NO_BOX.width), 16.27, ID_FONT_FAMILY, 0.2);
 	const expiryFontSize = fitTextToWidth(expiryDate, toCardX(EXPIRY_BOX.width), 12.18, ID_FONT_FAMILY);
 
+	const estimatedBarcodeWidth = ((regNo || "").length * 11 + 35) * 2.2;
+	const barcodeBoxWidth = toCardX(BARCODE_BOX.width);
+	const barcodeScale = estimatedBarcodeWidth > barcodeBoxWidth ? (barcodeBoxWidth / estimatedBarcodeWidth) * 0.95 : 1;
+
 	const TEXT: React.CSSProperties = {
 		position: "absolute",
 		fontFamily: ID_FONT_FAMILY,
@@ -154,7 +158,9 @@ export function StudentIdCardFront({
 			{/* Barcode - Centered within its box */}
 			{regNo && (
 				<div style={{ position: "absolute", top: scaleToCardY(BARCODE_BOX.y), left: scaleToCardX(BARCODE_BOX.x), width: scaleToCardX(BARCODE_BOX.width), height: scaleToCardY(BARCODE_BOX.height), display: "flex", justifyContent: "center", alignItems: "center" }}>
-					<Barcode value={regNo} format="CODE128" displayValue={false} background="transparent" width={2.2} height={45} margin={0} />
+					<div style={{ transform: `scale(${barcodeScale})`, transformOrigin: "center", display: "flex", justifyContent: "center", alignItems: "center" }}>
+						<Barcode value={regNo} format="CODE128" displayValue={false} background="transparent" width={2.2} height={45} margin={0} />
+					</div>
 				</div>
 			)}
 

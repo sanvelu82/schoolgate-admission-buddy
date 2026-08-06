@@ -63,6 +63,21 @@ const MAX_NOTIFICATIONS_PER_TRIP = 50;
 const PARENT_ID_PREFIX = "SVVP";
 const PARENT_ID_DIGITS = 4;
 
+const collectionCache = new Map<string, { expiresAt: number; snap: FirebaseFirestore.QuerySnapshot }>();
+const CACHE_TTL_MS = 60 * 1000 * 5; // 5 minutes
+
+async function getCachedCollection(collectionName: string): Promise<FirebaseFirestore.QuerySnapshot> {
+  const now = Date.now();
+  const cached = collectionCache.get(collectionName);
+  if (cached && cached.expiresAt > now) {
+    return cached.snap;
+  }
+  const snap = await firestore.collection(collectionName).get();
+  collectionCache.set(collectionName, { expiresAt: now + CACHE_TTL_MS, snap });
+  return snap;
+}
+
+
 type ParentLookupResult = {
   fatherPhotoUrl: string | null;
   motherPhotoUrl: string | null;
@@ -83,7 +98,7 @@ export const getAdmissionMetaPublic = onCall(
     const completionYear = String(payload.completionYear ?? "").trim();
     const classApplyingFor = String(payload.classApplyingFor ?? "").trim();
 
-    const studentsSnap = await firestore.collection(STUDENTS_COLLECTION).get();
+    const studentsSnap = await getCachedCollection(STUDENTS_COLLECTION);
     const admissionNumber = await peekNextAdmissionNumberServer();
 
     let registrationNumber = "";
@@ -136,7 +151,7 @@ export const registerStudentPublic = onCall(
     const payload = (request.data ?? {}) as Record<string, unknown>;
     const student = (payload.student ?? {}) as Record<string, unknown>;
 
-    const studentsSnap = await firestore.collection(STUDENTS_COLLECTION).get();
+    const studentsSnap = await getCachedCollection(STUDENTS_COLLECTION);
     // Always issue a fresh admission number to prevent duplicate assignments/race conditions.
     const admissionNumber = String(await issueNextAdmissionNumberServer());
 
@@ -436,7 +451,7 @@ async function processStopArrivals({
     return;
   }
 
-  const stopsSnap = await firestore.collection(STOPS_COLLECTION).get();
+  const stopsSnap = await getCachedCollection(STOPS_COLLECTION);
   let linkedByBusField = 0;
   let linkedByRoute = 0;
   const stops: Stop[] = stopsSnap.docs
@@ -527,8 +542,22 @@ async function processStopArrivals({
     }
 
     const distanceKm = haversineKm(busPosition, stop);
-    if (distanceKm > STOP_ARRIVAL_RADIUS_KM) {
+    if (distanceKm > 0.75) {
       continue;
+    }
+
+    let alertStage = "";
+    let alertTitle = "";
+    let alertBody = "";
+    
+    if (distanceKm <= 0.20) {
+      alertStage = "200";
+      alertTitle = `Bus arriving at ${stop.name}`;
+      alertBody = `Your school bus is very close to ${stop.name} (approx 200m). Get ready!`;
+    } else if (distanceKm <= 0.75) {
+      alertStage = "750";
+      alertTitle = `Bus is approaching ${stop.name}`;
+      alertBody = `Your school bus is about 750m away from ${stop.name}.`;
     }
 
     nearStopCount += 1;
@@ -538,17 +567,18 @@ async function processStopArrivals({
       stopIdField: stop.stopIdField,
       stopName: stop.name,
       distanceMeters: Math.round(distanceKm * 1000),
+      alertStage,
     });
 
     nowNotifiedIds.push(stop.id);
 
-    const lastSentKey = `${busId}:${stop.id}`;
+    const lastSentKey = `${busId}:${stop.id}:${alertStage}`;
     const lastSentSnap = await realtimeDb.ref(`${RUNTIME_ROOT}/lastSent/${lastSentKey}`).get();
     const lastSentAt = (lastSentSnap.val() as number | null) ?? 0;
     const timeSinceLastMs = nowMs - lastSentAt;
     if (timeSinceLastMs < NOTIFICATION_COOLDOWN_MS) {
       logger.info("Skipping: cooldown active", {
-        busId, stopId: stop.id, timeSinceLastMs, cooldownMs: NOTIFICATION_COOLDOWN_MS,
+        busId, stopId: stop.id, timeSinceLastMs, cooldownMs: NOTIFICATION_COOLDOWN_MS, alertStage,
       });
       continue;
     }
@@ -579,9 +609,6 @@ async function processStopArrivals({
       continue;
     }
 
-    const title = `Bus arriving at ${stop.name}`;
-    const body = `Your school bus has arrived at ${stop.name}. Get ready!`;
-
     try {
       logger.info("Sending FCM notification", {
         busId,
@@ -592,7 +619,7 @@ async function processStopArrivals({
 
       const sendResult = await messaging.sendEachForMulticast({
         tokens: parentTokens,
-        notification: { title, body },
+        notification: { title: alertTitle, body: alertBody },
         data: {
           type: "bus_arrival",
           busId,
@@ -631,7 +658,7 @@ async function processStopArrivals({
         }
       });
 
-      await realtimeDb.ref(`${RUNTIME_ROOT}/lastSent/${busId}:${stop.id}`).set(nowMs);
+      await realtimeDb.ref(`${RUNTIME_ROOT}/lastSent/${busId}:${stop.id}:${alertStage}`).set(nowMs);
       logger.info("Bus arrival notification sent", {
         busId,
         stopId: stop.id,
@@ -673,8 +700,9 @@ async function getParentTokensForStop(
   stopName: string,
   busAliases: Set<string>,
 ): Promise<ParentTokenLookupResult> {
-  const parentsSnap = await firestore.collection(PARENTS_COLLECTION).get();
-  const studentsSnap = await firestore.collection(STUDENTS_COLLECTION).get();
+  const parentsSnap = await getCachedCollection(PARENTS_COLLECTION);
+  const facultySnap = await getCachedCollection("staff"); // Included faculty
+  const studentsSnap = await getCachedCollection(STUDENTS_COLLECTION);
   const tokenSet = new Set<string>();
   const normalizedStopId = normalize(stopId);
   const normalizedStopName = normalize(stopName);
@@ -766,7 +794,8 @@ async function getParentTokensForStop(
     return false;
   };
 
-  for (const doc of parentsSnap.docs) {
+  const allUsers = [...parentsSnap.docs, ...facultySnap.docs];
+  for (const doc of allUsers) {
     const data = doc.data() as Record<string, unknown>;
 
     const parentIdCandidates = normalizeSet([
@@ -862,13 +891,13 @@ async function getParentTokensForStop(
 
     // If user explicitly selected alert stops, honor only those selections.
     // Fallback to direct assigned stop fields only when no explicit selection exists.
-    // CRITICAL: If parent has NO stop constraint at all, allow them through
-    // (they'll still be filtered by bus match below).
+    // CRITICAL: If parent has NO stop constraint at all, do NOT allow them through
+    // by default to avoid spamming them for every stop.
     const allowStop = hasSelectedStopConstraint
       ? stopMatchesSelection
       : hasDirectStopConstraint
         ? stopMatchesDirect
-        : true; // No stop constraint = allow all stops for this bus
+        : false; // No stop constraint = do NOT send notification
 
     if (!allowStop) {
       if (hasExplicitStopConstraint) {
@@ -1160,7 +1189,7 @@ async function getRouteStopIdsForBus(busAliases: Set<string>): Promise<Set<strin
   const stopIds = new Set<string>();
 
   try {
-    const routesSnap = await firestore.collection(ROUTES_COLLECTION).get();
+    const routesSnap = await getCachedCollection(ROUTES_COLLECTION);
     for (const doc of routesSnap.docs) {
       const data = doc.data() as Record<string, unknown>;
       const routeBusAliases = new Set(
@@ -1293,7 +1322,7 @@ async function lookupParentFromParentsCollection(phone: string) {
   }
 
   const normalizedCandidates = new Set(candidates.map((c) => normalizePhoneNumber(c)).filter(Boolean));
-  const parentDocs = await firestore.collection(PARENTS_COLLECTION).get();
+  const parentDocs = await getCachedCollection(PARENTS_COLLECTION);
   for (const docSnap of parentDocs.docs) {
     const data = docSnap.data() as Record<string, unknown>;
     const values = [
@@ -1345,7 +1374,7 @@ async function lookupParentFromParentsCollectionWithRef(phone: string): Promise<
   }
 
   const normalizedCandidates = new Set(candidates.map((c) => normalizePhoneNumber(c)).filter(Boolean));
-  const parentDocs = await firestore.collection(PARENTS_COLLECTION).get();
+  const parentDocs = await getCachedCollection(PARENTS_COLLECTION);
   for (const docSnap of parentDocs.docs) {
     const data = docSnap.data() as Record<string, unknown>;
     const values = [
@@ -1435,7 +1464,7 @@ async function getLastIssuedAdmissionNumberServer(): Promise<number> {
     return Math.floor(fromCounter);
   }
 
-  const studentsSnap = await firestore.collection(STUDENTS_COLLECTION).get();
+  const studentsSnap = await getCachedCollection(STUDENTS_COLLECTION);
   let maxExisting = 699;
   studentsSnap.docs.forEach((docSnap) => {
     const row = docSnap.data() as Record<string, unknown>;

@@ -1,3 +1,5 @@
+import { createSharedSubscription } from "./sharedSubscription";
+
 import {
   addDoc,
   collection,
@@ -115,32 +117,22 @@ function toStudentLookup(id: string, data: StudentFormData): StudentLookup {
   };
 }
 
+// Shared subscription for stock items
+const sharedStockItemsSub = createSharedSubscription(
+  query(collection(db, STOCK_ITEMS_COLLECTION), orderBy("createdAt", "desc")),
+  (snap) => snap.docs.map((d: any) => ({ id: d.id, ...(d.data() as Omit<StockItem, "id">) }))
+);
 export function subscribeStockItems(callback: (items: StockItem[]) => void, onError?: (error: unknown) => void): Unsubscribe {
-  const q = query(collection(db, STOCK_ITEMS_COLLECTION), orderBy("name", "asc"));
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      callback(snapshot.docs.map((row) => toStockItem(row.id, row.data() as Record<string, unknown>)));
-    },
-    (error) => {
-      console.error("[subscribeStockItems] snapshot failed", error);
-      if (onError) onError(error);
-    },
-  );
+  return sharedStockItemsSub(callback, onError);
 }
 
-export function subscribeStockTransactions(callback: (rows: StockTransaction[]) => void, onError?: (error: unknown) => void): Unsubscribe {
-  const q = query(collection(db, STOCK_TRANSACTIONS_COLLECTION), orderBy("createdAt", "desc"));
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      callback(snapshot.docs.map((row) => ({ id: row.id, ...(row.data() as Omit<StockTransaction, "id">) })));
-    },
-    (error) => {
-      console.error("[subscribeStockTransactions] snapshot failed", error);
-      if (onError) onError(error);
-    },
-  );
+// Shared subscription for stock transactions
+const sharedStockTransactionsSub = createSharedSubscription(
+  query(collection(db, STOCK_TRANSACTIONS_COLLECTION), orderBy("createdAt", "desc")),
+  (snap) => snap.docs.map((d: any) => ({ id: d.id, ...(d.data() as Omit<StockTransaction, "id">) }))
+);
+export function subscribeStockTransactions(callback: (transactions: StockTransaction[]) => void, onError?: (error: unknown) => void): Unsubscribe {
+  return sharedStockTransactionsSub(callback, onError);
 }
 
 export async function createStockItem(input: CreateStockItemInput): Promise<string> {

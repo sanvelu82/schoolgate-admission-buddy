@@ -422,16 +422,18 @@ class AuthService extends ChangeNotifier {
   Future<void> _clearLocalDeviceToken() async {
     try {
       final user = _currentUser;
-      if (user == null || user.role != 'parent') return;
+      if (user == null) return;
       
       final token = await FirebaseMessaging.instance.getToken();
       if (token == null || token.isEmpty) return;
 
-      final collection = _firestore.collection('parents');
+      final collectionName = user.role == 'parent' ? 'parents' : (user.role == 'staff' ? 'staff' : 'users');
+      final collection = _firestore.collection(collectionName);
       
       final direct = await collection.doc(user.id).get();
       if (direct.exists) {
         await direct.reference.update({
+          'fcmToken': FieldValue.delete(),
           'fcmTokens': FieldValue.arrayRemove([token]),
         });
       }
@@ -440,6 +442,7 @@ class AuthService extends ChangeNotifier {
         final result = await collection.where(field, isEqualTo: user.id).limit(10).get();
         for (final doc in result.docs) {
           await doc.reference.update({
+            'fcmToken': FieldValue.delete(),
             'fcmTokens': FieldValue.arrayRemove([token]),
           });
         }

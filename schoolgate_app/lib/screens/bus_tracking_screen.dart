@@ -1484,14 +1484,7 @@ class _LiveBusMapState extends State<_LiveBusMap> {
     required Map<String, dynamic> locationData,
     required latlng.LatLng currentLocation,
   }) {
-    final reportedHeading = _toDouble(locationData['heading']);
     final previousHeading = _derivedHeading;
-
-    if (reportedHeading != null && reportedHeading.abs() > 0.1) {
-      _derivedHeading = _smoothHeading(previousHeading, reportedHeading, factor: 0.45);
-      _lastBusLocation = currentLocation;
-      return _derivedHeading;
-    }
 
     final previous = _lastBusLocation;
     if (previous != null) {
@@ -1527,7 +1520,7 @@ class _LiveBusMapState extends State<_LiveBusMap> {
     final targetZoom = zoom ?? max(startZoom, 16.0);
     // Target rotation = negative heading so map "rotates under" bus
     final targetRotation = heading != null ? -heading : 0.0;
-    const steps = 18;
+    const steps = 10;
     var tick = 0;
 
     _recenterTimer = Timer.periodic(const Duration(milliseconds: 16), (timer) {

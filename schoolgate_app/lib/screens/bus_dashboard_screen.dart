@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../services/auth_service.dart';
 import 'bus_tracking_screen.dart';
 import 'bus_student_list_screen.dart';
+import 'view_fuel_bills_screen.dart';
 
 class BusDashboardScreen extends StatelessWidget {
   final String busId;
@@ -303,6 +304,18 @@ class BusDashboardScreen extends StatelessWidget {
                     icon: Icons.local_gas_station,
                     color: Colors.orange.shade600,
                     onTap: () => _showFuelBillForm(context),
+                  ),
+                  _buildDashboardCard(
+                    context: context,
+                    title: 'View Fuel Bills',
+                    icon: Icons.receipt_long,
+                    color: Colors.indigo.shade600,
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => ViewFuelBillsScreen(busId: busId, busNumber: busNumber)),
+                      );
+                    },
                   ),
                   _buildDashboardCard(
                     context: context,

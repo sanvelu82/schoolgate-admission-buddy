@@ -250,7 +250,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     final LocationSettings locationSettings = Platform.isAndroid
         ? AndroidSettings(
             accuracy: LocationAccuracy.bestForNavigation,
-            distanceFilter: 0,
+            distanceFilter: 5, // Requires 5 meters of physical movement before updating
             intervalDuration: Duration(seconds: 1),
             foregroundNotificationConfig: ForegroundNotificationConfig(
               notificationTitle: 'GPS tracking active',
@@ -260,7 +260,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           )
         : const LocationSettings(
             accuracy: LocationAccuracy.bestForNavigation,
-            distanceFilter: 0,
+            distanceFilter: 5,
           );
 
     // Push one immediate location so tracking starts even before stream updates arrive.

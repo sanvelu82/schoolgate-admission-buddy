@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:csv/csv.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'dart:io';
@@ -65,7 +64,13 @@ class _BusStudentListScreenState extends State<BusStudentListScreen> {
         ]);
       }
 
-      String csvData = Csv().encode(rows);
+      // Generate CSV string manually
+      String csvData = rows.map((row) {
+        return row.map((e) {
+          String val = e.toString().replaceAll('"', '""');
+          return '"$val"';
+        }).join(',');
+      }).join('\n');
       
       final directory = await getApplicationDocumentsDirectory();
       final path = "${directory.path}/bus_${widget.busNumber}_students.csv";

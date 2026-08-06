@@ -31,6 +31,7 @@ class DriverStudentsPage extends StatefulWidget {
 class _DriverStudentsPageState extends State<DriverStudentsPage> {
   bool _isLoading = true;
   String _tripType = 'morning'; // 'morning' or 'evening'
+  DateTime _selectedDate = DateTime.now();
   List<Map<String, dynamic>> _busStudents = [];
   Set<String> _morningScans = {};
   Set<String> _eveningScans = {};
@@ -103,12 +104,12 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
             .compareTo(b['studentFullName']?.toString() ?? ''));
       }
 
-      // Fetch today's scans
-      final morningScansList = await firebase.getTodayAttendanceForBus(widget.busId!, 'morning');
-      final eveningScansList = await firebase.getTodayAttendanceForBus(widget.busId!, 'evening');
+      // Fetch scans for selected date
+      final morningScansList = await firebase.getTodayAttendanceForBus(widget.busId!, 'morning', targetDate: _selectedDate);
+      final eveningScansList = await firebase.getTodayAttendanceForBus(widget.busId!, 'evening', targetDate: _selectedDate);
       
-      final morningGuestScansList = await firebase.getTodayGuestScans('morning');
-      final eveningGuestScansList = await firebase.getTodayGuestScans('evening');
+      final morningGuestScansList = await firebase.getTodayGuestScans('morning', targetDate: _selectedDate);
+      final eveningGuestScansList = await firebase.getTodayGuestScans('evening', targetDate: _selectedDate);
       
       final allStudents = await firebase.getAllStudents();
       
@@ -263,6 +264,63 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
           ),
           child: Column(
             children: [
+              // Admin Date Selector
+              if (widget.isAdmin)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.purple.shade50,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      IconButton(
+                        icon: Icon(Icons.chevron_left, color: Colors.purple.shade700),
+                        onPressed: () {
+                          setState(() => _selectedDate = _selectedDate.subtract(const Duration(days: 1)));
+                          _fetchData();
+                        },
+                      ),
+                      GestureDetector(
+                        onTap: () async {
+                          final picked = await showDatePicker(
+                            context: context,
+                            initialDate: _selectedDate,
+                            firstDate: DateTime(2020),
+                            lastDate: DateTime.now(),
+                          );
+                          if (picked != null) {
+                            setState(() => _selectedDate = picked);
+                            _fetchData();
+                          }
+                        },
+                        child: Row(
+                          children: [
+                            Icon(Icons.calendar_today, size: 16, color: Colors.purple.shade700),
+                            const SizedBox(width: 8),
+                            Text(
+                              "${_selectedDate.day}/${_selectedDate.month}/${_selectedDate.year}",
+                              style: TextStyle(fontWeight: FontWeight.bold, color: Colors.purple.shade800),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: Icon(Icons.chevron_right, color: Colors.purple.shade700),
+                        onPressed: _selectedDate.day == DateTime.now().day && 
+                                   _selectedDate.month == DateTime.now().month && 
+                                   _selectedDate.year == DateTime.now().year
+                            ? null
+                            : () {
+                                setState(() => _selectedDate = _selectedDate.add(const Duration(days: 1)));
+                                _fetchData();
+                              },
+                      ),
+                    ],
+                  ),
+                ),
               // Online/Offline Indicator
               if (!_isOnline)
                 Container(
