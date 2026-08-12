@@ -9,7 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { BookOpen, Save, IndianRupee, Bus, Printer, CalendarRange, Search, Download, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 import {
-  subscribeFeeStructures, saveFeeStructure, updateFeeStructure, subscribeAllFeeBills,
+  subscribeFeeStructures, saveFeeStructure, updateFeeStructure, subscribeAllFeeBills, checkBillNumberExists,
   getFeeBillsByRegNo, saveFeeBill, getStudentForFeeCollection, getFeeStructureByGrade,
   type FeeStructure, type StopFee, type FeeBill,
 } from "@/lib/feeService";
@@ -50,6 +50,7 @@ const FeeStructurePage = () => {
   const [currentBusPaid, setCurrentBusPaid] = useState<number | "">("");
   const [paymentMode, setPaymentMode] = useState<"cash" | "upi" | "card" | "bank-transfer">("cash");
   const [paymentNotes, setPaymentNotes] = useState("");
+  const [customBillNumber, setCustomBillNumber] = useState("");
   const [submittingPayment, setSubmittingPayment] = useState(false);
 
   // Load stops and students once on mount
@@ -148,6 +149,7 @@ const FeeStructurePage = () => {
     setCurrentAcademicPaid("");
     setCurrentBusPaid("");
     setPaymentNotes("");
+      setCustomBillNumber("");
     
     try {
       const student = await getStudentForFeeCollection(searchRegNo);
@@ -202,6 +204,13 @@ const FeeStructurePage = () => {
       return;
     }
 
+    if (customBillNumber) {
+      const exists = await checkBillNumberExists(customBillNumber);
+      if (exists) {
+        toast.error("This bill number has already been entered.");
+        return;
+      }
+    }
     setSubmittingPayment(true);
     try {
       const regNo = foundStudent.registrationNumber || foundStudent.admissionNumber || "UNKNOWN";
@@ -214,6 +223,7 @@ const FeeStructurePage = () => {
       const balanceAfterThis = Math.max(0, totalDueBeforeThis - totalPaidThisTime);
       
       const billData: Omit<FeeBill, "id" | "createdAt" | "updatedAt"> = {
+        billNumber: customBillNumber || undefined,
         regNo,
         studentName: foundStudent.studentFullName,
         className: foundStudent.classApplyingFor,
@@ -580,6 +590,14 @@ const FeeStructurePage = () => {
                   </div>
                   
                   <div className="grid grid-cols-2 gap-4 pt-2">
+                    <div className="space-y-2">
+                      <Label>Bill Number (Optional)</Label>
+                      <Input 
+                        placeholder="Auto-generated if empty"
+                        value={customBillNumber}
+                        onChange={(e) => setCustomBillNumber(e.target.value)}
+                      />
+                    </div>
                     <div className="space-y-2">
                       <Label>Payment Mode</Label>
                       <Select value={paymentMode} onValueChange={(val: any) => setPaymentMode(val)}>

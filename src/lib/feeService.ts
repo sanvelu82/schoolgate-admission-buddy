@@ -22,7 +22,7 @@ export interface FeeStructure {
 
 export interface FeeBill {
   id?: string;
-  billNumber?: number;
+  billNumber?: string | number;
   regNo: string;
   studentName: string;
   className: string;
@@ -107,6 +107,12 @@ export async function getFeeStructureByGrade(grade: string): Promise<FeeStructur
   return null;
 }
 
+export async function checkBillNumberExists(billNumber: string | number): Promise<boolean> {
+  const q = query(collection(db, BILL_COLLECTION), where("billNumber", "==", billNumber));
+  const snap = await getDocs(q);
+  return !snap.empty;
+}
+
 export async function saveFeeBill(data: Omit<FeeBill, "id" | "createdAt" | "updatedAt">): Promise<string> {
   const payload: Omit<FeeBill, "id"> = {
     ...data,
@@ -115,15 +121,19 @@ export async function saveFeeBill(data: Omit<FeeBill, "id" | "createdAt" | "upda
   };
 
   return runTransaction(db, async (transaction) => {
-    const counterRef = doc(db, BILL_COUNTER_COLLECTION, BILL_COUNTER_DOC);
-    const counterSnap = await transaction.get(counterRef);
-    const currentNumber = counterSnap.exists() ? Number(counterSnap.data().currentNumber ?? 3999) : 3999;
-    const nextBillNumber = currentNumber + 1;
+    let nextBillNumber = data.billNumber;
 
-    transaction.set(counterRef, {
-      currentNumber: nextBillNumber,
-      updatedAt: serverTimestamp(),
-    }, { merge: true });
+    if (!nextBillNumber) {
+      const counterRef = doc(db, BILL_COUNTER_COLLECTION, BILL_COUNTER_DOC);
+      const counterSnap = await transaction.get(counterRef);
+      const currentNumber = counterSnap.exists() ? Number(counterSnap.data().currentNumber ?? 3999) : 3999;
+      nextBillNumber = currentNumber + 1;
+
+      transaction.set(counterRef, {
+        currentNumber: nextBillNumber,
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+    }
 
     const billRef = doc(collection(db, BILL_COLLECTION));
     transaction.set(billRef, {
