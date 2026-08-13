@@ -37,6 +37,7 @@ export default function Pickup() {
 
   const [scanStatus, setScanStatus] = useState<"idle" | "scanning" | "error">("idle");
   const [cameraError, setCameraError] = useState<string>("");
+  const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
   
   const html5QrCodeRef = useRef<Html5Qrcode | null>(null);
   const lastScannedRef = useRef<{ code: string; timestamp: number } | null>(null);
@@ -174,6 +175,15 @@ export default function Pickup() {
   }, []);
 
   // Test voice button handler (direct user gesture)
+  const toggleCamera = async () => {
+    const newMode = facingMode === "environment" ? "user" : "environment";
+    setFacingMode(newMode);
+    if (scanStatus === "scanning") {
+      await stopScanner();
+      setTimeout(() => startScanner(newMode), 300);
+    }
+  };
+
   const testVoice = () => {
     // Resume audio context on user gesture
     getAudioCtx();
@@ -324,7 +334,7 @@ export default function Pickup() {
     }
   };
 
-  const startScanner = async () => {
+  const startScanner = async (mode = facingMode) => {
     // Unlock audio context on this user gesture so future speak()/beep() calls work
     getAudioCtx();
     // Also prime speechSynthesis with a silent utterance
@@ -348,7 +358,7 @@ export default function Pickup() {
         html5QrCodeRef.current = html5QrCode;
 
         await html5QrCode.start(
-          { facingMode: "environment" },
+          { facingMode: mode },
           {
             fps: 15,
             formatsToSupport: [
@@ -466,9 +476,14 @@ export default function Pickup() {
                 <div className="h-64 w-full border-2 border-dashed border-slate-300 rounded-xl flex flex-col items-center justify-center bg-slate-50">
                   <Camera className="h-12 w-12 text-slate-300 mb-4" />
                   <p className="text-slate-500 mb-4 text-center px-4">Camera is currently inactive</p>
-                  <Button onClick={startScanner} className="bg-indigo-600 hover:bg-indigo-700">
-                    Start Camera
-                  </Button>
+                  <div className="flex gap-2">
+                    <Button onClick={() => startScanner(facingMode)} className="bg-indigo-600 hover:bg-indigo-700">
+                      Start Camera
+                    </Button>
+                    <Button onClick={() => setFacingMode(m => m === "environment" ? "user" : "environment")} variant="outline">
+                      {facingMode === "environment" ? "Use Front Camera" : "Use Rear Camera"}
+                    </Button>
+                  </div>
                   {cameraError && <p className="text-sm text-red-500 mt-4 text-center px-4 max-w-sm">{cameraError}</p>}
                 </div>
               ) : (
@@ -476,9 +491,14 @@ export default function Pickup() {
                   <div className="relative w-full max-w-sm overflow-hidden rounded-xl border-4 border-slate-800 shadow-xl bg-black">
                     <div id="pickup-scanner-reader" className="w-full" style={{ minHeight: "250px" }}></div>
                   </div>
-                  <Button onClick={stopScanner} variant="outline" className="w-full max-w-sm">
-                    Stop Camera
-                  </Button>
+                  <div className="flex gap-2 w-full max-w-sm">
+                    <Button onClick={stopScanner} variant="outline" className="flex-1">
+                      Stop
+                    </Button>
+                    <Button onClick={toggleCamera} variant="outline" className="flex-1">
+                      {facingMode === "environment" ? "Front Cam" : "Rear Cam"}
+                    </Button>
+                  </div>
                   <p className="text-sm text-slate-500 text-center animate-pulse">Scanning...</p>
                 </div>
               )}
