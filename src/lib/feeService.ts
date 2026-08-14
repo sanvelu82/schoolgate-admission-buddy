@@ -177,22 +177,23 @@ export function subscribeAllFeeBills(callback: (bills: FeeBill[]) => void, onErr
   );
 }
 
-export async function getStudentForFeeCollection(regNoOrAdmission: string): Promise<(StudentFormData & { id: string }) | null> {
-  const normalized = regNoOrAdmission.trim();
-  if (!normalized) return null;
+export async function searchStudentsForFeeCollection(searchTerm: string): Promise<(StudentFormData & { id: string })[]> {
+  const normalized = searchTerm.trim();
+  if (!normalized) return [];
 
-  // Try searching by registrationNumber first
   let q = query(collection(db, "students"), where("registrationNumber", "==", normalized), limit(1));
   let snap = await getDocs(q);
-  
-  if (snap.empty) {
-    // Fallback to admissionNumber
-    q = query(collection(db, "students"), where("admissionNumber", "==", normalized), limit(1));
-    snap = await getDocs(q);
-  }
+  if (!snap.empty) return [{ id: snap.docs[0].id, ...(snap.docs[0].data() as StudentFormData) }];
 
-  if (snap.empty) return null;
+  q = query(collection(db, "students"), where("admissionNumber", "==", normalized), limit(1));
+  snap = await getDocs(q);
+  if (!snap.empty) return [{ id: snap.docs[0].id, ...(snap.docs[0].data() as StudentFormData) }];
+
+  const allSnap = await getDocs(collection(db, "students"));
+  const lowerSearch = normalized.toLowerCase();
+  const matches = allSnap.docs
+    .map(d => ({ id: d.id, ...(d.data() as StudentFormData) }))
+    .filter(s => (s.studentFullName || "").toLowerCase().includes(lowerSearch));
   
-  const docSnap = snap.docs[0];
-  return { id: docSnap.id, ...(docSnap.data() as StudentFormData) };
+  return matches;
 }

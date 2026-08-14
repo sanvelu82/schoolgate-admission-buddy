@@ -10,7 +10,7 @@ import { BookOpen, Save, IndianRupee, Bus, Printer, CalendarRange, Search, Downl
 import { toast } from "sonner";
 import {
   subscribeFeeStructures, saveFeeStructure, updateFeeStructure, subscribeAllFeeBills, checkBillNumberExists,
-  getFeeBillsByRegNo, saveFeeBill, getStudentForFeeCollection, getFeeStructureByGrade,
+  getFeeBillsByRegNo, saveFeeBill, searchStudentsForFeeCollection, getFeeStructureByGrade,
   type FeeStructure, type StopFee, type FeeBill,
 } from "@/lib/feeService";
 import { fetchStops, type BusStop } from "@/lib/transportService";
@@ -40,6 +40,7 @@ const FeeStructurePage = () => {
   const [searchRegNo, setSearchRegNo] = useState("");
   const [searchingStudent, setSearchingStudent] = useState(false);
   const [foundStudent, setFoundStudent] = useState<(StudentFormData & { id: string }) | null>(null);
+  const [matchingStudents, setMatchingStudents] = useState<any[]>([]);
   
   const [academicTotalDue, setAcademicTotalDue] = useState(0);
   const [busTotalDue, setBusTotalDue] = useState(0);
@@ -142,36 +143,19 @@ const FeeStructurePage = () => {
   // LOGIC: COLLECTION (TAB 1)
   // =========================================================================
 
-  const handleSearchStudent = async () => {
-    if (!searchRegNo.trim()) return;
-    setSearchingStudent(true);
-    setFoundStudent(null);
-    setCurrentAcademicPaid("");
-    setCurrentBusPaid("");
-    setPaymentNotes("");
-      setCustomBillNumber("");
-    
+  const selectStudentForFee = async (student: any) => {
+    setMatchingStudents([]);
+    setFoundStudent(student);
     try {
-      const student = await getStudentForFeeCollection(searchRegNo);
-      if (!student) {
-        toast.error("Student not found. Check Registration / Admission Number.");
-        setSearchingStudent(false);
-        return;
-      }
-      setFoundStudent(student);
-
-      // The student record is the single source of truth for their specific fees (including manual overrides, RTE, scholarships, etc.)
       const baseBusFee = Number(student.vanFee || 0);
       const totalFinalFee = Number(student.finalFee || student.totalFee || 0);
       const baseAcademicFee = Math.max(0, totalFinalFee - baseBusFee);
 
-      // We still fetch the fee structure just to warn if it's missing, but we don't rely on it for the dues.
       const feeStruct = await getFeeStructureByGrade(student.classApplyingFor);
       if (!feeStruct) {
         toast.warning(`Note: No global fee structure defined for class ${student.classApplyingFor}.`);
       }
       
-      // Fetch previous bills
       const regNoToUse = student.registrationNumber || student.admissionNumber;
       const previousBills = await getFeeBillsByRegNo(regNoToUse);
       
@@ -186,9 +170,36 @@ const FeeStructurePage = () => {
       setBusTotalDue(baseBusFee);
       setAcademicPreviouslyPaid(pastAcPaid);
       setBusPreviouslyPaid(pastBusPaid);
-      
     } catch (err) {
-      toast.error("Error fetching student details");
+      toast.error("Error loading student details");
+    }
+  };
+
+  const handleSearchStudent = async () => {
+    if (!searchRegNo.trim()) return;
+    setSearchingStudent(true);
+    setFoundStudent(null);
+    setMatchingStudents([]);
+    setCurrentAcademicPaid("");
+    setCurrentBusPaid("");
+    setPaymentNotes("");
+    setCustomBillNumber("");
+    
+    try {
+      const students = await searchStudentsForFeeCollection(searchRegNo);
+      if (!students || students.length === 0) {
+        toast.error("No student found with that Name or ID.");
+        setSearchingStudent(false);
+        return;
+      }
+      
+      if (students.length === 1) {
+        await selectStudentForFee(students[0]);
+      } else {
+        setMatchingStudents(students);
+      }
+    } catch (err) {
+      toast.error("Error searching for student");
     } finally {
       setSearchingStudent(false);
     }
@@ -500,7 +511,7 @@ const FeeStructurePage = () => {
             <CardContent>
               <div className="flex flex-col sm:flex-row gap-3 max-w-lg">
                 <Input 
-                  placeholder="Enter Registration or Admission Number..." 
+                  placeholder="Search by Name, Reg No or Admission No..." 
                   value={searchRegNo}
                   onChange={(e) => setSearchRegNo(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter") handleSearchStudent() }}
@@ -513,7 +524,36 @@ const FeeStructurePage = () => {
             </CardContent>
           </Card>
 
-          {foundStudent && (
+          
+          {matchingStudents.length > 0 && (
+            <Card className="border-0 shadow-sm border-t-4 border-t-orange-500 mb-4">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base font-semibold">Multiple Students Found</CardTitle>
+                <CardDescription>Please select the correct student from the list below:</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="flex flex-col gap-2 max-h-60 overflow-y-auto pr-2">
+                  {matchingStudents.map(s => (
+                    <Button 
+                      key={s.id} 
+                      variant="outline" 
+                      className="justify-start h-auto py-3 px-4 flex flex-col items-start gap-1"
+                      onClick={() => selectStudentForFee(s)}
+                    >
+                      <div className="font-semibold text-slate-800">{s.studentFullName}</div>
+                      <div className="text-xs text-slate-500 flex gap-2">
+                        <span>Reg: {s.registrationNumber || "N/A"}</span>
+                        <span>•</span>
+                        <span>Class: {s.classApplyingFor} {s.section || ""}</span>
+                        <span>•</span>
+                        <span>Father: {s.fatherName}</span>
+                      </div>
+                    </Button>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}\n          {foundStudent && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               <Card className="border-0 shadow-sm border-t-4 border-t-primary">
                 <CardHeader className="pb-3">
