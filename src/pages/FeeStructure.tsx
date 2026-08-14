@@ -553,7 +553,8 @@ const FeeStructurePage = () => {
                 </div>
               </CardContent>
             </Card>
-          )}\n          {foundStudent && (
+          )}
+          {foundStudent && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               <Card className="border-0 shadow-sm border-t-4 border-t-primary">
                 <CardHeader className="pb-3">
