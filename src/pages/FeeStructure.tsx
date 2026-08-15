@@ -52,6 +52,7 @@ const FeeStructurePage = () => {
   const [paymentMode, setPaymentMode] = useState<"cash" | "upi" | "card" | "bank-transfer">("cash");
   const [paymentNotes, setPaymentNotes] = useState("");
   const [customBillNumber, setCustomBillNumber] = useState("");
+  const [customBillDate, setCustomBillDate] = useState(new Date().toISOString().split("T")[0]);
   const [submittingPayment, setSubmittingPayment] = useState(false);
 
   // Load stops and students once on mount
@@ -184,6 +185,7 @@ const FeeStructurePage = () => {
     setCurrentBusPaid("");
     setPaymentNotes("");
     setCustomBillNumber("");
+    setCustomBillDate(new Date().toISOString().split("T")[0]);
     
     try {
       const students = await searchStudentsForFeeCollection(searchRegNo);
@@ -234,6 +236,7 @@ const FeeStructurePage = () => {
       const balanceAfterThis = Math.max(0, totalDueBeforeThis - totalPaidThisTime);
       
       const billData: Omit<FeeBill, "id" | "createdAt" | "updatedAt"> = {
+        billDate: customBillDate || new Date().toISOString().split("T")[0],
         billNumber: customBillNumber || undefined,
         regNo,
         studentName: foundStudent.studentFullName,
@@ -288,7 +291,9 @@ const FeeStructurePage = () => {
   // LOGIC: HISTORY & EXPORT (TAB 2)
   // =========================================================================
 
-  const getBillDateKey = (timestamp: unknown): string => {
+  const getBillDateKey = (timestampOrBill: any): string => {
+    if (timestampOrBill && timestampOrBill.billDate) return timestampOrBill.billDate;
+    const timestamp = timestampOrBill && timestampOrBill.createdAt ? timestampOrBill.createdAt : timestampOrBill;
     const rawMillis = (timestamp as { toMillis?: () => number } | undefined)?.toMillis?.() ?? Number(timestamp);
     const date = new Date(rawMillis);
     if (Number.isNaN(date.getTime())) return "";
@@ -299,17 +304,28 @@ const FeeStructurePage = () => {
     return `${year}-${month}-${day}`;
   };
 
-  const formatBillDateTime = (timestamp: unknown): { date: string; time: string } => {
+  const formatBillDateTime = (billOrTimestamp: any): { date: string; time: string } => {
+    let dateStr = "";
+    let timeStr = "";
+    
+    if (billOrTimestamp && billOrTimestamp.billDate) {
+      const parts = billOrTimestamp.billDate.split("-");
+      if (parts.length === 3) dateStr = parts[2] + "/" + parts[1] + "/" + parts[0];
+    }
+    
+    const timestamp = billOrTimestamp && billOrTimestamp.createdAt ? billOrTimestamp.createdAt : billOrTimestamp;
     const rawMillis = (timestamp as { toMillis?: () => number } | undefined)?.toMillis?.() ?? Number(timestamp);
     const date = new Date(rawMillis);
-    if (Number.isNaN(date.getTime())) {
-      return { date: "N/A", time: "N/A" };
+    
+    if (!Number.isNaN(date.getTime())) {
+      if (!dateStr) dateStr = date.toLocaleDateString("en-IN");
+      timeStr = date.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    } else {
+      if (!dateStr) dateStr = "N/A";
+      timeStr = "N/A";
     }
 
-    return {
-      date: date.toLocaleDateString("en-IN"),
-      time: date.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
-    };
+    return { date: dateStr, time: timeStr };
   };
 
   const filteredBills = useMemo(() => {
@@ -319,7 +335,7 @@ const FeeStructurePage = () => {
     const yesterdayKey = getBillDateKey(yesterday);
 
     return bills.filter((bill) => {
-      const billKey = getBillDateKey(bill.createdAt);
+      const billKey = getBillDateKey(bill);
       if (!billKey) return false;
 
       if (billFilterMode === "today") {
@@ -369,7 +385,7 @@ const FeeStructurePage = () => {
     ];
 
     const rows = filteredBills.map(bill => {
-      const { date, time } = formatBillDateTime(bill.createdAt);
+      const { date, time } = formatBillDateTime(bill);
       const billNumber = bill.billNumber ? `BL-${String(bill.billNumber).padStart(4, "0")}` : "N/A";
       return [
         billNumber,
@@ -402,7 +418,7 @@ const FeeStructurePage = () => {
 
   const handlePrintReceipt = (bill: FeeBill) => {
     const billNumber = bill.billNumber ? String(bill.billNumber).padStart(4, "0") : "N/A";
-    const { date, time } = formatBillDateTime(bill.createdAt);
+    const { date, time } = formatBillDateTime(bill);
     const printWindow = window.open("", "", "height=650,width=850");
 
     if (!printWindow) {
@@ -630,17 +646,25 @@ const FeeStructurePage = () => {
                     />
                   </div>
                   
-                  <div className="grid grid-cols-2 gap-4 pt-2">
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
                     <div className="space-y-2">
-                      <Label>Bill Number (Optional)</Label>
+                      <Label>Date</Label>
                       <Input 
-                        placeholder="Auto-generated if empty"
+                        type="date"
+                        value={customBillDate}
+                        onChange={(e) => setCustomBillDate(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Bill Number</Label>
+                      <Input 
+                        placeholder="Auto"
                         value={customBillNumber}
                         onChange={(e) => setCustomBillNumber(e.target.value)}
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label>Payment Mode</Label>
+                      <Label>Mode</Label>
                       <Select value={paymentMode} onValueChange={(val: any) => setPaymentMode(val)}>
                         <SelectTrigger><SelectValue/></SelectTrigger>
                         <SelectContent>
@@ -699,6 +723,9 @@ const FeeStructurePage = () => {
                           const studentBills = bills
                             .filter(b => b.regNo === foundStudent.registrationNumber || b.regNo === foundStudent.admissionNumber)
                             .sort((a, b) => {
+                               const aDate = a.billDate || "";
+                               const bDate = b.billDate || "";
+                               if (aDate !== bDate) return bDate.localeCompare(aDate);
                                const ta = a.createdAt?.seconds || 0;
                                const tb = b.createdAt?.seconds || 0;
                                return tb - ta;
@@ -713,7 +740,7 @@ const FeeStructurePage = () => {
                           runningBalance = Math.max(0, runningBalance);
 
                           return studentBills.map((bill, index) => {
-                            const { date } = formatBillDateTime(bill.createdAt);
+                            const { date } = formatBillDateTime(bill);
                             const billNumber = bill.billNumber ? `BL-${String(bill.billNumber).padStart(4, "0")}` : "N/A";
                             const modeLabel = bill.paymentMode ? bill.paymentMode.charAt(0).toUpperCase() + bill.paymentMode.slice(1).replace("-", " ") : "N/A";
                             const paidThisTime = Math.max(0, Number(bill.totalPaid || 0));
@@ -835,7 +862,7 @@ const FeeStructurePage = () => {
                       ) : (
                         (() => {
                           return filteredBills.map((bill) => {
-                            const { date } = formatBillDateTime(bill.createdAt);
+                            const { date } = formatBillDateTime(bill);
                             const billNumber = bill.billNumber ? `BL-${String(bill.billNumber).padStart(4, "0")}` : "N/A";
                             const modeLabel = bill.paymentMode ? bill.paymentMode.charAt(0).toUpperCase() + bill.paymentMode.slice(1).replace("-", " ") : "N/A";
                             const paidThisTime = Math.max(0, Number(bill.totalPaid || 0));
@@ -850,9 +877,12 @@ const FeeStructurePage = () => {
                                const currentTotalDue = baseAcademicFee + baseBusFee;
                                
                                const allTheirBills = bills.filter(b => b.regNo === bill.regNo).sort((a, b) => {
-                                  const ta = a.createdAt?.seconds || 0;
-                                  const tb = b.createdAt?.seconds || 0;
-                                  return tb - ta; // newest first
+                                  const aDate = a.billDate || "";
+                               const bDate = b.billDate || "";
+                               if (aDate !== bDate) return bDate.localeCompare(aDate);
+                               const ta = a.createdAt?.seconds || 0;
+                               const tb = b.createdAt?.seconds || 0;
+                               return tb - ta; // newest first
                                });
                                
                                let totalPaidAllTime = 0;

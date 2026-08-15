@@ -21,6 +21,7 @@ export interface FeeStructure {
 }
 
 export interface FeeBill {
+  billDate?: string;
   id?: string;
   billNumber?: string | number;
   regNo: string;
