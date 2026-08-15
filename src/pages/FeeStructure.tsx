@@ -217,6 +217,11 @@ const FeeStructurePage = () => {
       return;
     }
 
+    if (!customBillNumber.trim()) {
+      toast.error("Bill Number is required.");
+      return;
+    }
+
     if (customBillNumber) {
       const exists = await checkBillNumberExists(customBillNumber);
       if (exists) {
@@ -656,9 +661,9 @@ const FeeStructurePage = () => {
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label>Bill Number</Label>
+                      <Label>Bill Number *</Label>
                       <Input 
-                        placeholder="Auto"
+                        placeholder="Enter Bill Number"
                         value={customBillNumber}
                         onChange={(e) => setCustomBillNumber(e.target.value)}
                       />
