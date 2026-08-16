@@ -220,7 +220,16 @@ class NotificationService {
 
     await _tokenRefreshSubscription?.cancel();
     _tokenRefreshSubscription = _messaging.onTokenRefresh.listen((newToken) async {
+      final oldToken = _lastKnownToken;
       _lastKnownToken = newToken;
+      // Remove stale old token first, then register new one.
+      // Keeps fcmTokens containing exactly 1 token at all times.
+      if (oldToken != null && oldToken.isNotEmpty && oldToken != newToken) {
+        await firebaseService.unregisterParentFcmToken(
+          parentId: parentId,
+          token: oldToken,
+        );
+      }
       await firebaseService.registerParentFcmToken(
         parentId: parentId,
         token: newToken,

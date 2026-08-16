@@ -1160,7 +1160,7 @@ class FirebaseService {
     for (final parentDoc in parentDocs) {
       await _firestore.collection(parentsCollection).doc(parentDoc.id).set({
         'fcmToken': normalizedToken,
-        'fcmTokens': FieldValue.arrayUnion(<String>[normalizedToken]),
+        'fcmTokens': <String>[normalizedToken], // Replace entire array — single-device login means only 1 active token.
         'fcmTokenUpdatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
     }

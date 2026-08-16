@@ -428,6 +428,100 @@ async function upsertParentStudentIds(
   await setDoc(doc(db, PARENTS_COLLECTION, normalizedPhone), payload, { merge: true });
 }
 
+
+/**
+ * Migrates a student's ID from one parent phone document to another.
+ * Called when fatherMobile is changed on a student record.
+ *
+ * Case 1 — new phone already exists in parents:
+ *   - Remove studentDocId from old phone's studentIds.
+ *   - Add studentDocId to new phone's studentIds.
+ *
+ * Case 2 — new phone does NOT exist in parents:
+ *   - Create a new parent doc at newPhone with basic profile fields only
+ *     (name, parentIdNumber) and studentIds: [studentDocId].
+ *   - Remove studentDocId from old phone's studentIds.
+ *
+ * In both cases: if the old phone's studentIds becomes empty, delete it.
+ */
+async function migrateParentPhone(
+  oldPhone: string,
+  newPhone: string,
+  studentDocId: string,
+  parentName: string,
+  parentIdNumber: string,
+): Promise<void> {
+  const { arrayUnion, arrayRemove } = await import("firebase/firestore");
+
+  const normOld = normalizePhoneNumber(oldPhone);
+  const normNew = normalizePhoneNumber(newPhone);
+
+  // Nothing to do if phones are the same or either is empty.
+  if (!normOld || !normNew || normOld === normNew) return;
+
+  // Fetch old parent doc first so we can copy profile fields (photos etc.) into the new doc.
+  const oldParentDoc = await findParentByPhoneCandidates(normOld);
+  const oldData = oldParentDoc ? (oldParentDoc.data() as Record<string, unknown>) : {};
+
+  // Step 1: Handle the NEW phone parent document
+  const newParentRef = doc(db, PARENTS_COLLECTION, normNew);
+  const newParentSnap = await getDoc(newParentRef);
+
+  if (newParentSnap.exists()) {
+    // Case 1: new phone already has a parent doc — just add this student.
+    await updateDoc(newParentRef, {
+      studentIds: arrayUnion(studentDocId),
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    // Case 2: new phone doesn't exist — create a new parent doc.
+    // Copy profile fields from old doc; exclude session/device/token data.
+    const newParentPayload: Record<string, unknown> = {
+      phone: normNew,
+      mobile: normNew,
+      phoneDigits: normNew,
+      phoneLast10: normNew,
+      name: parentName || oldData.name || "",
+      parentIdNumber: parentIdNumber || oldData.parentIdNumber || "",
+      studentIds: [studentDocId],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    // Copy photo URLs if they exist on the old doc.
+    const fatherPhotoUrl = oldData.fatherPhotoUrl ?? oldData.fatherPhoto ?? null;
+    const motherPhotoUrl = oldData.motherPhotoUrl ?? oldData.motherPhoto ?? null;
+    if (fatherPhotoUrl) newParentPayload.fatherPhotoUrl = fatherPhotoUrl;
+    if (motherPhotoUrl) newParentPayload.motherPhotoUrl = motherPhotoUrl;
+
+    // Copy email fields if present.
+    if (oldData.fatherEmail) newParentPayload.fatherEmail = oldData.fatherEmail;
+    if (oldData.motherEmail) newParentPayload.motherEmail = oldData.motherEmail;
+
+    await setDoc(newParentRef, newParentPayload);
+  }
+
+  // Step 2: Remove student from OLD phone parent document
+  if (!oldParentDoc) return; // Old parent doc doesn't exist — nothing to clean up.
+
+  const oldStudentIds: string[] = Array.isArray(oldData.studentIds)
+    ? (oldData.studentIds as string[])
+    : [];
+
+  const remaining = oldStudentIds.filter((sid) => sid !== studentDocId);
+
+  if (remaining.length === 0) {
+    // No students left — delete the old parent doc entirely.
+    await deleteDoc(oldParentDoc.ref);
+  } else {
+    // Still has other students — just remove this one.
+    await updateDoc(oldParentDoc.ref, {
+      studentIds: arrayRemove(studentDocId),
+      updatedAt: serverTimestamp(),
+    });
+  }
+}
+
 // ─── Public API ──────────────────────────────────────────────────────────────
 
 export interface ParentPhotoLookup {
@@ -866,6 +960,16 @@ export async function updateStudent(id: string, data: Partial<StudentFormData>):
   const normalizedPhone = normalizePhoneNumber(readString(data.fatherMobile) ?? null);
   const parentIdentifier = normalizedPhone || reg;
 
+  // Fetch old phone BEFORE any writes so we can migrate the parent doc if needed.
+  let oldFatherMobile: string | null = null;
+  if (data.fatherMobile !== undefined) {
+    const currentSnap = await getDoc(doc(db, STUDENTS_COLLECTION, id));
+    if (currentSnap.exists()) {
+      const cur = currentSnap.data() as Partial<StudentFormData>;
+      oldFatherMobile = normalizePhoneNumber(readString(cur.fatherMobile) ?? null);
+    }
+  }
+
   let updatedParentPhotos = false;
 
   if (typeof updates.studentPhoto === "string" && updates.studentPhoto.startsWith("data:")) {
@@ -959,6 +1063,14 @@ export async function updateStudent(id: string, data: Partial<StudentFormData>):
       typeof updates.parentIdNumber === "string" ? updates.parentIdNumber : undefined,
       typeof updates.fatherName === "string" ? updates.fatherName : undefined
     );
+  }
+
+  // Migrate parent phone if fatherMobile changed.
+  if (oldFatherMobile && normalizedPhone && oldFatherMobile !== normalizedPhone) {
+    const studentDocId = reg !== id ? reg : id;
+    const parentName = typeof updates.fatherName === "string" ? updates.fatherName : "";
+    const parentIdNum = typeof updates.parentIdNumber === "string" ? updates.parentIdNumber : "";
+    await migrateParentPhone(oldFatherMobile, normalizedPhone, studentDocId, parentName, parentIdNum);
   }
 }
 
