@@ -51,7 +51,7 @@ android {
 
     packaging {
         jniLibs {
-            // keepDebugSymbols.add("**/*.so")
+            keepDebugSymbols.add("**/*.so")
         }
     }
 

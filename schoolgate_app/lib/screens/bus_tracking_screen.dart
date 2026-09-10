@@ -120,7 +120,9 @@ class _BusTrackingScreenState extends State<BusTrackingScreen> {
       final cachedDriverPhone = prefs.getString(cacheDriverPhoneKey);
       if (cachedBusId != null && cachedBusId.isNotEmpty && mounted) {
         setState(() {
-          _activeBusId = cachedBusId;
+          // BUG FIX: Normalize to lowercase so cached uppercase keys
+          // (e.g. 'TN29DW7992') don't differ from live lowercase RTDB keys.
+          _activeBusId = cachedBusId.toLowerCase();
           _resolvedBusNumber = cachedBusNumber ?? cachedBusId;
           _resolvedDriverName = cachedDriverName;
           _resolvedDriverPhone = cachedDriverPhone;
@@ -2123,7 +2125,7 @@ class _LiveBusMapState extends State<_LiveBusMap> {
                     ),
                     children: [
                       TileLayer(
-                        urlTemplate: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+                        urlTemplate: 'https://a.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
                         retinaMode: true,
                         userAgentPackageName: 'com.schoolgate.app',
                       ),

@@ -21,7 +21,7 @@ class _TransportAdminHomeScreenState extends State<TransportAdminHomeScreen> {
   @override
   void initState() {
     super.initState();
-    // Subscribe to admin tracking alerts
+    // Subscribe to admin tracking alerts only for this admin session.
     try {
       FirebaseMessaging.instance.subscribeToTopic('admin_alerts');
     } catch (e) {
@@ -29,6 +29,17 @@ class _TransportAdminHomeScreenState extends State<TransportAdminHomeScreen> {
     }
 
     _loadDriverNames();
+  }
+
+  @override
+  void dispose() {
+    // Unsubscribe from admin topic when leaving this screen (e.g., logout).
+    // This prevents a previously-admin device from receiving admin alerts
+    // after switching to a parent or other role.
+    try {
+      FirebaseMessaging.instance.unsubscribeFromTopic('admin_alerts');
+    } catch (_) {}
+    super.dispose();
   }
 
   Future<void> _loadDriverNames() async {

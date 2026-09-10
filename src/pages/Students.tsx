@@ -99,7 +99,7 @@ const Students = () => {
   const [printingStudent, setPrintingStudent] = useState<FirestoreStudent | null>(null);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [selectedExportColumns, setSelectedExportColumns] = useState<string[]>([
-    "regNo", "admNo", "name", "gender", "dob", "class", "section", "father", "fatherMobile", "mother", "motherMobile", "bloodGroup", "stop", "busNumber", "rte", "address"
+    "regNo", "admNo", "name", "gender", "dob", "class", "section", "father", "fatherMobile", "mother", "motherMobile", "bloodGroup", "stop", "busNumber", "rte", "address", "studentPhoto"
   ]);
 
   useEffect(() => {
@@ -337,6 +337,7 @@ const Students = () => {
     { id: "busNumber", label: "Bus Number", get: (s: FirestoreStudent) => getBusNumber(s.stopId, s.vanNumber) },
     { id: "rte", label: "RTE Applied", get: (s: FirestoreStudent) => s.rteApplied || "" },
     { id: "address", label: "Address", get: (s: FirestoreStudent) => [s.addressLine1, s.addressLine2, s.city, s.state, s.pincode].filter(Boolean).join(", ") },
+    { id: "studentPhoto", label: "Student Photo URL", get: (s: FirestoreStudent) => s.studentPhoto || "" },
   ];
 
   const handleExportCSV = () => {

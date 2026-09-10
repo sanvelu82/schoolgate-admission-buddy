@@ -449,6 +449,11 @@ class AuthService extends ChangeNotifier {
       }
       
       await FirebaseMessaging.instance.deleteToken();
+      // Also unsubscribe from admin topic — guards against the case where
+      // a transport admin logs out and a parent logs in on the same device.
+      try {
+        await FirebaseMessaging.instance.unsubscribeFromTopic('admin_alerts');
+      } catch (_) {}
       print('DEBUG: FCM token successfully cleared on logout.');
     } catch (e) {
       print('DEBUG: Failed to clear local device FCM token: $e');

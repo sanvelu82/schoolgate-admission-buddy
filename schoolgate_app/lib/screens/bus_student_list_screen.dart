@@ -50,7 +50,7 @@ class _BusStudentListScreenState extends State<BusStudentListScreen> {
 
       List<List<dynamic>> rows = [];
       // Headers
-      rows.add(["Reg No", "Student Name", "Class", "Section", "Stop Name", "Parent Mobile"]);
+      rows.add(["Reg No", "Student Name", "Class", "Section", "Stop Name", "Parent Mobile", "Student Photo"]);
 
       // Data
       for (var s in students) {
@@ -61,6 +61,7 @@ class _BusStudentListScreenState extends State<BusStudentListScreen> {
           s['section'] ?? '',
           s['pickupLocation'] ?? '',
           s['fatherMobile'] ?? s['motherMobile'] ?? '',
+          s['studentPhoto'] ?? '',
         ]);
       }
 

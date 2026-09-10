@@ -1,5 +1,4 @@
 import 'dart:async';
-
 import 'dart:convert';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -12,33 +11,45 @@ import 'firebase_service.dart';
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   // Message delivery in background/terminated state is handled by the OS tray.
 
-    if (message.data['type'] == 'admin_voice_alert') {
-      final driverName = message.data['driverName'] ?? 'Driver';
-      final busId = message.data['busId'] ?? 'A Bus';
-      final started = message.data['started'] == 'true';
-      
-      final prefs = await SharedPreferences.getInstance();
-      final userJson = prefs.getString('schoolgate_session_user');
-      String adminName = 'Admin';
-      if (userJson != null) {
-        try {
-          final userData = jsonDecode(userJson);
-          adminName = userData['name']?.toString().split(' ').first ?? 'Admin';
-        } catch (_) {}
-      }
+  if (message.data['type'] == 'admin_voice_alert') {
+    final prefs = await SharedPreferences.getInstance();
+    final userJson = prefs.getString('schoolgate_session_user');
 
-      final hour = DateTime.now().hour;
-      final greeting = hour < 12 ? 'Good Morning' : (hour < 17 ? 'Good Afternoon' : 'Good Evening');
-      final action = started ? 'started' : 'stopped';
-      
-      final speechText = "$greeting Admin Mr $adminName, $busId has $action sharing Location";
-      
-      final flutterTts = FlutterTts();
-      await flutterTts.awaitSpeakCompletion(true);
-      await flutterTts.setVolume(1.0);
-      await flutterTts.speak(speechText);
-      return;
+    // ── ROLE CHECK ──────────────────────────────────────────────────────────
+    // Only play the admin voice alert if the CURRENTLY logged-in user is
+    // actually a transport admin. Prevents the alert firing on a parent's
+    // device that previously had the admin logged in.
+    String? userRole;
+    String adminName = 'Admin';
+    if (userJson != null) {
+      try {
+        final userData = jsonDecode(userJson);
+        userRole = userData['role']?.toString().toLowerCase();
+        adminName = userData['name']?.toString().split(' ').first ?? 'Admin';
+      } catch (_) {}
     }
+
+    final isAdmin = userRole == 'transport_admin' ||
+        userRole == 'transportadmin' ||
+        userRole == 'admin';
+
+    if (!isAdmin) return; // Not an admin — do not speak.
+
+    final busId = message.data['busId'] ?? 'A Bus';
+    final started = message.data['started'] == 'true';
+
+    final hour = DateTime.now().hour;
+    final greeting =
+        hour < 12 ? 'Good Morning' : (hour < 17 ? 'Good Afternoon' : 'Good Evening');
+    final action = started ? 'started' : 'stopped';
+
+    final speechText = '$greeting Mr $adminName, $busId has $action sharing Location';
+
+    final flutterTts = FlutterTts();
+    await flutterTts.awaitSpeakCompletion(true);
+    await flutterTts.setVolume(1.0);
+    await flutterTts.speak(speechText);
+  }
 }
 
 class NotificationService {
@@ -88,7 +99,7 @@ class NotificationService {
     // Create fresh channels with correct sound
     await androidPlugin?.createNotificationChannel(_arrivalChannel);
     await androidPlugin?.createNotificationChannel(_parentAlertChannel);
-    
+
     // Request permission for Android 13+ (POST_NOTIFICATIONS)
     await androidPlugin?.requestNotificationsPermission();
 
@@ -112,28 +123,38 @@ class NotificationService {
     final body = notification?.body ??
         (message.data['body']?.toString() ?? 'Bus status updated');
 
-    
     if (message.data['type'] == 'admin_voice_alert') {
-      final driverName = message.data['driverName'] ?? 'Driver';
-      final busId = message.data['busId'] ?? 'A Bus';
-      final started = message.data['started'] == 'true';
-      
       final prefs = await SharedPreferences.getInstance();
       final userJson = prefs.getString('schoolgate_session_user');
+
+      // ── ROLE CHECK ────────────────────────────────────────────────────────
+      // Only play admin TTS for transport admin roles.
+      String? userRole;
       String adminName = 'Admin';
       if (userJson != null) {
         try {
           final userData = jsonDecode(userJson);
+          userRole = userData['role']?.toString().toLowerCase();
           adminName = userData['name']?.toString().split(' ').first ?? 'Admin';
         } catch (_) {}
       }
 
+      final isAdmin = userRole == 'transport_admin' ||
+          userRole == 'transportadmin' ||
+          userRole == 'admin';
+
+      if (!isAdmin) return; // Not an admin — do not speak.
+
+      final busId = message.data['busId'] ?? 'A Bus';
+      final started = message.data['started'] == 'true';
+
       final hour = DateTime.now().hour;
-      final greeting = hour < 12 ? 'Good Morning' : (hour < 17 ? 'Good Afternoon' : 'Good Evening');
+      final greeting =
+          hour < 12 ? 'Good Morning' : (hour < 17 ? 'Good Afternoon' : 'Good Evening');
       final action = started ? 'started' : 'stopped';
-      
-      final speechText = "$greeting Admin Mr $adminName, $busId has $action sharing Location";
-      
+
+      final speechText = '$greeting Mr $adminName, $busId has $action sharing Location';
+
       final flutterTts = FlutterTts();
       await flutterTts.awaitSpeakCompletion(true);
       await flutterTts.setVolume(1.0);
@@ -146,6 +167,21 @@ class NotificationService {
         title.toLowerCase().contains('arriv') ||
         body.toLowerCase().contains('arriv');
 
+    if (isBusArrival) {
+      final stopName = message.data['stopName']?.toString() ?? 'Stop';
+      final prefs = await SharedPreferences.getInstance();
+      final cacheKey = 'stop_alert_time_$stopName';
+      
+      final lastAlertMs = prefs.getInt(cacheKey);
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      
+      // 4 hours cooldown
+      if (lastAlertMs != null && nowMs - lastAlertMs < 4 * 60 * 60 * 1000) {
+        return; // Already notified recently (via tracking screen or previous FCM)
+      }
+      await prefs.setInt(cacheKey, nowMs);
+    }
+
     await _showLocalNotification(
       title: title,
       body: body,
@@ -153,18 +189,22 @@ class NotificationService {
     );
   }
 
-  final Map<String, DateTime> _lastStopArrivalAlertTime = {};
-
   Future<void> showStopArrivalAlert({
     required String stopName,
     required int distanceMeters,
-  }) {
-    final now = DateTime.now();
-    final lastAlert = _lastStopArrivalAlertTime[stopName];
-    if (lastAlert != null && now.difference(lastAlert).inMinutes < 2) {
-      return Future.value();
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final cacheKey = 'stop_alert_time_$stopName';
+    
+    final lastAlertMs = prefs.getInt(cacheKey);
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    
+    // 4 hours cooldown
+    if (lastAlertMs != null && nowMs - lastAlertMs < 4 * 60 * 60 * 1000) {
+      return;
     }
-    _lastStopArrivalAlertTime[stopName] = now;
+    
+    await prefs.setInt(cacheKey, nowMs);
 
     return _showLocalNotification(
       title: 'Bus reached $stopName',
@@ -248,6 +288,14 @@ class NotificationService {
         token: token,
       );
     }
+
+    // Unsubscribe from admin topic in case this device was previously used as
+    // a transport-admin and is now being logged out by a parent. This ensures
+    // the device stops receiving admin_voice_alert broadcasts.
+    try {
+      await _messaging.unsubscribeFromTopic('admin_alerts');
+    } catch (_) {}
+
     await _tokenRefreshSubscription?.cancel();
     await _foregroundMessageSubscription?.cancel();
     _foregroundMessageSubscription = null;

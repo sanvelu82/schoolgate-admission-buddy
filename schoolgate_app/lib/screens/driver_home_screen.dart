@@ -720,7 +720,19 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     return Column(
       children: [
         _buildPremiumHeader(driverName),
-        const Expanded(child: DriverProfilePage()),
+        Expanded(
+          child: DriverProfilePage(
+            onLogout: () async {
+              // Stop GPS before logging out to prevent ghost tracking uploads.
+              if (_isGpsActive) {
+                await _stopGpsTracking(showFeedback: false, persistPreference: true);
+              }
+              if (mounted) {
+                await context.read<AuthService>().logout();
+              }
+            },
+          ),
+        ),
       ],
     );
   }
@@ -1342,7 +1354,7 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
             ),
             children: [
               TileLayer(
-                urlTemplate: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+                urlTemplate: 'https://a.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
                 retinaMode: true,
                 userAgentPackageName: 'com.schoolgate.app',
               ),
@@ -1413,7 +1425,8 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
 
 
 class DriverProfilePage extends StatelessWidget {
-  const DriverProfilePage({Key? key}) : super(key: key);
+  final Future<void> Function()? onLogout;
+  const DriverProfilePage({Key? key, this.onLogout}) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
@@ -1487,7 +1500,12 @@ class DriverProfilePage extends StatelessWidget {
             icon: const Icon(Icons.logout),
             label: const Text('Log Out', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
             onPressed: () async {
-              await context.read<AuthService>().logout();
+              // onLogout stops GPS first (if active), then calls AuthService.logout().
+              if (onLogout != null) {
+                await onLogout!();
+              } else {
+                await context.read<AuthService>().logout();
+              }
             },
           ),
           const SizedBox(height: 40),

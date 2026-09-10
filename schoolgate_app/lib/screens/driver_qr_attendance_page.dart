@@ -91,6 +91,7 @@ class _DriverQrAttendancePageState extends State<DriverQrAttendancePage> {
       await _processPayload(payload);
     } catch (e) {
       debugPrint('Error processing scan: $e');
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Error processing barcode. Please try again.'), backgroundColor: Colors.red),
       );

@@ -372,45 +372,96 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
           return _buildEmptyState('No homework assigned yet.');
         }
 
-        final items = docs.map((d) {
+        // Group by Date
+        final groupedHomework = <DateTime, List<Map<String, dynamic>>>{};
+        
+        for (final d in docs) {
           final data = d.data() as Map<String, dynamic>;
-          return {
-            'date': _parseDate(data['date'] ?? data['createdAt']),
+          final parsedDate = _parseDate(data['date'] ?? data['createdAt']);
+          final normalizedDate = DateTime(parsedDate.year, parsedDate.month, parsedDate.day);
+          
+          groupedHomework.putIfAbsent(normalizedDate, () => []).add({
             'subject': data['subject'] ?? 'Unknown',
             'description': data['description'] ?? '',
-          };
-        }).toList();
-
-        items.sort((a, b) => (b['date'] as DateTime).compareTo(a['date'] as DateTime));
+            'originalDate': parsedDate,
+          });
+        }
+        
+        final sortedDates = groupedHomework.keys.toList()
+          ..sort((a, b) => b.compareTo(a));
 
         return ListView.builder(
           padding: const EdgeInsets.all(20),
-          itemCount: items.length,
+          itemCount: sortedDates.length,
           itemBuilder: (context, index) {
-            final item = items[index];
-            final date = item['date'] as DateTime;
+            final date = sortedDates[index];
+            final homeworkList = groupedHomework[date]!;
+            
+            // Format the date header
+            final now = DateTime.now();
+            final today = DateTime(now.year, now.month, now.day);
+            final yesterday = today.subtract(const Duration(days: 1));
+            
+            String dateHeader;
+            if (date == today) {
+              dateHeader = 'Today';
+            } else if (date == yesterday) {
+              dateHeader = 'Yesterday';
+            } else {
+              dateHeader = DateFormat('dd MMM yyyy').format(date);
+            }
             
             return Container(
-              margin: const EdgeInsets.only(bottom: 16),
-              padding: const EdgeInsets.all(20),
+              margin: const EdgeInsets.only(bottom: 24),
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(16),
-                boxShadow: [BoxShadow(color: Colors.grey.withOpacity(0.1), blurRadius: 10, offset: const Offset(0, 5))],
-                border: const Border(left: BorderSide(color: Color(0xFF9C27B0), width: 4)),
+                boxShadow: [BoxShadow(color: Colors.grey.withOpacity(0.08), blurRadius: 12, offset: const Offset(0, 4))],
+                border: Border.all(color: Colors.grey.shade100),
               ),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(item['subject'], style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.black87)),
-                      Text(DateFormat('dd MMM yyyy').format(date), style: const TextStyle(fontSize: 12, color: Colors.grey)),
-                    ],
+                  // Date Header
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8F0FA),
+                      borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+                      border: const Border(bottom: BorderSide(color: Color(0xFFE5D5EB))),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.calendar_today, size: 16, color: Color(0xFF9C27B0)),
+                        const SizedBox(width: 8),
+                        Text(
+                          dateHeader, 
+                          style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF9C27B0), fontSize: 14)
+                        ),
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 12),
-                  Text(item['description'], style: const TextStyle(fontSize: 14, color: Colors.black54, height: 1.5)),
+                  
+                  // Homework Subjects
+                  ...homeworkList.asMap().entries.map((entry) {
+                    final isLast = entry.key == homeworkList.length - 1;
+                    final hw = entry.value;
+                    
+                    return Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        border: isLast ? null : Border(bottom: BorderSide(color: Colors.grey.shade100)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(hw['subject'], style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.black87)),
+                          const SizedBox(height: 8),
+                          Text(hw['description'], style: const TextStyle(fontSize: 14, color: Colors.black54, height: 1.5)),
+                        ],
+                      ),
+                    );
+                  }).toList(),
                 ],
               ),
             );

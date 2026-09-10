@@ -28,7 +28,9 @@ const MAX_NOTIFICATIONS_PER_TRIP = 50;
 const PARENT_ID_PREFIX = "SVVP";
 const PARENT_ID_DIGITS = 4;
 const collectionCache = new Map();
-const CACHE_TTL_MS = 60 * 1000 * 5; // 5 minutes
+// BUG FIX 4: Reduced from 5 minutes to 90 seconds so parent/stop assignment changes
+// take effect quickly and don't cause stale wrong recipients.
+const CACHE_TTL_MS = 90 * 1000;
 async function getCachedCollection(collectionName) {
     const now = Date.now();
     const cached = collectionCache.get(collectionName);
@@ -302,6 +304,59 @@ export const onBusLocationUpdated = onValueWritten({
         });
     }
 });
+async function purgeStaleTokensFromFirestore(staleTokens) {
+    if (!staleTokens || staleTokens.length === 0)
+        return;
+    const BATCH_SIZE = 500;
+    let batch = firestore.batch();
+    let operationCount = 0;
+    let totalRemoved = 0;
+    try {
+        const collectionsToSearch = [PARENTS_COLLECTION, "staff"];
+        for (const collectionName of collectionsToSearch) {
+            const snap = await firestore.collection(collectionName).get();
+            for (const doc of snap.docs) {
+                const data = doc.data();
+                const fcmTokens = Array.isArray(data.fcmTokens) ? data.fcmTokens : [];
+                let modified = false;
+                // Remove stale tokens from the array
+                const newTokens = fcmTokens.filter(t => !staleTokens.includes(String(t)));
+                if (newTokens.length !== fcmTokens.length) {
+                    modified = true;
+                }
+                // Check the single fcmToken field as well
+                let singleToken = String(data.fcmToken ?? "");
+                if (staleTokens.includes(singleToken)) {
+                    singleToken = "";
+                    modified = true;
+                }
+                if (modified) {
+                    batch.update(doc.ref, {
+                        fcmTokens: newTokens,
+                        fcmToken: singleToken || FieldValue.delete()
+                    });
+                    operationCount++;
+                    totalRemoved++;
+                    if (operationCount >= BATCH_SIZE) {
+                        await batch.commit();
+                        batch = firestore.batch();
+                        operationCount = 0;
+                    }
+                }
+            }
+        }
+        if (operationCount > 0) {
+            await batch.commit();
+        }
+        logger.info("Successfully purged stale tokens", {
+            staleTokensCount: staleTokens.length,
+            documentsUpdated: totalRemoved
+        });
+    }
+    catch (error) {
+        logger.error("Error purging stale tokens", { error: String(error) });
+    }
+}
 async function processStopArrivals({ busId, busPosition, sourceKey, payloadTimestamp, }) {
     const busAliases = await getBusAliases(busId);
     logger.info("Processing bus location", {
@@ -396,29 +451,36 @@ async function processStopArrivals({ busId, busPosition, sourceKey, payloadTimes
             continue;
         }
         const distanceKm = haversineKm(busPosition, stop);
-        if (distanceKm > 0.75) {
+        // BUG FIX 1: Only notify when bus is within the true arrival radius (250m).
+        // The old check used 0.75 km (750m), causing notifications long before arrival.
+        if (distanceKm > STOP_ARRIVAL_RADIUS_KM) {
             continue;
         }
-        let alertStage = "";
-        let alertTitle = "";
-        let alertBody = "";
-        if (distanceKm <= 0.20) {
-            alertStage = "200";
-            alertTitle = `Bus arriving at ${stop.name}`;
-            alertBody = `Your school bus is very close to ${stop.name} (approx 200m). Get ready!`;
-        }
-        else if (distanceKm <= 0.75) {
-            alertStage = "750";
-            alertTitle = `Bus is approaching ${stop.name}`;
-            alertBody = `Your school bus is about 750m away from ${stop.name}.`;
+        // BUG FIX 2: Single alert stage "arrival" only (≤250m).
+        // Removed the erroneous "750" stage which sent alerts when the bus was 750m away —
+        // this was the main reason parents got notified for stops that weren't theirs,
+        // as the bus simply drove past them on its route.
+        const alertStage = "arrival";
+        const alertTitle = `Bus arriving at ${stop.name}`;
+        const alertBody = `Your school bus is now at ${stop.name} (${Math.round(distanceKm * 1000)}m away). Get ready!`;
+        // BUG FIX 3: Skip stops already notified in the previous location update cycle.
+        // Without this, each location ping re-fires a notification while the bus is
+        // still within radius (before cooldown kicks in), spamming parents.
+        if (lastNotifiedIds.has(stop.id)) {
+            logger.info("Skipping: stop already notified this proximity window", {
+                busId, stopId: stop.id, stopName: stop.name,
+            });
+            nowNotifiedIds.push(stop.id); // keep suppressed across next cycle too
+            continue;
         }
         nearStopCount += 1;
-        logger.info("Bus is inside stop radius", {
+        logger.info("Bus is inside stop arrival radius", {
             busId,
             stopId: stop.id,
             stopIdField: stop.stopIdField,
             stopName: stop.name,
             distanceMeters: Math.round(distanceKm * 1000),
+            radiusMeters: Math.round(STOP_ARRIVAL_RADIUS_KM * 1000),
             alertStage,
         });
         nowNotifiedIds.push(stop.id);
@@ -484,6 +546,7 @@ async function processStopArrivals({ busId, busPosition, sourceKey, payloadTimes
                 },
             });
             const failedTokenSamples = [];
+            const staleTokens = [];
             const failureCodes = new Set();
             sendResult.responses.forEach((response, index) => {
                 if (response.success) {
@@ -494,7 +557,20 @@ async function processStopArrivals({ busId, busPosition, sourceKey, payloadTimes
                 if (failedTokenSamples.length < 3) {
                     failedTokenSamples.push(parentTokens[index]);
                 }
+                // Collect stale/invalid tokens for cleanup.
+                // Firebase returns these codes for tokens that are no longer valid.
+                if (code === "messaging/registration-token-not-registered" ||
+                    code === "messaging/invalid-registration-token" ||
+                    code === "messaging/invalid-argument") {
+                    staleTokens.push(parentTokens[index]);
+                }
             });
+            // Auto-purge stale FCM tokens from Firestore.
+            // This stops duplicate notifications caused by multiple stale tokens
+            // accumulating when parents log in/out without proper token cleanup.
+            if (staleTokens.length > 0) {
+                await purgeStaleTokensFromFirestore(staleTokens);
+            }
             await realtimeDb.ref(`${RUNTIME_ROOT}/lastSent/${busId}:${stop.id}:${alertStage}`).set(nowMs);
             logger.info("Bus arrival notification sent", {
                 busId,
@@ -504,6 +580,7 @@ async function processStopArrivals({ busId, busPosition, sourceKey, payloadTimes
                 fcmFailureCount: sendResult.failureCount,
                 fcmFailureCodes: Array.from(failureCodes),
                 failedTokenSamples,
+                staleTokensPurged: staleTokens.length,
                 ...tokenLookup.stats,
             });
         }
@@ -726,9 +803,15 @@ async function getParentTokensForStop(stopId, stopIdField, stopName, busAliases)
         const parentBusMatches = hasIntersection(parentBusIds, busAliases);
         const alertBusMatches = hasIntersection(alertBusIds, busAliases);
         const hasBusConstraint = parentBusIds.size > 0 || alertBusIds.size > 0;
-        // NOTE: Do NOT skip parents based on bus mismatch.
-        // The stop itself is already validated against the bus aliases,
-        // so any parent assigned to this stop should get the notification.
+        // ── MANDATORY BUS CHECK ─────────────────────────────────────────────────
+        // If this parent/student has any bus assignment, it MUST match the bus
+        // that is currently near the stop. This prevents a Bus-2 stop arrival
+        // from notifying parents whose child travels on Bus-1.
+        // If no bus info exists at all, we rely solely on stop matching (safe
+        // because the stop itself was already filtered to belong to this bus).
+        if (hasBusConstraint && !parentBusMatches && !alertBusMatches) {
+            continue; // Wrong bus — do not notify this parent.
+        }
         if (parentBusMatches || alertBusMatches) {
             stats.busMatched += 1;
         }
@@ -1553,66 +1636,200 @@ export const onAdminTrackingAlert = onDocumentCreated({
         logger.error('Failed to send admin TTS alert', { error: String(e) });
     }
 });
-// Notify parent when a student is scanned
-export const notifyParentOnScan = onDocumentCreated("attendanceScans/{docId}", async (event) => {
+// ─── Helpers ────────────────────────────────────────────────────────────────
+/** Haversine distance between two GPS points (lat/lon as numbers), returns km */
+function haversineKmCoords(lat1, lon1, lat2, lon2) {
+    const R = 6371;
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLon = (lon2 - lon1) * Math.PI / 180;
+    const a = Math.sin(dLat / 2) ** 2 +
+        Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+            Math.sin(dLon / 2) ** 2;
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+/** School GPS coordinates */
+const SCHOOL_LAT = 12.325779;
+const SCHOOL_LNG = 78.046003;
+/** Max radius (km) to consider a scan "at school" */
+const SCHOOL_RADIUS_KM = 0.15; // 150 metres
+async function findStudentDocById(studentId) {
+    const direct = await firestore.collection(STUDENTS_COLLECTION).doc(studentId).get();
+    if (direct.exists)
+        return direct;
+    const byAdmission = await firestore.collection(STUDENTS_COLLECTION)
+        .where("admissionNumber", "==", studentId).limit(1).get();
+    if (!byAdmission.empty)
+        return byAdmission.docs[0];
+    const byRegistration = await firestore.collection(STUDENTS_COLLECTION)
+        .where("registrationNumber", "==", studentId).limit(1).get();
+    if (!byRegistration.empty)
+        return byRegistration.docs[0];
+    return undefined;
+}
+async function getParentFcmTokensList(parentId) {
+    // Direct doc lookup
+    const directDoc = await firestore.collection(PARENTS_COLLECTION).doc(parentId).get();
+    if (directDoc.exists) {
+        const tokens = directDoc.get("fcmTokens") || [];
+        if (tokens.length > 0)
+            return tokens;
+    }
+    // Fallback field search
+    for (const field of ["id", "parentId", "parentIdNumber", "userId"]) {
+        const snap = await firestore.collection(PARENTS_COLLECTION)
+            .where(field, "==", parentId).limit(5).get();
+        if (!snap.empty) {
+            const allTokens = [];
+            snap.docs.forEach(d => {
+                const t = d.get("fcmTokens") || [];
+                allTokens.push(...t);
+            });
+            if (allTokens.length > 0)
+                return allTokens;
+        }
+    }
+    return [];
+}
+function getISTTimeString() {
+    const now = new Date();
+    const timeOptions = {
+        timeZone: "Asia/Kolkata",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true,
+    };
+    return now.toLocaleTimeString("en-US", timeOptions);
+}
+// ─── Notify Parent on Attendance Scan ───────────────────────────────────────
+// Scenario 1: Morning + scanned at school  → "reached the school"
+// Scenario 2: Morning + scanned elsewhere  → "boarded the school bus"
+// Scenario 3: Evening + scanned at school  → "boarded school bus from school"
+// Scenario 4: Emergency pickup             → handled by separate trigger below
+export const notifyParentOnScan = onDocumentCreated({
+    document: "attendanceScans/{docId}",
+    region: "asia-southeast1",
+}, async (event) => {
     const data = event.data?.data();
     if (!data)
         return;
-    const { studentId, busId } = data;
+    const { studentId, busId, tripType, latitude, longitude } = data;
     if (!studentId)
         return;
     try {
-        // Try to find the student by admissionNumber or registrationNumber or doc ID
-        let studentDoc;
-        const directDoc = await firestore.collection(STUDENTS_COLLECTION).doc(studentId).get();
-        if (directDoc.exists) {
-            studentDoc = directDoc;
-        }
-        else {
-            const byAdmission = await firestore.collection(STUDENTS_COLLECTION).where("admissionNumber", "==", studentId).limit(1).get();
-            if (!byAdmission.empty) {
-                studentDoc = byAdmission.docs[0];
-            }
-            else {
-                const byRegistration = await firestore.collection(STUDENTS_COLLECTION).where("registrationNumber", "==", studentId).limit(1).get();
-                if (!byRegistration.empty) {
-                    studentDoc = byRegistration.docs[0];
-                }
-            }
-        }
-        if (!studentDoc)
+        const studentDoc = await findStudentDocById(String(studentId));
+        if (!studentDoc) {
+            logger.warn("notifyParentOnScan: student not found", { studentId });
             return;
-        const parentId = studentDoc.get("parentId");
+        }
+        const parentId = studentDoc.get("parentId") || studentDoc.get("parentID");
         if (!parentId)
             return;
-        // We can also try other fields like we do elsewhere, but direct ID is standard
-        const parentDoc = await firestore.collection(PARENTS_COLLECTION).doc(parentId).get();
-        if (!parentDoc.exists)
+        const fcmTokens = await getParentFcmTokensList(String(parentId));
+        if (fcmTokens.length === 0) {
+            logger.info("notifyParentOnScan: no FCM tokens for parent", { parentId });
             return;
-        const fcmTokens = parentDoc.get("fcmTokens") || [];
-        if (fcmTokens.length === 0)
-            return;
-        const studentName = studentDoc.get("studentFullName") || studentDoc.get("name") || "Your child";
-        // Format the current time for the notification (IST)
-        const now = new Date();
-        const timeOptions = { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true };
-        const timeString = now.toLocaleTimeString('en-US', timeOptions);
-        const notificationTitle = "Student Boarded Bus";
-        const notificationBody = `${studentName}, has been successfully scanned and has boarded the school bus ${busId || ''} at ${timeString}`;
+        }
+        const studentName = studentDoc.get("studentFullName") ||
+            studentDoc.get("name") ||
+            "Your child";
+        const timeString = getISTTimeString();
+        // Determine if scan is at school location
+        const lat = typeof latitude === "number" ? latitude : parseFloat(String(latitude ?? ""));
+        const lng = typeof longitude === "number" ? longitude : parseFloat(String(longitude ?? ""));
+        const isAtSchool = !isNaN(lat) &&
+            !isNaN(lng) &&
+            haversineKmCoords(lat, lng, SCHOOL_LAT, SCHOOL_LNG) <= SCHOOL_RADIUS_KM;
+        const trip = String(tripType ?? "morning").toLowerCase();
+        let title;
+        let body;
+        if (trip === "morning") {
+            if (isAtSchool) {
+                // Scenario 1 – morning, at school
+                title = "✅ Child Reached School";
+                body = `${studentName} has reached the school safely at ${timeString}.`;
+            }
+            else {
+                // Scenario 2 – morning, at bus stop / in transit
+                title = "🚌 Child Boarded School Bus";
+                body = `${studentName} has boarded the school bus at ${timeString}. On the way to school!`;
+            }
+        }
+        else {
+            if (isAtSchool) {
+                // Scenario 3 – evening, at school (being sent home)
+                title = "🚌 Child Boarded Bus from School";
+                body = `${studentName} has boarded the school bus from school at ${timeString}. On the way home!`;
+            }
+            else {
+                // Evening scan not at school (e.g. guest scan on another bus)
+                title = "🚌 Child Scanned in Evening";
+                body = `${studentName} was scanned at ${timeString} during the evening trip.`;
+            }
+        }
         await messaging.sendEachForMulticast({
             tokens: fcmTokens,
-            notification: {
-                title: notificationTitle,
-                body: notificationBody,
-            },
+            notification: { title, body },
             data: {
                 type: "attendance_scan",
-                studentId: studentId,
+                studentId: String(studentId),
+                tripType: trip,
             },
+            android: { priority: "high" },
         });
-        logger.info(`Notified parent ${parentId} of scan for ${studentId}`);
+        logger.info("notifyParentOnScan: sent", { parentId, studentId, trip, isAtSchool });
     }
     catch (error) {
-        logger.error("Error notifying parent for scan:", error);
+        logger.error("notifyParentOnScan: error", { error: String(error) });
+    }
+});
+// ─── Notify Parent on Emergency Pickup ──────────────────────────────────────
+// Scenario 4: A new document in 'pickups' → notify each student's parent
+export const notifyParentOnEmergencyPickup = onDocumentCreated({
+    document: "pickups/{docId}",
+    region: "asia-southeast1",
+}, async (event) => {
+    const data = event.data?.data();
+    if (!data)
+        return;
+    const { pickedUpBy, students } = data;
+    if (!students || students.length === 0)
+        return;
+    const pickupPersonName = pickedUpBy?.name || "someone";
+    const relation = pickedUpBy?.relation || "a family member";
+    const timeString = getISTTimeString();
+    for (const s of students) {
+        const studentId = s.id?.toString() || s.registrationNumber?.toString();
+        const studentDisplayName = s.name || "Your child";
+        if (!studentId)
+            continue;
+        try {
+            const studentDoc = await findStudentDocById(studentId);
+            const parentId = studentDoc?.get("parentId") || studentDoc?.get("parentID");
+            if (!parentId) {
+                logger.warn("notifyParentOnEmergencyPickup: no parentId for student", { studentId });
+                continue;
+            }
+            const fcmTokens = await getParentFcmTokensList(String(parentId));
+            if (fcmTokens.length === 0)
+                continue;
+            const studentName = studentDoc?.get("studentFullName") ||
+                studentDoc?.get("name") ||
+                studentDisplayName;
+            const title = "⚠️ Emergency Pickup Alert";
+            const body = `${studentName} has been picked up by ${pickupPersonName} (${relation}) at ${timeString}. Please verify if needed.`;
+            await messaging.sendEachForMulticast({
+                tokens: fcmTokens,
+                notification: { title, body },
+                data: {
+                    type: "emergency_pickup",
+                    studentId: String(studentId),
+                },
+                android: { priority: "high" },
+            });
+            logger.info("notifyParentOnEmergencyPickup: sent", { parentId, studentId });
+        }
+        catch (error) {
+            logger.error("notifyParentOnEmergencyPickup: error for student", { studentId, error: String(error) });
+        }
     }
 });

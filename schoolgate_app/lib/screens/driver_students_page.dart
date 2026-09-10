@@ -40,6 +40,8 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
   List<Map<String, dynamic>> _morningGuestStudents = [];
   List<Map<String, dynamic>> _eveningGuestStudents = [];
   Map<String, List<Map<String, dynamic>>> _studentsByStop = {};
+  Set<String> _emergencyPickups = {};
+  String _activeFilter = 'Total';
 
   // Track connectivity for offline sync
   StreamSubscription<bool>? _connectivitySub;
@@ -110,6 +112,7 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
       
       final morningGuestScansList = await firebase.getTodayGuestScans('morning', targetDate: _selectedDate);
       final eveningGuestScansList = await firebase.getTodayGuestScans('evening', targetDate: _selectedDate);
+      final pickupsList = await firebase.getTodayEmergencyPickups(targetDate: _selectedDate);
       
       final allStudents = await firebase.getAllStudents();
       
@@ -160,6 +163,19 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
         } catch (_) {}
       }
       
+      final ePickups = <String>{};
+      for (final p in pickupsList) {
+        final studentsList = p['students'];
+        if (studentsList is List) {
+          for (final s in studentsList) {
+            if (s is Map) {
+              final sid = s['id']?.toString() ?? s['registrationNumber']?.toString();
+              if (sid != null && sid.isNotEmpty) ePickups.add(sid);
+            }
+          }
+        }
+      }
+      
       // Start caching photos in background
       _cacheStudentPhotos(students);
       _cacheStudentPhotos([...mGuestStudents, ...eGuestStudents]);
@@ -174,6 +190,7 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
           _eveningOtherBusScans = eOtherBusScans;
           _morningGuestStudents = mGuestStudents;
           _eveningGuestStudents = eGuestStudents;
+          _emergencyPickups = ePickups;
           _isLoading = false;
         });
       }
@@ -216,6 +233,38 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
     }
   }
 
+  String _getStudentStatus(Map<String, dynamic> student) {
+    final sid = student['docId']?.toString();
+    final altId = student['id']?.toString();
+    if (sid == null) return 'Absent';
+
+    final currentScans = _tripType == 'morning' ? _morningScans : _eveningScans;
+    final otherScans = _tripType == 'morning' ? _morningOtherBusScans : _eveningOtherBusScans;
+    
+    final isScannedNow = currentScans.contains(sid) || (altId != null && currentScans.contains(altId));
+    final isScannedOther = otherScans.contains(sid) || (altId != null && otherScans.contains(altId));
+    
+    final wasMorning = _morningScans.contains(sid) || (altId != null && _morningScans.contains(altId));
+    final wasMorningOther = _morningOtherBusScans.contains(sid) || (altId != null && _morningOtherBusScans.contains(altId));
+
+    final isPickedUp = _emergencyPickups.contains(sid) || (altId != null && _emergencyPickups.contains(altId));
+    if (isPickedUp) {
+      return 'Emergency Pickup';
+    }
+
+    if (isScannedNow || isScannedOther) {
+      if (_tripType == 'evening' && !(wasMorning || wasMorningOther)) {
+        return 'Absent on Morning';
+      }
+      return 'Present';
+    } else {
+      if (_tripType == 'evening' && (wasMorning || wasMorningOther)) {
+        return 'Missing';
+      }
+      return 'Absent';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
@@ -226,30 +275,36 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
       return const Center(child: Text('No bus assigned.'));
     }
 
-    final currentScans = _tripType == 'morning' ? _morningScans : _eveningScans;
-    final otherScans = _tripType == 'morning' ? _morningOtherBusScans : _eveningOtherBusScans;
     int present = 0;
     int absent = 0;
-    int missing = 0; // Present morning, absent evening
+    int missing = 0;
+    int unscheduledEvening = 0;
+    int emergency = 0;
 
     for (final s in _busStudents) {
-      final sid = s['docId']?.toString();
-      final altId = s['id']?.toString();
-      if (sid == null) continue;
-      
-      final isScannedNow = currentScans.contains(sid) || (altId != null && currentScans.contains(altId));
-      final isScannedOther = otherScans.contains(sid) || (altId != null && otherScans.contains(altId));
-      
-      if (isScannedNow || isScannedOther) {
-        present++;
-      } else {
-        final wasMorning = _morningScans.contains(sid) || (altId != null && _morningScans.contains(altId));
-        final wasMorningOther = _morningOtherBusScans.contains(sid) || (altId != null && _morningOtherBusScans.contains(altId));
-        if (_tripType == 'evening' && (wasMorning || wasMorningOther)) {
-          missing++;
-        } else {
-          absent++;
+      final status = _getStudentStatus(s);
+      if (status == 'Present') present++;
+      else if (status == 'Absent') absent++;
+      else if (status == 'Missing') missing++;
+      else if (status == 'Absent on Morning') unscheduledEvening++;
+      else if (status == 'Emergency Pickup') emergency++;
+    }
+
+    Map<String, List<Map<String, dynamic>>> filteredStudentsByStop = {};
+    for (final stop in _studentsByStop.keys) {
+      final students = _studentsByStop[stop]!.where((s) {
+        if (_activeFilter == 'Total') return true;
+        final status = _getStudentStatus(s);
+        if (_activeFilter == 'Absent on Morning') {
+          return status == 'Absent on Morning';
         }
+        if (_activeFilter == 'Emergency Pickup') {
+          return status == 'Emergency Pickup';
+        }
+        return status == _activeFilter;
+      }).toList();
+      if (students.isNotEmpty) {
+        filteredStudentsByStop[stop] = students;
       }
     }
 
@@ -403,6 +458,10 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
                   _buildStatColumn('Absent', absent.toString(), Colors.grey),
                   if (_tripType == 'evening')
                     _buildStatColumn('Missing', missing.toString(), Colors.red),
+                  if (_tripType == 'evening' && emergency > 0)
+                    _buildStatColumn('Emergency\nPickup', emergency.toString(), Colors.orange),
+                  if (_tripType == 'evening' && unscheduledEvening > 0)
+                    _buildStatColumn('Absent on\nMorning', unscheduledEvening.toString(), Colors.purple),
                 ],
               ),
             ],
@@ -456,11 +515,11 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
               ? const Center(child: Text('No students assigned to this bus.'))
               : ListView.builder(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  itemCount: _studentsByStop.keys.length + 1,
+                  itemCount: filteredStudentsByStop.keys.length + 1,
                   itemBuilder: (context, index) {
-                    if (index == _studentsByStop.keys.length) {
+                    if (index == filteredStudentsByStop.keys.length) {
                       final guestList = _tripType == 'morning' ? _morningGuestStudents : _eveningGuestStudents;
-                      if (guestList.isEmpty) return const SizedBox.shrink();
+                      if (guestList.isEmpty || _activeFilter != 'Total') return const SizedBox.shrink();
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -480,14 +539,14 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
                               ],
                             ),
                           ),
-                          ...guestList.map((s) => _buildGuestStudentCard(s)).toList(),
+                          ...guestList.map((s) => _buildStudentCard(s)).toList(),
                           const SizedBox(height: 24),
                         ],
                       );
                     }
 
-                    final stopName = _studentsByStop.keys.elementAt(index);
-                    final studentsInStop = _studentsByStop[stopName]!;
+                    final stopName = filteredStudentsByStop.keys.elementAt(index);
+                    final studentsInStop = filteredStudentsByStop[stopName]!;
                     
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -526,15 +585,30 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
   }
 
   Widget _buildStatColumn(String label, String value, Color color) {
-    return Column(
-      children: [
-        Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: color)),
-        Text(label, style: const TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.w600)),
-      ],
+    final cleanLabel = label.replaceAll('\n', ' ');
+    final isActive = _activeFilter == cleanLabel;
+    return GestureDetector(
+      onTap: () {
+        setState(() {
+          _activeFilter = isActive ? 'Total' : cleanLabel;
+        });
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: isActive ? color.withOpacity(0.15) : Colors.transparent,
+          border: Border.all(color: isActive ? color.withOpacity(0.5) : Colors.transparent),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          children: [
+            Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: color)),
+            Text(label, style: TextStyle(fontSize: 11, color: isActive ? color : Colors.grey, fontWeight: FontWeight.w600), textAlign: TextAlign.center),
+          ],
+        ),
+      ),
     );
-  }
-
-  Widget _buildStudentCard(Map<String, dynamic> student) {
+  }Widget _buildStudentCard(Map<String, dynamic> student) {
     final sid = student['docId']?.toString();
     final alternativeId = student['id']?.toString();
     final name = student['studentFullName']?.toString() ?? 'Unknown';
@@ -567,6 +641,18 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
     } else if (isScannedOnOtherBus) {
       bgColor = Colors.yellow.shade100;
       borderColor = Colors.yellow.shade600;
+    } else if (_tripType == 'evening' && wasScannedMorning) {
+      final isPickedUp = (sid != null && _emergencyPickups.contains(sid)) || (alternativeId != null && _emergencyPickups.contains(alternativeId));
+      if (isPickedUp) {
+        bgColor = Colors.orange.shade50;
+        borderColor = Colors.orange.shade400;
+      } else {
+        bgColor = Colors.red.shade50;
+        borderColor = Colors.red.shade400;
+      }
+    } else if (_tripType == 'evening' && !wasScannedMorning && isScannedNow) {
+      bgColor = Colors.cyan.shade50;
+      borderColor = Colors.cyan.shade400;
     } else if (_tripType == 'evening' && wasScannedMorning) {
       // Missing in evening!
       bgColor = Colors.red.shade50;

@@ -21,6 +21,11 @@ const RELATION_OPTIONS = ["Father", "Mother", "Guardian", "Uncle", "Aunt", "Gran
 
 export default function Pickup() {
   const [scannedStudents, setScannedStudents] = useState<FullStudent[]>([]);
+  const scannedStudentsRef = useRef<FullStudent[]>([]);
+  useEffect(() => {
+    scannedStudentsRef.current = scannedStudents;
+  }, [scannedStudents]);
+
   const [parentVerified, setParentVerified] = useState<boolean>(false);
   const [parentVerifiedId, setParentVerifiedId] = useState<string>("");
 
@@ -261,29 +266,72 @@ export default function Pickup() {
     }
 
     // 2. If it's not a student, check if it's a parent ID
-    setScannedStudents(currentStudents => {
-      if (currentStudents.length > 0) {
-        beep();
-        const parentId = decodedText.trim();
-        const allMatch = currentStudents.every(s => s.parentIdNumber === parentId);
-        
-        if (allMatch) {
-          setParentVerified(true);
-          setParentVerifiedId(parentId);
-          setShowPickerForm(true);
-          successChime();
-          speak("Successfully verified. Please fill pickup details.");
-          toast.success("Parent Verified! Fill pickup details to complete.", { style: { background: "#10b981", color: "#fff" } });
-        } else {
-          const mismatched = currentStudents.filter(s => s.parentIdNumber !== parentId);
-          speak("Verification failed");
-          toast.error(`Parent ID does not match for: ${mismatched.map(s => s.studentFullName).join(", ")}`);
+    const currentStudents = scannedStudentsRef.current;
+    if (currentStudents.length > 0) {
+      beep();
+      const parentId = decodedText.trim();
+      
+      let allMatch = true;
+      const mismatched: FullStudent[] = [];
+
+      // Check each student against the scanned parent ID using extended sibling/phone matching
+      for (const s of currentStudents) {
+        if (s.parentIdNumber === parentId) {
+          continue;
         }
-      } else {
-        toast.error("Please scan at least one student barcode first!");
+        
+        let matchFound = false;
+        try {
+          // 1. Check if the scannedParentId is a valid parent doc and shares a phone number
+          const parentDoc = await getDoc(doc(db, "parents", parentId));
+          if (parentDoc.exists()) {
+            const pData = parentDoc.data();
+            const pPhone = String(pData.phone || pData.mobile || pData.id || "").trim();
+            if (pPhone && (pPhone === s.fatherMobile || pPhone === s.motherMobile || pPhone === s.parentId)) {
+              matchFound = true;
+            }
+          }
+          
+          if (!matchFound) {
+            // 2. Check if there's a sibling student with this parentIdNumber that shares a phone number
+            const q = query(collection(db, STUDENTS_COLLECTION), where("parentIdNumber", "==", parentId));
+            const siblingSnap = await getDocs(q);
+            for (const siblingDoc of siblingSnap.docs) {
+              const sibling = siblingDoc.data();
+              if (sibling.fatherMobile && (sibling.fatherMobile === s.fatherMobile || sibling.fatherMobile === s.motherMobile)) {
+                matchFound = true;
+                break;
+              }
+              if (sibling.motherMobile && (sibling.motherMobile === s.fatherMobile || sibling.motherMobile === s.motherMobile)) {
+                matchFound = true;
+                break;
+              }
+            }
+          }
+        } catch (e) {
+          console.error("Error verifying parent match", e);
+        }
+
+        if (!matchFound) {
+          allMatch = false;
+          mismatched.push(s);
+        }
       }
-      return currentStudents;
-    });
+      
+      if (allMatch) {
+        setParentVerified(true);
+        setParentVerifiedId(parentId);
+        setShowPickerForm(true);
+        successChime();
+        speak("Successfully verified. Please fill pickup details.");
+        toast.success("Parent Verified! Fill pickup details to complete.", { style: { background: "#10b981", color: "#fff" } });
+      } else {
+        speak("Verification failed");
+        toast.error(`Parent ID does not match for: ${mismatched.map(s => s.studentFullName).join(", ")}`);
+      }
+    } else {
+      toast.error("Please scan at least one student barcode first!");
+    }
   };
 
   const handleConfirmPickup = async () => {

@@ -33,6 +33,7 @@ class _StudentData {
         'id': id,
         'name': name,
         'className': className,
+        'section': section,
         'rollNumber': rollNumber,
         'attendanceStatus': attendanceStatus,
       };
@@ -709,6 +710,15 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
               icon: const Icon(Icons.logout),
               label: const Text('Log Out', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
               onPressed: () async {
+                final parentId = context.read<AuthService>().currentUser?.id;
+                if (parentId != null) {
+                  // Clear FCM token from Firestore so push notifications
+                  // stop immediately after logout — not just when token refreshes.
+                  await context.read<NotificationService>().clearParentToken(
+                    parentId: parentId,
+                    firebaseService: context.read<FirebaseService>(),
+                  );
+                }
                 await context.read<AuthService>().logout();
               },
             ),

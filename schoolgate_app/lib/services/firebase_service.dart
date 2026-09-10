@@ -617,7 +617,11 @@ class FirebaseService {
       if (value == null) {
         return;
       }
-      final v = value.trim();
+      // BUG FIX: Always lowercase so 'TN29DW7992' and 'tn29dw7992' collapse
+      // to one RTDB key. Duplicate uppercase+lowercase RTDB entries for the
+      // same bus caused two siblings to resolve to different stream keys,
+      // making them appear on different tracking positions on the map.
+      final v = value.trim().toLowerCase();
       if (v.isEmpty || _isInvalidBusKey(v)) {
         return;
       }
@@ -665,7 +669,8 @@ class FirebaseService {
           final key = entry.key.toString();
           final looseKey = _normalizeLooseBusKey(key);
           if (looseCandidates.contains(looseKey)) {
-            return key;
+            // Always return lowercase for consistency
+            return key.toLowerCase();
           }
 
           final payload = entry.value;
@@ -673,7 +678,7 @@ class FirebaseService {
             final payloadBusId = payload['busId']?.toString();
             final loosePayloadBusId = _normalizeLooseBusKey(payloadBusId);
             if (looseCandidates.contains(loosePayloadBusId)) {
-              return key;
+              return key.toLowerCase();
             }
           }
         }
@@ -682,7 +687,7 @@ class FirebaseService {
       // Ignore fallback scan failures and continue with canonical/raw fallback.
     }
 
-    return canonical ?? raw;
+    return (canonical ?? raw).toLowerCase();
   }
 
   /// Stream student's route with local cache + Firebase sync
@@ -1403,7 +1408,7 @@ class FirebaseService {
         final studentData = studentDoc.data() as Map<String, dynamic>;
         
         final busFields = const [
-          'busId', 'busID', 'assignedBusId', 'currentBusId', 'assignedBus', 'busNumber',
+          'busId', 'busID', 'assignedBusId', 'currentBusId', 'assignedBus', 'busNumber', 'registrationNumber', 'vehicleNumber', 'number', 'vanNumber'
         ];
         for (final key in busFields) {
           final resolved = await tryResolveBus(studentData[key]);
@@ -1783,4 +1788,29 @@ class FirebaseService {
     }
     return value.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
   }
+
+
+  Future<List<Map<String, dynamic>>> getTodayEmergencyPickups({DateTime? targetDate}) async {
+    try {
+      final now = targetDate ?? DateTime.now();
+      final todayStart = DateTime(now.year, now.month, now.day);
+      final tomorrowStart = todayStart.add(const Duration(days: 1));
+      
+      final snapshot = await _firestore
+          .collection('pickups')
+          .where('createdAt', isGreaterThanOrEqualTo: todayStart)
+          .where('createdAt', isLessThan: tomorrowStart)
+          .get();
+          
+      print('DEBUG: Fetched ${snapshot.docs.length} emergency pickups for today');
+      for (final doc in snapshot.docs) {
+        print('DEBUG: Pickup doc: ${doc.id} => ${doc.data()}');
+      }
+      return snapshot.docs.map((d) => d.data()).toList();
+    } catch (e) {
+      print('DEBUG: Error fetching pickups: $e');
+      return [];
+    }
+  }
+
 }
