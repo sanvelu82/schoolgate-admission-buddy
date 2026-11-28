@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:provider/provider.dart';
 import 'firebase_options.dart';
@@ -12,6 +11,7 @@ import 'screens/driver_home_screen.dart';
 import 'screens/teacher_home_screen.dart';
 import 'screens/transport_admin_home_screen.dart';
 import 'screens/splash_screen.dart';
+import 'theme/app_theme.dart';
 
 bool globalHasPlayedAppSplash = false;
 
@@ -41,17 +41,21 @@ void main() async {
   final notificationService = NotificationService();
   await notificationService.initialize();
 
+  final themeController = await ThemeController.load();
+
   runApp(MyApp(
     firebaseService: firebaseService,
     notificationService: notificationService,
+    themeController: themeController,
   ));
 }
 
 class MyApp extends StatelessWidget {
   final FirebaseService firebaseService;
   final NotificationService notificationService;
+  final ThemeController themeController;
 
-  const MyApp({Key? key, required this.firebaseService, required this.notificationService}) : super(key: key);
+  const MyApp({Key? key, required this.firebaseService, required this.notificationService, required this.themeController}) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
@@ -60,16 +64,19 @@ class MyApp extends StatelessWidget {
         Provider<FirebaseService>.value(value: firebaseService),
         Provider<NotificationService>.value(value: notificationService),
         ChangeNotifierProvider(create: (_) => AuthService()),
+        ChangeNotifierProvider<ThemeController>.value(value: themeController),
       ],
-      child: MaterialApp(
+      child: Consumer<ThemeController>(
+        builder: (context, themeController, _) => MaterialApp(
         title: 'SVV eCampus',
-        theme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(
-            seedColor: Colors.blue,
-          ),
-          useMaterial3: true,
+        scrollBehavior: const MaterialScrollBehavior().copyWith(
+          physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
         ),
+        theme: AppTheme.light(),
+        darkTheme: AppTheme.dark(),
+        themeMode: themeController.mode,
         home: const AppRoot(),
+        ),
       ),
     );
   }
@@ -88,9 +95,9 @@ class _AppRootState extends State<AppRoot> {
   @override
   Widget build(BuildContext context) {
     return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 600),
-      switchInCurve: Curves.easeOut,
-      switchOutCurve: Curves.easeIn,
+      duration: const Duration(milliseconds: 320),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
       child: _showSplash
           ? SplashScreen(
               key: const ValueKey('splash'),
@@ -106,6 +113,7 @@ class _AppRootState extends State<AppRoot> {
               builder: (context, authService, _) {
                 if (authService.isInitializing || authService.isLoggingOut) {
                   return const Scaffold(
+                    key: ValueKey('auth_loading'),
                     body: Center(
                       child: CircularProgressIndicator(),
                     ),
@@ -113,21 +121,21 @@ class _AppRootState extends State<AppRoot> {
                 }
 
                 if (!authService.isAuthenticated) {
-                  return const LoginScreen();
+                  return const LoginScreen(key: ValueKey('screen_login'));
                 }
 
                 // Route based on user role
                 if (authService.currentUser?.role == 'parent') {
-                  return const ParentHomeScreen();
+                  return const ParentHomeScreen(key: ValueKey('screen_parent'));
                 } else if (authService.currentUser?.role == 'driver') {
-                  return const DriverHomeScreen();
+                  return const DriverHomeScreen(key: ValueKey('screen_driver'));
                 } else if (authService.currentUser?.role == 'teacher') {
-                  return const TeacherHomeScreen();
+                  return const TeacherHomeScreen(key: ValueKey('screen_teacher'));
                 } else if (authService.currentUser?.role == 'transport_admin') {
-                  return const TransportAdminHomeScreen();
+                  return const TransportAdminHomeScreen(key: ValueKey('screen_admin'));
                 }
 
-                return const LoginScreen();
+                return const LoginScreen(key: ValueKey('screen_login_fallback'));
               },
             ),
     );

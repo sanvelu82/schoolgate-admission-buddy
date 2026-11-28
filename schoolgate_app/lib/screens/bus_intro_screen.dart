@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
@@ -15,8 +16,10 @@ class BusIntroScreen extends StatefulWidget {
 }
 
 class _BusIntroScreenState extends State<BusIntroScreen> {
-  late VideoPlayerController _controller;
+  VideoPlayerController? _videoController;
+  VideoPlayerController get _controller => _videoController!;
   bool _initialized = false;
+  Timer? _initTimeout;
   bool _routed = false;
 
   // React Native: EARLY_END_TIME = 2.6;
@@ -34,8 +37,10 @@ class _BusIntroScreenState extends State<BusIntroScreen> {
     // React Native: <StatusBar hidden />
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
 
-    _controller = VideoPlayerController.asset('assets/bus_intro.mp4')
+    _videoController = VideoPlayerController.asset('assets/bus_intro.mp4')
       ..initialize().then((_) {
+        _initTimeout?.cancel();
+        if (!mounted || _routed) return;
         setState(() => _initialized = true);
         _controller.setVolume(0.0); // React Native: muted={true}
         _controller.play();
@@ -45,6 +50,11 @@ class _BusIntroScreenState extends State<BusIntroScreen> {
       });
 
     _controller.addListener(_videoListener);
+
+    // If the intro video can't load, go straight to tracking.
+    _initTimeout = Timer(const Duration(seconds: 4), () {
+      if (!_initialized) _finishIntro();
+    });
   }
 
   void _videoListener() {
@@ -59,7 +69,7 @@ class _BusIntroScreenState extends State<BusIntroScreen> {
   }
 
   void _finishIntro() {
-    if (_routed) return;
+    if (_routed || !mounted) return;
     _routed = true;
     globalHasPlayedBusIntro = true;
     // Restore default status bar
@@ -72,9 +82,11 @@ class _BusIntroScreenState extends State<BusIntroScreen> {
 
   @override
   void dispose() {
-    if (_initialized) {
-      _controller.removeListener(_videoListener);
-      _controller.dispose();
+    _initTimeout?.cancel();
+    final controller = _videoController;
+    if (controller != null) {
+      controller.removeListener(_videoListener);
+      controller.dispose();
     }
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: SystemUiOverlay.values);
     super.dispose();

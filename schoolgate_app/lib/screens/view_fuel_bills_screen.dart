@@ -4,6 +4,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../theme/app_theme.dart';
+import '../widgets/zest.dart';
 
 class ViewFuelBillsScreen extends StatefulWidget {
   final String busId;
@@ -20,6 +22,7 @@ class ViewFuelBillsScreen extends StatefulWidget {
 }
 
 class _ViewFuelBillsScreenState extends State<ViewFuelBillsScreen> {
+  AppPalette get p => context.palette;
   DateTimeRange? _selectedDateRange;
 
   Future<void> _pickDateRange() async {
@@ -98,27 +101,14 @@ class _ViewFuelBillsScreenState extends State<ViewFuelBillsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text('Fuel Bills - Bus ${widget.busNumber}'),
-        backgroundColor: Colors.orange.shade700,
-        foregroundColor: Colors.white,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.date_range),
-            tooltip: 'Filter by Date',
-            onPressed: _pickDateRange,
-          ),
-          if (_selectedDateRange != null)
-            IconButton(
-              icon: const Icon(Icons.clear),
-              tooltip: 'Clear Filter',
-              onPressed: () {
-                setState(() {
-                  _selectedDateRange = null;
-                });
-              },
-            ),
-        ],
+      backgroundColor: p.background,
+      appBar: ZestTopBar(
+        title: 'Fuel bills',
+        trailing: IconButton(
+          icon: Icon(Icons.calendar_month_rounded, color: p.textPrimary),
+          tooltip: 'Filter by Date',
+          onPressed: _pickDateRange,
+        ),
       ),
       body: StreamBuilder<QuerySnapshot>(
         stream: FirebaseFirestore.instance
@@ -130,7 +120,7 @@ class _ViewFuelBillsScreenState extends State<ViewFuelBillsScreen> {
             return Center(child: Text('Error: ${snapshot.error}'));
           }
           if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
+            return Center(child: CircularProgressIndicator(color: p.accent));
           }
 
           var docs = snapshot.data?.docs.toList() ?? [];
@@ -155,24 +145,59 @@ class _ViewFuelBillsScreenState extends State<ViewFuelBillsScreen> {
             }).toList();
           }
 
+          num total = 0;
+          for (final d in docs) {
+            final v = (d.data() as Map<String, dynamic>)['amount'];
+            if (v is num) total += v;
+          }
+
           return Column(
             children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(kZestGutter, 4, kZestGutter, 8),
+                child: ZestScoreHeader(
+                  icon: Icons.local_gas_station_rounded,
+                  color: p.warning,
+                  title: '₹${total % 1 == 0 ? total.toInt() : total.toStringAsFixed(2)}',
+                  strong: '${docs.length}',
+                  subtitle: 'bills · Bus ${widget.busNumber}',
+                ),
+              ),
               if (_selectedDateRange != null)
-                Container(
-                  width: double.infinity,
-                  color: Colors.orange.shade50,
-                  padding: const EdgeInsets.all(8.0),
-                  child: Text(
-                    'Showing: ${DateFormat('dd MMM yyyy').format(_selectedDateRange!.start)} - ${DateFormat('dd MMM yyyy').format(_selectedDateRange!.end)}',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontWeight: FontWeight.bold, color: Colors.orange.shade800),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(kZestGutter, 4, kZestGutter, 4),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(16, 6, 6, 6),
+                    decoration: BoxDecoration(color: p.warningSoft, borderRadius: BorderRadius.circular(24)),
+                    child: Row(
+                      children: [
+                        Icon(Icons.date_range_rounded, size: 18, color: p.warning),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${DateFormat('dd MMM yyyy').format(_selectedDateRange!.start)} - ${DateFormat('dd MMM yyyy').format(_selectedDateRange!.end)}',
+                            style: TextStyle(fontWeight: FontWeight.w600, color: p.warning, fontSize: 13),
+                          ),
+                        ),
+                        IconButton(
+                          icon: Icon(Icons.close_rounded, color: p.warning, size: 18),
+                          tooltip: 'Clear Filter',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () {
+                            setState(() {
+                              _selectedDateRange = null;
+                            });
+                          },
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               Expanded(
                 child: docs.isEmpty
-                    ? const Center(child: Text('No fuel bills found.', style: TextStyle(fontSize: 16, color: Colors.grey)))
+                    ? const ZestEmptyState(icon: Icons.receipt_long_rounded, title: 'No fuel bills found.')
                     : ListView.builder(
-                        padding: const EdgeInsets.all(16),
+                        padding: const EdgeInsets.fromLTRB(kZestGutter, 8, kZestGutter, 8),
                         itemCount: docs.length,
                         itemBuilder: (context, index) {
                           final doc = docs[index];
@@ -184,49 +209,47 @@ class _ViewFuelBillsScreenState extends State<ViewFuelBillsScreen> {
                           final odometer = data['odometer'] ?? 0;
                           final loggedBy = data['loggedBy'] ?? 'Unknown';
 
-                          return Card(
-                            elevation: 2,
-                            margin: const EdgeInsets.only(bottom: 12),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            child: Padding(
-                              padding: const EdgeInsets.all(16.0),
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: ZestCard(
+                              padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                     children: [
-                                      Text(
-                                        dateStr,
-                                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                                      Expanded(
+                                        child: Text(
+                                          dateStr,
+                                          style: TextStyle(fontWeight: FontWeight.w500, fontSize: 15, color: p.textPrimary, letterSpacing: -0.2),
+                                        ),
                                       ),
                                       Text(
                                         '₹$amount',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 18,
-                                          color: Colors.green.shade700,
-                                        ),
+                                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: 20, color: p.textPrimary, letterSpacing: -0.5),
                                       ),
                                     ],
                                   ),
-                                  const Divider(),
+                                  const SizedBox(height: 10),
+                                  Divider(height: 1, color: p.border.withOpacity(0.7)),
+                                  const SizedBox(height: 10),
                                   Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                     children: [
-                                      Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text('Litres: $litres L', style: TextStyle(color: Colors.grey.shade800)),
-                                          const SizedBox(height: 4),
-                                          Text('Odometer: $odometer km', style: TextStyle(color: Colors.grey.shade800)),
-                                        ],
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text('Litres: $litres L', style: TextStyle(color: p.textSecondary, fontSize: 13)),
+                                            const SizedBox(height: 3),
+                                            Text('Odometer: $odometer km', style: TextStyle(color: p.textSecondary, fontSize: 13)),
+                                          ],
+                                        ),
                                       ),
                                       Column(
                                         crossAxisAlignment: CrossAxisAlignment.end,
                                         children: [
-                                          const Text('Logged By:', style: TextStyle(fontSize: 12, color: Colors.grey)),
-                                          Text(loggedBy, style: const TextStyle(fontWeight: FontWeight.w500)),
+                                          Text('Logged by', style: TextStyle(fontSize: 12, color: p.textTertiary)),
+                                          Text('$loggedBy', style: TextStyle(fontWeight: FontWeight.w500, color: p.textPrimary)),
                                         ],
                                       ),
                                     ],
@@ -238,19 +261,13 @@ class _ViewFuelBillsScreenState extends State<ViewFuelBillsScreen> {
                         },
                       ),
               ),
-              Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    icon: const Icon(Icons.download),
-                    label: const Text('Export to CSV'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.orange.shade700,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
+              SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(kZestGutter, 8, kZestGutter, 12),
+                  child: ZestPillButton(
+                    label: 'Export to CSV',
+                    icon: Icons.download_rounded,
                     onPressed: () => _exportToCSV(docs),
                   ),
                 ),

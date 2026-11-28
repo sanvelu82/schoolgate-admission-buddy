@@ -195,6 +195,29 @@ class FirebaseService {
 
   // ========== PARENT APP QUERIES ==========
 
+  Future<void> sendAdminWrongBusAlert({
+    required String studentName,
+    required String gradeSection,
+    required String assignedBus,
+    required String currentBus,
+  }) async {
+    try {
+      await _firestore.collection('adminAlerts').add({
+        'type': 'wrong_bus_boarding',
+        'title': 'Wrong Bus Boarding Alert',
+        'message': '$studentName $gradeSection from $assignedBus trying to board in different bus $currentBus',
+        'studentName': studentName,
+        'gradeSection': gradeSection,
+        'assignedBus': assignedBus,
+        'currentBus': currentBus,
+        'timestamp': FieldValue.serverTimestamp(),
+        'isRead': false,
+      });
+    } catch (e) {
+      print('Failed to send admin alert: $e');
+    }
+  }
+
   /// Get a student by ID
   Future<DocumentSnapshot> getStudent(String studentId) {
     return students.doc(studentId).get();
@@ -711,17 +734,19 @@ class FirebaseService {
   }
 
   /// Get bus assignments using local cache + Firebase sync
-  /// Returns cached data immediately, keeps in sync via background listeners
-  Future<List<Map<String, dynamic>>> getBusAssignmentsWithCache(String busId) async {
-    // First try local cache
-    final cached = await _localStorage.getAssignmentsForBus(busId);
-    if (cached.isNotEmpty) {
-      print('Cache hit for assignments of bus=$busId (${cached.length} assignments)');
-      return cached;
+  /// Returns cached data immediately unless forceRefresh is true, keeps in sync via background listeners
+  Future<List<Map<String, dynamic>>> getBusAssignmentsWithCache(String busId, {bool forceRefresh = false}) async {
+    // First try local cache if not forcing refresh
+    if (!forceRefresh) {
+      final cached = await _localStorage.getAssignmentsForBus(busId);
+      if (cached.isNotEmpty) {
+        print('Cache hit for assignments of bus=$busId (${cached.length} assignments)');
+        return cached;
+      }
     }
 
-    // Fallback to Firebase if cache empty
-    print('Cache miss for bus=$busId, fetching from Firebase');
+    // Fallback to Firebase
+    print('Fetching assignments from Firebase for bus=$busId (forceRefresh=$forceRefresh)');
     final query = await assignments.where('busId', isEqualTo: busId).get();
     final assignmentsList = <Map<String, dynamic>>[];
 
@@ -866,10 +891,17 @@ class FirebaseService {
   }
 
   /// Get ALL students from Firestore
-  Future<List<Map<String, dynamic>>> getAllStudents() async {
-    final snapshot = await _firestore.collection(studentsCollection).get();
+  Future<List<Map<String, dynamic>>> getAllStudents({bool forceServer = false}) async {
+    QuerySnapshot snapshot;
+    try {
+      snapshot = await _firestore.collection(studentsCollection).get(
+        forceServer ? const GetOptions(source: Source.server) : const GetOptions(source: Source.serverAndCache),
+      );
+    } catch (_) {
+      snapshot = await _firestore.collection(studentsCollection).get();
+    }
     return snapshot.docs.map((doc) {
-      final data = doc.data();
+      final data = (doc.data() as Map<String, dynamic>?) ?? {};
       data['docId'] = doc.id;
       return data;
     }).toList();
@@ -923,23 +955,148 @@ class FirebaseService {
     return map;
   }
 
-  /// Get students assigned to a specific bus
-  Future<List<Map<String, dynamic>>> getStudentsForBus(String busId) async {
-    final allStudents = await getAllStudents();
-    final busIdLower = busId.trim().toLowerCase();
-    
-    // Get explicit assignments from busStopAssignments collection
-    final assignments = await getBusAssignmentsWithCache(busId);
-    final assignedStudentIds = assignments.map((a) => a['studentId']?.toString()).where((id) => id != null && id.isNotEmpty).toSet();
+  /// Get students assigned to a specific bus with alias resolution and stop matching
+  Future<List<Map<String, dynamic>>> getStudentsForBus(String busId, {bool forceServer = false}) async {
+    final sanitizedBus = busId.trim().toLowerCase();
+    if (sanitizedBus.isEmpty) return [];
 
-    return allStudents.where((s) {
-      final van = (s['vanNumber']?.toString() ?? '').toLowerCase().trim();
-      bool isVanMatch = false;
-      if (van.isNotEmpty && busIdLower.isNotEmpty) {
-        isVanMatch = van == busIdLower || van.contains(busIdLower) || busIdLower.contains(van);
+    // 1. Resolve all aliases and identifiers for this bus
+    final Set<String> busAliases = <String>{sanitizedBus};
+    final normalizedInput = sanitizedBus.replaceAll(RegExp(r'[^a-z0-9]'), '');
+    if (normalizedInput.isNotEmpty) {
+      busAliases.add(normalizedInput);
+    }
+
+    const Map<String, List<String>> knownAliases = {
+      'tn70r0617': ['tn70r0612', 'tn70r0617'],
+      'tn70r0612': ['tn70r0612', 'tn70r0617'],
+      'tn29as5047': ['tn29as5046', 'tn29as5047'],
+      'tn29as5046': ['tn29as5046', 'tn29as5047'],
+      'tn42f4277': ['tn42f4377', 'tn42f4277'],
+      'tn42f4377': ['tn42f4377', 'tn42f4277'],
+      'tn29dw7992': ['tn29dw7992'],
+      'tn29bw3180': ['tn29bw3180'],
+    };
+
+    for (final aliasKey in List<String>.from(busAliases)) {
+      if (knownAliases.containsKey(aliasKey)) {
+        busAliases.addAll(knownAliases[aliasKey]!);
       }
-      final isAssigned = assignedStudentIds.contains(s['docId']?.toString()) || assignedStudentIds.contains(s['id']?.toString());
-      return isVanMatch || isAssigned;
+    }
+
+    // Look up bus metadata in Firestore to get vehicle plate / busNumber
+    try {
+      final busDoc = await buses.doc(sanitizedBus).get();
+      if (busDoc.exists) {
+        final bData = (busDoc.data() as Map<String, dynamic>?) ?? {};
+        for (final k in ['busNumber', 'registrationNumber', 'vehicleNumber', 'number']) {
+          final val = bData[k]?.toString().trim().toLowerCase();
+          if (val != null && val.isNotEmpty) {
+            busAliases.add(val);
+            final clean = val.replaceAll(RegExp(r'[^a-z0-9]'), '');
+            if (clean.isNotEmpty) busAliases.add(clean);
+          }
+        }
+      }
+    } catch (_) {}
+
+    // Also look up by busNumber if sanitizedBus was a plate number
+    try {
+      final busByNum = await buses.where('busNumber', isEqualTo: busId.trim()).limit(1).get();
+      if (busByNum.docs.isNotEmpty) {
+        final bDoc = busByNum.docs.first;
+        busAliases.add(bDoc.id.toLowerCase());
+        final clean = bDoc.id.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+        if (clean.isNotEmpty) busAliases.add(clean);
+      }
+    } catch (_) {}
+
+    // Expand known aliases again
+    for (final aliasKey in List<String>.from(busAliases)) {
+      if (knownAliases.containsKey(aliasKey)) {
+        busAliases.addAll(knownAliases[aliasKey]!);
+      }
+    }
+    busAliases.remove('');
+
+    // 2. Collect stop IDs assigned to this bus
+    final Set<String> busStopIds = <String>{};
+    final Set<String> assignedStudentIds = <String>{};
+
+    try {
+      final assignSnap = await assignments.get();
+      for (final doc in assignSnap.docs) {
+        final aData = (doc.data() as Map<String, dynamic>?) ?? {};
+        final aBusId = (aData['busId']?.toString() ?? '').toLowerCase().trim();
+        final aBusNum = (aData['busNumber']?.toString() ?? '').toLowerCase().trim();
+        final aNormId = aBusId.replaceAll(RegExp(r'[^a-z0-9]'), '');
+        final aNormNum = aBusNum.replaceAll(RegExp(r'[^a-z0-9]'), '');
+
+        bool isBusMatch = busAliases.contains(aBusId) ||
+            busAliases.contains(aBusNum) ||
+            (aNormId.isNotEmpty && busAliases.contains(aNormId)) ||
+            (aNormNum.isNotEmpty && busAliases.contains(aNormNum));
+
+        if (isBusMatch) {
+          final stopId = aData['stopId']?.toString().trim();
+          if (stopId != null && stopId.isNotEmpty) {
+            busStopIds.add(stopId.toLowerCase());
+          }
+          final sid = aData['studentId']?.toString().trim();
+          if (sid != null && sid.isNotEmpty) {
+            assignedStudentIds.add(sid);
+          }
+        }
+      }
+    } catch (e) {
+      print('Error querying bus stop assignments: $e');
+    }
+
+    // 3. Fetch all students (respecting forceServer)
+    final allStudents = await getAllStudents(forceServer: forceServer);
+
+    // 4. Match students
+    return allStudents.where((s) {
+      if (s['transportRequired']?.toString().toLowerCase() == 'no') {
+        return false;
+      }
+
+      final docId = s['docId']?.toString() ?? '';
+      final altId = s['id']?.toString() ?? '';
+      if (assignedStudentIds.contains(docId) || (altId.isNotEmpty && assignedStudentIds.contains(altId))) {
+        return true;
+      }
+
+      final van = (s['vanNumber']?.toString() ?? '').toLowerCase().trim();
+      final busNum = (s['busNumber']?.toString() ?? '').toLowerCase().trim();
+      final bId = (s['busId']?.toString() ?? '').toLowerCase().trim();
+      final assignedBus = (s['assignedBus']?.toString() ?? '').toLowerCase().trim();
+
+      final vanNorm = van.replaceAll(RegExp(r'[^a-z0-9]'), '');
+      final busNumNorm = busNum.replaceAll(RegExp(r'[^a-z0-9]'), '');
+      final bIdNorm = bId.replaceAll(RegExp(r'[^a-z0-9]'), '');
+      final assignedBusNorm = assignedBus.replaceAll(RegExp(r'[^a-z0-9]'), '');
+
+      // Direct bus attribute match
+      for (final a in busAliases) {
+        if (a.isEmpty) continue;
+        if (van.isNotEmpty && (van == a || van.contains(a) || a.contains(van))) return true;
+        if (vanNorm.isNotEmpty && (vanNorm == a || vanNorm.contains(a) || a.contains(vanNorm))) return true;
+        if (busNum.isNotEmpty && (busNum == a || busNum.contains(a) || a.contains(busNum))) return true;
+        if (busNumNorm.isNotEmpty && (busNumNorm == a || busNumNorm.contains(a) || a.contains(busNumNorm))) return true;
+        if (bId.isNotEmpty && (bId == a || bId.contains(a) || a.contains(bId))) return true;
+        if (bIdNorm.isNotEmpty && (bIdNorm == a || bIdNorm.contains(a) || a.contains(bIdNorm))) return true;
+        if (assignedBus.isNotEmpty && (assignedBus == a || assignedBus.contains(a) || a.contains(assignedBus))) return true;
+        if (assignedBusNorm.isNotEmpty && (assignedBusNorm == a || assignedBusNorm.contains(a) || a.contains(assignedBusNorm))) return true;
+      }
+
+      // StopId fallback match (if student's vanNumber is empty or points to this bus's stop)
+      final studentStopId = (s['stopId']?.toString() ?? '').toLowerCase().trim();
+      if (vanNorm.isEmpty && studentStopId.isNotEmpty && busStopIds.contains(studentStopId)) {
+        return true;
+      }
+
+      return false;
     }).toList();
   }
 

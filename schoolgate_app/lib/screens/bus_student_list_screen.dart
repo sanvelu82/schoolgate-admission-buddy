@@ -6,6 +6,8 @@ import 'dart:io';
 
 import '../services/firebase_service.dart';
 import 'driver_students_page.dart';
+import '../theme/app_theme.dart';
+import '../widgets/zest.dart';
 
 class BusStudentListScreen extends StatefulWidget {
   final String busId;
@@ -22,6 +24,7 @@ class BusStudentListScreen extends StatefulWidget {
 }
 
 class _BusStudentListScreenState extends State<BusStudentListScreen> {
+  AppPalette get p => context.palette;
   bool _isExporting = false;
 
   Future<void> _exportData() async {
@@ -95,28 +98,16 @@ class _BusStudentListScreenState extends State<BusStudentListScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.grey.shade50,
-      appBar: AppBar(
-        title: Text('Bus ${widget.busNumber} Attendance', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 18)),
-        flexibleSpace: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [Colors.purple.shade600, Colors.purpleAccent.shade200],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-          ),
-        ),
-        elevation: 0,
-        actions: [
-          _isExporting
-              ? const Padding(padding: EdgeInsets.all(16.0), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)))
-              : IconButton(
-                  icon: const Icon(Icons.download, color: Colors.white),
-                  tooltip: 'Export CSV',
-                  onPressed: _exportData,
-                ),
-        ],
+      backgroundColor: p.background,
+      appBar: ZestTopBar(
+        title: 'Bus ${widget.busNumber} attendance',
+        trailing: _isExporting
+            ? Center(child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: p.accent, strokeWidth: 2)))
+            : IconButton(
+                icon: Icon(Icons.download_rounded, color: p.textPrimary),
+                tooltip: 'Export CSV',
+                onPressed: _exportData,
+              ),
       ),
       body: DriverStudentsPage(
         busId: widget.busId,

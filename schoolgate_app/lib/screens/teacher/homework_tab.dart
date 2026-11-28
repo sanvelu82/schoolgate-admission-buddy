@@ -2,6 +2,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../services/auth_service.dart';
+import '../../theme/app_theme.dart';
+import '../../widgets/zest.dart';
 
 class HomeworkItem {
   String? subject;
@@ -18,6 +20,7 @@ class HomeworkTab extends StatefulWidget {
 }
 
 class _HomeworkTabState extends State<HomeworkTab> {
+  AppPalette get p => context.palette;
   final _formKey = GlobalKey<FormState>();
   
   List<String> _classes = [];
@@ -159,7 +162,7 @@ class _HomeworkTabState extends State<HomeworkTab> {
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
-      return const Center(child: CircularProgressIndicator(color: Colors.blue));
+      return Center(child: CircularProgressIndicator(color: p.info));
     }
 
     return SingleChildScrollView(
@@ -169,9 +172,9 @@ class _HomeworkTabState extends State<HomeworkTab> {
         children: [
           Row(
             children: [
-              const Icon(Icons.book, color: Colors.blue, size: 32),
+              ZestRingIcon(icon: Icons.menu_book_rounded, color: p.info, size: 48),
               const SizedBox(width: 12),
-              const Text('Post Homework', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+              const Text('Post Homework', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
             ],
           ),
           const SizedBox(height: 16),
@@ -179,22 +182,21 @@ class _HomeworkTabState extends State<HomeworkTab> {
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: Colors.blue.shade50,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.blue.shade100),
+              color: p.surface,
+              borderRadius: BorderRadius.circular(22),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Posting to your assigned classes:', style: TextStyle(color: Colors.blueGrey, fontSize: 14)),
+                Text('Posting to your assigned classes:', style: TextStyle(color: p.textTertiary, fontSize: 14)),
                 const SizedBox(height: 8),
                 Text(
                   _classes.isEmpty ? 'No Class Assigned' : 'Class: ${_classes.join(", ")}',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
                 ),
                 Text(
                   _sections.isEmpty ? 'No Section Assigned' : 'Section: ${_sections.join(", ")}',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
                 ),
               ],
             ),
@@ -203,11 +205,11 @@ class _HomeworkTabState extends State<HomeworkTab> {
           const SizedBox(height: 24),
           
           if (_classes.isEmpty || _sections.isEmpty)
-            const Center(
+            Center(
               child: Padding(
-                padding: EdgeInsets.all(20.0),
+                padding: const EdgeInsets.all(20.0),
                 child: Text('You need to be assigned to at least one class and section to post homework.', 
-                  textAlign: TextAlign.center, style: TextStyle(color: Colors.red)),
+                  textAlign: TextAlign.center, style: TextStyle(color: p.danger)),
               ),
             )
           else
@@ -219,8 +221,8 @@ class _HomeworkTabState extends State<HomeworkTab> {
                     final item = _homeworkItems[index];
                     return Card(
                       margin: const EdgeInsets.only(bottom: 16),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      elevation: 2,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+                      elevation: 0,
                       child: Padding(
                         padding: const EdgeInsets.all(16.0),
                         child: Column(
@@ -229,10 +231,10 @@ class _HomeworkTabState extends State<HomeworkTab> {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text('Subject ${index + 1}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                                Text('Subject ${index + 1}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
                                 if (_homeworkItems.length > 1)
                                   IconButton(
-                                    icon: const Icon(Icons.delete, color: Colors.red),
+                                    icon: Icon(Icons.delete, color: p.danger),
                                     onPressed: () => _removeHomeworkItem(index),
                                     tooltip: 'Remove',
                                   ),
@@ -266,10 +268,10 @@ class _HomeworkTabState extends State<HomeworkTab> {
                     icon: const Icon(Icons.add),
                     label: const Text('Add Another Subject'),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.blue,
-                      side: const BorderSide(color: Colors.blue),
-                      minimumSize: const Size(double.infinity, 50),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      foregroundColor: p.textPrimary,
+                      side: BorderSide(color: p.border),
+                      minimumSize: const Size(double.infinity, 52),
+                      shape: const StadiumBorder(),
                     ),
                   ),
                   
@@ -281,13 +283,13 @@ class _HomeworkTabState extends State<HomeworkTab> {
                     child: ElevatedButton(
                       onPressed: _isSubmitting ? null : _submitHomework,
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.blue, 
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        backgroundColor: p.accent,
+                        foregroundColor: p.onAccent,
+                        shape: const StadiumBorder(),
                       ),
                       child: _isSubmitting 
                         ? const CircularProgressIndicator(color: Colors.white)
-                        : const Text('Send Homework', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                        : const Text('Send Homework', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                     ),
                   ),
                 ],

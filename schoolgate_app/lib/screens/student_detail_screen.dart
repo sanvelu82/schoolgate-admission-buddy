@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:intl/intl.dart';
+import '../theme/app_theme.dart';
+import '../widgets/zest.dart';
 
 class StudentDetailScreen extends StatefulWidget {
   final String studentId;
@@ -26,7 +28,22 @@ class StudentDetailScreen extends StatefulWidget {
 }
 
 class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTickerProviderStateMixin {
+  AppPalette get p => context.palette;
   late TabController _tabController;
+
+  // Streams are created once so tab switches / rebuilds don't resubscribe
+  // (which re-read Firestore and flashed the loading spinner).
+  late final Stream<QuerySnapshot> _marksStream;
+  late final Stream<QuerySnapshot> _homeworkStream;
+  late final Stream<DocumentSnapshot> _studentStream;
+  late final Stream<QuerySnapshot> _feeBillsStream;
+
+  /// Firestore values may be numbers or numeric strings; never throw.
+  double _toDouble(dynamic v, [double fallback = 0]) {
+    if (v is num) return v.toDouble();
+    if (v is String) return double.tryParse(v.trim()) ?? fallback;
+    return fallback;
+  }
 
   DateTime _parseDate(dynamic dateVal) {
     if (dateVal is Timestamp) return dateVal.toDate();
@@ -38,6 +55,19 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
+    final db = FirebaseFirestore.instance;
+    _marksStream = db.collection('marks').where('studentId', isEqualTo: widget.studentId).snapshots();
+    _homeworkStream = db.collection('homeworks').where('className', isEqualTo: widget.className).snapshots();
+    _studentStream = db.collection('students').doc(widget.studentId).snapshots();
+    _feeBillsStream = db.collection('feeBills').where('regNo', isEqualTo: widget.rollNumber).snapshots();
+  }
+
+  String get _subtitle {
+    final cls = [widget.className.trim(), widget.section.trim()].where((e) => e.isNotEmpty).join(' - ');
+    return [
+      if (cls.isNotEmpty) 'Class $cls',
+      if (widget.rollNumber.trim().isNotEmpty) 'Reg No: ${widget.rollNumber.trim()}',
+    ].join(' • ');
   }
 
   @override
@@ -49,26 +79,22 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F5F5),
+      backgroundColor: p.background,
       body: NestedScrollView(
         headerSliverBuilder: (context, innerBoxIsScrolled) {
           return [
             SliverAppBar(
-              expandedHeight: 260,
+              expandedHeight: 284,
               pinned: true,
-              backgroundColor: const Color(0xFFE91E63),
+              backgroundColor: AppPalette.header.background,
+              foregroundColor: Colors.white,
+              iconTheme: const IconThemeData(color: Colors.white),
               flexibleSpace: FlexibleSpaceBar(
                 background: Container(
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [Color(0xFFE91E63), Color(0xFF9C27B0)],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                  ),
+                  color: AppPalette.header.background,
                   child: SafeArea(
                     child: Padding(
-                      padding: const EdgeInsets.only(bottom: 50.0), // Padding for TabBar
+                      padding: const EdgeInsets.only(bottom: 72.0), // Padding for TabBar
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
@@ -78,45 +104,74 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                           child: Container(
                             width: 80,
                             height: 80,
-                            decoration: const BoxDecoration(
-                              color: Colors.white,
+                            decoration: BoxDecoration(
+                              color: AppPalette.header.accentSoft,
                               shape: BoxShape.circle,
                             ),
                             alignment: Alignment.center,
                             child: Text(
                               widget.studentName.isNotEmpty ? widget.studentName[0].toUpperCase() : 'S',
-                              style: const TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: Colors.pink),
+                              style: TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: p.accent),
                             ),
                           ),
                         ),
                         const SizedBox(height: 12),
-                        Text(
-                          widget.studentName,
-                          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.white),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: Text(
+                            widget.studentName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: Colors.white),
+                          ),
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Class ${widget.className} - ${widget.section} • Reg No: ${widget.rollNumber}',
-                          style: const TextStyle(fontSize: 14, color: Colors.white70),
-                        ),
+                        if (_subtitle.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 24),
+                            child: Text(
+                              _subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 14, color: AppPalette.header.textSecondary),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
                 ),
               ),
             ),
-            bottom: TabBar(
-                controller: _tabController,
-                indicatorColor: Colors.white,
-                indicatorWeight: 3,
-                labelColor: Colors.white,
-                unselectedLabelColor: Colors.white70,
-                labelStyle: const TextStyle(fontWeight: FontWeight.bold),
-                tabs: const [
-                  Tab(text: 'Exams'),
-                  Tab(text: 'Homework'),
-                  Tab(text: 'Fees'),
-                ],
+            bottom: PreferredSize(
+                preferredSize: const Size.fromHeight(48 + kZestCap),
+                child: Column(
+                  children: [
+                    TabBar(
+                      dividerColor: Colors.transparent,
+                      controller: _tabController,
+                      indicatorSize: TabBarIndicatorSize.tab,
+                      indicatorPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                      indicator: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(14)),
+                      labelColor: Colors.white,
+                      unselectedLabelColor: AppPalette.header.textSecondary,
+                      labelStyle: const TextStyle(fontWeight: FontWeight.w600, fontFamily: AppTheme.fontFamily),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      tabs: const [
+                        Tab(text: 'Exams'),
+                        Tab(text: 'Homework'),
+                        Tab(text: 'Fees'),
+                      ],
+                    ),
+                    Container(
+                      height: kZestCap,
+                      width: double.infinity,
+                      decoration: BoxDecoration(color: p.background, borderRadius: const BorderRadius.vertical(top: Radius.circular(kZestCap + 8))),
+                    ),
+                  ],
+                ),
               ),
             ),
           ];
@@ -137,13 +192,13 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
 
   Widget _buildExamsTab() {
     return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('marks')
-          .where('studentId', isEqualTo: widget.studentId)
-          .snapshots(),
+      stream: _marksStream,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError) {
+          return _buildEmptyState('Could not load data. Please try again later.');
         }
 
         final docs = snapshot.data?.docs ?? [];
@@ -156,9 +211,13 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
           final data = d.data() as Map<String, dynamic>;
           return {
             'date': _parseDate(data['date'] ?? data['createdAt']),
-            'score': (data['score'] ?? 0.0) as num,
-            'maxScore': (data['maxScore'] ?? 100.0) as num,
-            'title': data['title'] ?? 'Weekly Exam',
+            'score': _toDouble(data['score']),
+            // Guard against 0 / missing max score (would produce NaN in the chart).
+            'maxScore': () {
+              final m = _toDouble(data['maxScore'], 100);
+              return m > 0 ? m : 100.0;
+            }(),
+            'title': data['title']?.toString() ?? 'Weekly Exam',
           };
         }).toList();
 
@@ -181,10 +240,10 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
               height: 280,
               padding: const EdgeInsets.only(top: 24, bottom: 12), // Remove horizontal padding for edge-to-edge scroll
               decoration: BoxDecoration(
-                color: const Color(0xFF121212), // Deep dark background like the stock app
+                color: p.surface, // Deep dark background like the stock app
                 borderRadius: BorderRadius.circular(16),
                 boxShadow: [
-                  BoxShadow(color: Colors.black.withOpacity(0.4), blurRadius: 15, offset: const Offset(0, 8))
+                  BoxShadow(color: p.shadow, blurRadius: 15, offset: const Offset(0, 8))
                 ],
               ),
               child: ClipRRect(
@@ -211,7 +270,7 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                     show: true,
                     drawVerticalLine: false, // No vertical lines in the reference
                     horizontalInterval: 25,
-                    getDrawingHorizontalLine: (value) => FlLine(color: Colors.white.withOpacity(0.05), strokeWidth: 1),
+                    getDrawingHorizontalLine: (value) => FlLine(color: p.border.withOpacity(0.6), strokeWidth: 1),
                   ),
                   titlesData: FlTitlesData(
                     show: true,
@@ -230,7 +289,7 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                           
                           return Padding(
                             padding: const EdgeInsets.only(top: 8.0),
-                            child: Text('$month W$weekNo', style: const TextStyle(fontSize: 10, color: Colors.white38, fontWeight: FontWeight.w500)),
+                            child: Text('$month W$weekNo', style: TextStyle(fontSize: 10, color: p.textTertiary, fontWeight: FontWeight.w500)),
                           );
                         },
                       ),
@@ -242,7 +301,7 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                         interval: 25,
                         getTitlesWidget: (value, meta) {
                           if (value % 25 != 0) return const SizedBox.shrink();
-                          return Text('${value.toInt()}', style: const TextStyle(fontSize: 10, color: Colors.white38, fontWeight: FontWeight.w500));
+                          return Text('${value.toInt()}', style: TextStyle(fontSize: 10, color: p.textTertiary, fontWeight: FontWeight.w500));
                         },
                       ),
                     ),
@@ -257,18 +316,18 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                         return FlSpot(e.key.toDouble(), percentage.toDouble());
                       }).toList(),
                       isCurved: false, // Angular, jagged line like a stock chart
-                      color: const Color(0xFF00FF7F), // Neon green line
+                      color: p.info, // purple trend line
                       barWidth: 2.5,
                       isStrokeCapRound: true,
-                      dotData: FlDotData(
+                      dotData: const FlDotData(
                         show: false, // Hide dots to make it look like a pure trend line
                       ),
                       belowBarData: BarAreaData(
                         show: true,
                         gradient: LinearGradient(
                           colors: [
-                            const Color(0xFF00FF7F).withOpacity(0.3),
-                            const Color(0xFF00FF7F).withOpacity(0.0),
+                            p.info.withOpacity(0.22),
+                            p.info.withOpacity(0.0),
                           ],
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
@@ -280,15 +339,15 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                     getTouchedSpotIndicator: (LineChartBarData barData, List<int> spotIndexes) {
                       return spotIndexes.map((index) {
                         return TouchedSpotIndicatorData(
-                          FlLine(color: Colors.white38, strokeWidth: 1, dashArray: [4, 4]),
+                          FlLine(color: p.textTertiary, strokeWidth: 1, dashArray: [4, 4]),
                           FlDotData(
                             show: true,
                             getDotPainter: (spot, percent, barData, index) {
                               return FlDotCirclePainter(
                                 radius: 5,
-                                color: const Color(0xFF00FF7F),
+                                color: p.accent,
                                 strokeWidth: 2,
-                                strokeColor: Colors.white,
+                                strokeColor: p.surface,
                               );
                             },
                           ),
@@ -298,13 +357,13 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                     touchTooltipData: LineTouchTooltipData(
                       fitInsideHorizontally: true,
                       fitInsideVertically: true,
-                      getTooltipColor: (touchedSpot) => const Color(0xFF1E1E2C),
+                      getTooltipColor: (touchedSpot) => p.textPrimary,
                       tooltipBorderRadius: BorderRadius.circular(8),
                       getTooltipItems: (touchedSpots) {
                         return touchedSpots.map((LineBarSpot touchedSpot) {
                           return LineTooltipItem(
                             '${touchedSpot.y.round()}%\n${chartMarks[touchedSpot.x.toInt()]['title']}',
-                            const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                            TextStyle(color: p.background, fontWeight: FontWeight.bold, fontSize: 12),
                           );
                         }).toList();
                       },
@@ -334,14 +393,14 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                   trailing: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     decoration: BoxDecoration(
-                      color: (percentage >= 80 ? Colors.green : (percentage >= 50 ? Colors.orange : Colors.red)).withOpacity(0.1),
+                      color: percentage >= 80 ? p.successSoft : (percentage >= 50 ? p.warningSoft : p.dangerSoft),
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Text(
-                      '${mark['score']} / ${mark['maxScore']}',
+                      '${_fmtScore(mark['score'])} / ${_fmtScore(mark['maxScore'])}',
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
-                        color: percentage >= 80 ? Colors.green : (percentage >= 50 ? Colors.orange : Colors.red),
+                        color: percentage >= 80 ? p.success : (percentage >= 50 ? p.warning : p.danger),
                       ),
                     ),
                   ),
@@ -358,13 +417,13 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
 
   Widget _buildHomeworkTab() {
     return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('homeworks')
-          .where('className', isEqualTo: widget.className)
-          .snapshots(),
+      stream: _homeworkStream,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError) {
+          return _buildEmptyState('Could not load data. Please try again later.');
         }
 
         final docs = snapshot.data?.docs ?? [];
@@ -381,8 +440,8 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
           final normalizedDate = DateTime(parsedDate.year, parsedDate.month, parsedDate.day);
           
           groupedHomework.putIfAbsent(normalizedDate, () => []).add({
-            'subject': data['subject'] ?? 'Unknown',
-            'description': data['description'] ?? '',
+            'subject': data['subject']?.toString() ?? 'Unknown',
+            'description': data['description']?.toString() ?? '',
             'originalDate': parsedDate,
           });
         }
@@ -414,10 +473,10 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
             return Container(
               margin: const EdgeInsets.only(bottom: 24),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: p.surface,
                 borderRadius: BorderRadius.circular(16),
-                boxShadow: [BoxShadow(color: Colors.grey.withOpacity(0.08), blurRadius: 12, offset: const Offset(0, 4))],
-                border: Border.all(color: Colors.grey.shade100),
+                boxShadow: [BoxShadow(color: p.shadow, blurRadius: 12, offset: const Offset(0, 4))],
+                border: Border.all(color: p.border),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -426,17 +485,17 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF8F0FA),
+                      color: p.accentSoft,
                       borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-                      border: const Border(bottom: BorderSide(color: Color(0xFFE5D5EB))),
+                      border: Border(bottom: BorderSide(color: p.border)),
                     ),
                     child: Row(
                       children: [
-                        const Icon(Icons.calendar_today, size: 16, color: Color(0xFF9C27B0)),
+                        Icon(Icons.calendar_today, size: 16, color: p.accent),
                         const SizedBox(width: 8),
                         Text(
                           dateHeader, 
-                          style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF9C27B0), fontSize: 14)
+                          style: TextStyle(fontWeight: FontWeight.bold, color: p.textPrimary, fontSize: 14)
                         ),
                       ],
                     ),
@@ -450,14 +509,14 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                     return Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        border: isLast ? null : Border(bottom: BorderSide(color: Colors.grey.shade100)),
+                        border: isLast ? null : Border(bottom: BorderSide(color: p.border)),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(hw['subject'], style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.black87)),
+                          Text(hw['subject'], style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: p.textPrimary)),
                           const SizedBox(height: 8),
-                          Text(hw['description'], style: const TextStyle(fontSize: 14, color: Colors.black54, height: 1.5)),
+                          Text(hw['description'], style: TextStyle(fontSize: 14, color: p.textSecondary, height: 1.5)),
                         ],
                       ),
                     );
@@ -475,31 +534,34 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
 
   Widget _buildFeesTab() {
     return StreamBuilder<DocumentSnapshot>(
-      stream: FirebaseFirestore.instance.collection('students').doc(widget.studentId).snapshots(),
+      stream: _studentStream,
       builder: (context, studentSnapshot) {
         if (studentSnapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator());
+        }
+        if (studentSnapshot.hasError) {
+          return _buildEmptyState('Could not load fee details.');
         }
 
         final studentData = (studentSnapshot.data?.data() as Map<String, dynamic>?) ?? {};
         
         // CRITICAL FIX: We must use finalFee/totalFee to account for Scholarships and RTE discounts.
         // We cannot just use 'academicFee' because it is the base fee before discounts!
-        final double totalFinalFee = ((studentData['finalFee'] ?? studentData['totalFee'] ?? 0.0) as num).toDouble();
-        final double totalBusFee = ((studentData['vanFee'] ?? 0.0) as num).toDouble();
+        final double totalFinalFee = _toDouble(studentData['finalFee'] ?? studentData['totalFee']);
+        final double totalBusFee = _toDouble(studentData['vanFee']);
         
         // The academic fee is simply the final discounted total minus the fixed bus fee.
         double totalAcademicFee = totalFinalFee - totalBusFee;
         if (totalAcademicFee < 0) totalAcademicFee = 0;
 
         return StreamBuilder<QuerySnapshot>(
-          stream: FirebaseFirestore.instance
-              .collection('feeBills')
-              .where('regNo', isEqualTo: widget.rollNumber)
-              .snapshots(),
+          stream: _feeBillsStream,
           builder: (context, feeSnapshot) {
             if (feeSnapshot.connectionState == ConnectionState.waiting) {
               return const Center(child: CircularProgressIndicator());
+            }
+            if (feeSnapshot.hasError) {
+              return _buildEmptyState('Could not load payment history.');
             }
 
             final docs = feeSnapshot.data?.docs ?? [];
@@ -514,8 +576,8 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
 
             for (var doc in docs) {
               final data = doc.data() as Map<String, dynamic>;
-              totalAcademicPaid += ((data['academicPaid'] ?? 0.0) as num).toDouble();
-              totalBusPaid += ((data['busPaid'] ?? 0.0) as num).toDouble();
+              totalAcademicPaid += _toDouble(data['academicPaid']);
+              totalBusPaid += _toDouble(data['busPaid']);
             }
 
             final double academicBalance = totalAcademicFee - totalAcademicPaid;
@@ -528,40 +590,29 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
             return ListView(
               padding: const EdgeInsets.all(20),
               children: [
-                // Premium Summary Card
-                Container(
-                  padding: const EdgeInsets.all(24),
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFF1E1E2C), Color(0xFF121212)],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                    borderRadius: BorderRadius.circular(24),
-                    boxShadow: [
-                      BoxShadow(color: Colors.black.withOpacity(0.3), blurRadius: 20, offset: const Offset(0, 10))
-                    ],
-                  ),
+                // Fee summary
+                ZestCard(
+                  padding: const EdgeInsets.all(20),
                   child: Column(
                     children: [
-                      const Text('TOTAL OUTSTANDING BALANCE', style: TextStyle(color: Colors.white60, fontSize: 12, letterSpacing: 1.5, fontWeight: FontWeight.w600)),
-                      const SizedBox(height: 12),
-                      Text('₹${totalBalance.toStringAsFixed(0)}', style: const TextStyle(color: Color(0xFFFFD700), fontSize: 44, fontWeight: FontWeight.bold, letterSpacing: 1.2)),
-                      const SizedBox(height: 30),
+                      _buildFeeBreakdownLine('Total Billed', '₹${totalAmount.toStringAsFixed(0)}'),
+                      const SizedBox(height: 10),
+                      _buildFeeBreakdownLine('Amount Paid', '₹${totalPaid.toStringAsFixed(0)}'),
+                      const SizedBox(height: 14),
+                      const ZestDashedDivider(),
+                      const SizedBox(height: 14),
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
                         children: [
-                          _buildFeeMetric('Total Billed', '₹${totalAmount.toStringAsFixed(0)}'),
-                          Container(height: 40, width: 1, color: Colors.white24),
-                          _buildFeeMetric('Amount Paid', '₹${totalPaid.toStringAsFixed(0)}'),
+                          Expanded(child: Text('Outstanding Balance', style: TextStyle(color: p.textPrimary, fontSize: 16, fontWeight: FontWeight.w600))),
+                          Text('₹${totalBalance.toStringAsFixed(0)}', style: TextStyle(color: p.accent, fontSize: 30, fontWeight: FontWeight.w700, letterSpacing: -0.8)),
                         ],
                       ),
                     ],
                   ),
                 ),
-                
-                const SizedBox(height: 24),
-                
+
+                const SizedBox(height: 16),
+
                 // Detailed Breakdown Cards
                 Row(
                   children: [
@@ -572,7 +623,7 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                 ),
                 
                 const SizedBox(height: 30),
-                const Text('Payment History', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.black87)),
+                Text('Payment History', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: p.textPrimary)),
                 const SizedBox(height: 16),
                 
                 if (docs.isEmpty) _buildEmptyState('No payment records found.'),
@@ -583,9 +634,9 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                   for (var i = 0; i < docs.length; i++) {
                     final d = docs[i];
                     final data = d.data() as Map<String, dynamic>;
-                    final acadPaid = (data['academicPaid'] ?? 0.0) as num;
-                    final bPaid = (data['busPaid'] ?? 0.0) as num;
-                    final totPaid = (data['totalPaid'] ?? 0.0) as num;
+                    final acadPaid = _toDouble(data['academicPaid']);
+                    final bPaid = _toDouble(data['busPaid']);
+                    final totPaid = _toDouble(data['totalPaid']);
                     final date = _parseDate(data['createdAt'] ?? data['updatedAt']);
                     final billNo = data['billNumber']?.toString() ?? '';
                     
@@ -597,10 +648,9 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                       Container(
                         margin: const EdgeInsets.only(bottom: 20),
                         decoration: BoxDecoration(
-                          color: Colors.white,
+                          color: p.surface,
                           borderRadius: BorderRadius.circular(20),
-                          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 20, offset: const Offset(0, 10))],
-                        ),
+                                                  ),
                         child: Column(
                           children: [
                             ListTile(
@@ -608,26 +658,26 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                               leading: Container(
                                 padding: const EdgeInsets.all(12),
                                 decoration: BoxDecoration(
-                                  color: Colors.green.withOpacity(0.1),
+                                  color: p.successSoft,
                                   shape: BoxShape.circle,
                                 ),
-                                child: const Icon(Icons.check_circle_rounded, color: Colors.green, size: 24),
+                                child: Icon(Icons.check_circle_rounded, color: p.success, size: 24),
                               ),
-                              title: Text(billNo.isNotEmpty ? 'Receipt #$billNo' : 'Payment Receipt', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: Colors.black87)),
+                              title: Text(billNo.isNotEmpty ? 'Receipt #$billNo' : 'Payment Receipt', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: p.textPrimary)),
                               subtitle: Padding(
                                 padding: const EdgeInsets.only(top: 4.0),
-                                child: Text(DateFormat('dd MMMM yyyy').format(date), style: TextStyle(color: Colors.grey[500], fontSize: 13, fontWeight: FontWeight.w500)),
+                                child: Text(DateFormat('dd MMMM yyyy').format(date), style: TextStyle(color: p.textTertiary, fontSize: 13, fontWeight: FontWeight.w500)),
                               ),
                               trailing: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 crossAxisAlignment: CrossAxisAlignment.end,
                                 children: [
-                                  Text('+ ₹${totPaid.toStringAsFixed(0)}', style: const TextStyle(color: Colors.green, fontWeight: FontWeight.w900, fontSize: 16)),
-                                  Text('Bal: ₹${displayBalance.toStringAsFixed(0)}', style: TextStyle(color: Colors.orange.shade700, fontWeight: FontWeight.bold, fontSize: 12)),
+                                  Text('+ ₹${totPaid.toStringAsFixed(0)}', style: TextStyle(color: p.success, fontWeight: FontWeight.w900, fontSize: 16)),
+                                  Text('Bal: ₹${displayBalance.toStringAsFixed(0)}', style: TextStyle(color: p.warning, fontWeight: FontWeight.bold, fontSize: 12)),
                                 ],
                               ),
                             ),
-                            Divider(height: 24, color: Colors.grey[200], thickness: 1),
+                            Divider(height: 24, color: p.border, thickness: 1),
                             Padding(
                               padding: const EdgeInsets.only(left: 24, right: 24, bottom: 20),
                               child: Column(
@@ -654,35 +704,39 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
     );
   }
 
+  /// Shows 85 instead of 85.0 while keeping real decimals like 42.5.
+  String _fmtScore(dynamic v) {
+    final d = _toDouble(v);
+    return d == d.roundToDouble() ? d.toStringAsFixed(0) : d.toString();
+  }
+
   Widget _buildBalanceCard(String title, double balance, double total, double paid, IconData icon) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: p.surface,
         borderRadius: BorderRadius.circular(16),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 15, offset: const Offset(0, 5))],
-      ),
+              ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: Colors.indigo, size: 24),
+          Icon(icon, color: p.accent, size: 24),
           const SizedBox(height: 12),
-          Text(title, style: TextStyle(color: Colors.grey[600], fontSize: 12, fontWeight: FontWeight.w600)),
+          Text(title, style: TextStyle(color: p.textSecondary, fontSize: 12, fontWeight: FontWeight.w600)),
           const SizedBox(height: 4),
-          Text('₹${balance.toStringAsFixed(0)}', style: TextStyle(color: balance > 0 ? Colors.redAccent : Colors.green, fontSize: 22, fontWeight: FontWeight.bold)),
+          Text('₹${balance.toStringAsFixed(0)}', style: TextStyle(color: balance > 0 ? p.danger : p.success, fontSize: 22, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
-          Text('Total: ₹${total.toStringAsFixed(0)}', style: TextStyle(color: Colors.grey[500], fontSize: 10)),
+          Text('Total: ₹${total.toStringAsFixed(0)}', style: TextStyle(color: p.textTertiary, fontSize: 10)),
         ],
       ),
     );
   }
 
-  Widget _buildFeeMetric(String label, String value) {
-    return Column(
+  Widget _buildFeeBreakdownLine(String label, String value) {
+    return Row(
       children: [
-        Text(label, style: const TextStyle(color: Colors.white60, fontSize: 12, letterSpacing: 0.5)),
-        const SizedBox(height: 8),
-        Text(value, style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
+        Expanded(child: Text(label, style: TextStyle(color: p.textSecondary, fontSize: 14))),
+        Text(value, style: TextStyle(color: p.textPrimary, fontSize: 15, fontWeight: FontWeight.w600)),
       ],
     );
   }
@@ -692,8 +746,8 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: TextStyle(color: Colors.grey[600], fontSize: 14)),
-        Text('₹${amount.toStringAsFixed(0)}', style: const TextStyle(color: Colors.black87, fontWeight: FontWeight.w600, fontSize: 14)),
+        Text(label, style: TextStyle(color: p.textSecondary, fontSize: 14)),
+        Text('₹${amount.toStringAsFixed(0)}', style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600, fontSize: 14)),
       ],
     );
   }
@@ -703,9 +757,9 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.inbox, size: 64, color: Colors.grey.shade300),
+          Icon(Icons.inbox, size: 64, color: p.textTertiary),
           const SizedBox(height: 16),
-          Text(message, style: const TextStyle(color: Colors.grey, fontSize: 16)),
+          Text(message, style: TextStyle(color: p.textSecondary, fontSize: 16)),
         ],
       ),
     );

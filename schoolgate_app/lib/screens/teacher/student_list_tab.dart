@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../models/auth_user.dart';
 import '../../services/auth_service.dart';
 import '../../services/firebase_service.dart';
+import '../../theme/app_theme.dart';
 
 class StudentListTab extends StatefulWidget {
   const StudentListTab({super.key});
@@ -15,6 +16,7 @@ class StudentListTab extends StatefulWidget {
 }
 
 class _StudentListTabState extends State<StudentListTab> {
+  AppPalette get p => context.palette;
   final FirebaseService _firebaseService = FirebaseService();
   bool _isLoading = true;
   List<DocumentSnapshot> _students = [];
@@ -75,14 +77,14 @@ class _StudentListTabState extends State<StudentListTab> {
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
-      return const Center(child: CircularProgressIndicator(color: Colors.pink));
+      return Center(child: CircularProgressIndicator(color: p.accent));
     }
 
     if (_students.isEmpty) {
-      return const Center(
+      return Center(
         child: Text(
           'No students assigned to your classes and sections yet.',
-          style: TextStyle(color: Colors.grey, fontSize: 16),
+          style: TextStyle(color: p.textTertiary, fontSize: 16),
         ),
       );
     }
@@ -99,21 +101,21 @@ class _StudentListTabState extends State<StudentListTab> {
 
         return Card(
           margin: const EdgeInsets.only(bottom: 12.0),
-          elevation: 2,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          elevation: 0,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
           child: ListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             leading: CircleAvatar(
-              backgroundColor: Colors.pink.shade50,
+              backgroundColor: p.accentSoft,
               child: Text(
                 studentName.isNotEmpty ? studentName[0].toUpperCase() : 'S',
-                style: const TextStyle(color: Colors.pink, fontWeight: FontWeight.bold),
+                style: TextStyle(color: p.accent, fontWeight: FontWeight.w600),
               ),
             ),
-            title: Text(studentName, style: const TextStyle(fontWeight: FontWeight.bold)),
+            title: Text(studentName, style: const TextStyle(fontWeight: FontWeight.w600)),
             subtitle: Text('Class $className - $section'),
             trailing: IconButton(
-              icon: const Icon(Icons.phone, color: Colors.green),
+              icon: Icon(Icons.phone, color: p.success),
               onPressed: () => _callParent(parentPhone),
               tooltip: 'Call Parent',
             ),

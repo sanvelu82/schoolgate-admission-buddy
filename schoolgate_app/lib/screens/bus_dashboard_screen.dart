@@ -5,6 +5,8 @@ import '../services/auth_service.dart';
 import 'bus_tracking_screen.dart';
 import 'bus_student_list_screen.dart';
 import 'view_fuel_bills_screen.dart';
+import '../theme/app_theme.dart';
+import '../widgets/zest.dart';
 
 class BusDashboardScreen extends StatelessWidget {
   final String busId;
@@ -17,6 +19,7 @@ class BusDashboardScreen extends StatelessWidget {
   }) : super(key: key);
 
   void _showFuelBillForm(BuildContext context) {
+    final p = context.palette;
     final amountController = TextEditingController();
     final litresController = TextEditingController();
     final odometerController = TextEditingController();
@@ -25,14 +28,14 @@ class BusDashboardScreen extends StatelessWidget {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => Container(
+      builder: (context) => ZestFormTheme(child: Container(
         padding: EdgeInsets.only(
           bottom: MediaQuery.of(context).viewInsets.bottom,
           left: 20, right: 20, top: 24,
         ),
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.only(topLeft: Radius.circular(24), topRight: Radius.circular(24)),
+        decoration: BoxDecoration(
+          color: p.surface,
+          borderRadius: const BorderRadius.only(topLeft: Radius.circular(30), topRight: Radius.circular(30)),
         ),
         child: SingleChildScrollView(
           child: Column(
@@ -41,7 +44,7 @@ class BusDashboardScreen extends StatelessWidget {
             children: [
               Text(
                 'Log Fuel for ${busNumber.toUpperCase()}',
-                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF1A1A2E)),
+                style: TextStyle(fontSize: 21, fontWeight: FontWeight.w600, color: p.textPrimary, letterSpacing: -0.4),
               ),
               const SizedBox(height: 20),
               TextField(
@@ -50,7 +53,6 @@ class BusDashboardScreen extends StatelessWidget {
                 decoration: InputDecoration(
                   labelText: 'Amount (₹)',
                   prefixIcon: const Icon(Icons.currency_rupee),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                 ),
               ),
               const SizedBox(height: 16),
@@ -60,7 +62,6 @@ class BusDashboardScreen extends StatelessWidget {
                 decoration: InputDecoration(
                   labelText: 'Litres',
                   prefixIcon: const Icon(Icons.local_gas_station),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                 ),
               ),
               const SizedBox(height: 16),
@@ -70,7 +71,6 @@ class BusDashboardScreen extends StatelessWidget {
                 decoration: InputDecoration(
                   labelText: 'Odometer Reading',
                   prefixIcon: const Icon(Icons.speed),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                 ),
               ),
               const SizedBox(height: 24),
@@ -78,9 +78,9 @@ class BusDashboardScreen extends StatelessWidget {
                 width: double.infinity,
                 child: ElevatedButton(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.pink.shade600,
+                    backgroundColor: p.accent,
                     padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: const StadiumBorder(),
                   ),
                   onPressed: () async {
                     if (amountController.text.isEmpty) return;
@@ -100,18 +100,19 @@ class BusDashboardScreen extends StatelessWidget {
                       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
                     }
                   },
-                  child: const Text('Save Log', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
+                  child: Text('Save Log', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: p.onAccent)),
                 ),
               ),
               const SizedBox(height: 20),
             ],
           ),
         ),
-      ),
+      )),
     );
   }
 
   void _showServiceBillForm(BuildContext context) {
+    final p = context.palette;
     final typeController = TextEditingController();
     final productsController = TextEditingController();
     final costController = TextEditingController();
@@ -120,14 +121,14 @@ class BusDashboardScreen extends StatelessWidget {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => Container(
+      builder: (context) => ZestFormTheme(child: Container(
         padding: EdgeInsets.only(
           bottom: MediaQuery.of(context).viewInsets.bottom,
           left: 20, right: 20, top: 24,
         ),
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.only(topLeft: Radius.circular(24), topRight: Radius.circular(24)),
+        decoration: BoxDecoration(
+          color: p.surface,
+          borderRadius: const BorderRadius.only(topLeft: Radius.circular(30), topRight: Radius.circular(30)),
         ),
         child: SingleChildScrollView(
           child: Column(
@@ -136,7 +137,7 @@ class BusDashboardScreen extends StatelessWidget {
             children: [
               Text(
                 'Log Service for ${busNumber.toUpperCase()}',
-                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF1A1A2E)),
+                style: TextStyle(fontSize: 21, fontWeight: FontWeight.w600, color: p.textPrimary, letterSpacing: -0.4),
               ),
               const SizedBox(height: 20),
               TextField(
@@ -144,7 +145,6 @@ class BusDashboardScreen extends StatelessWidget {
                 decoration: InputDecoration(
                   labelText: 'Type of Service (e.g. Oil Change)',
                   prefixIcon: const Icon(Icons.build),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                 ),
               ),
               const SizedBox(height: 16),
@@ -158,7 +158,6 @@ class BusDashboardScreen extends StatelessWidget {
                     padding: EdgeInsets.only(bottom: 40), // Align icon with top of multiline
                     child: Icon(Icons.shopping_bag),
                   ),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                 ),
               ),
               const SizedBox(height: 16),
@@ -168,7 +167,6 @@ class BusDashboardScreen extends StatelessWidget {
                 decoration: InputDecoration(
                   labelText: 'Total Cost (₹)',
                   prefixIcon: const Icon(Icons.currency_rupee),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                 ),
               ),
               const SizedBox(height: 24),
@@ -176,9 +174,10 @@ class BusDashboardScreen extends StatelessWidget {
                 width: double.infinity,
                 child: ElevatedButton(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.teal.shade600,
+                    backgroundColor: p.accent,
+                    foregroundColor: p.onAccent,
                     padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: const StadiumBorder(),
                   ),
                   onPressed: () async {
                     if (typeController.text.isEmpty || costController.text.isEmpty) return;
@@ -198,149 +197,138 @@ class BusDashboardScreen extends StatelessWidget {
                       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
                     }
                   },
-                  child: const Text('Save Service Log', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
+                  child: const Text('Save Service Log', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                 ),
               ),
               const SizedBox(height: 20),
             ],
           ),
         ),
-      ),
+      )),
     );
   }
 
   Widget _buildDashboardCard({
+    required AppPalette p,
     required BuildContext context,
     required String title,
     required IconData icon,
     required Color color,
     required VoidCallback onTap,
+    String? caption,
   }) {
-    return GestureDetector(
+    return ZestCard(
       onTap: onTap,
-      child: Container(
-        decoration: BoxDecoration(
-          color: color.withOpacity(0.1),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: color.withOpacity(0.3), width: 1.5),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: color,
-                shape: BoxShape.circle,
-                boxShadow: [
-                  BoxShadow(color: color.withOpacity(0.4), blurRadius: 10, offset: const Offset(0, 4)),
-                ],
-              ),
-              child: Icon(icon, size: 32, color: Colors.white),
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        children: [
+          ZestRingIcon(icon: icon, color: p.textPrimary, size: 42),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text((caption ?? '').toUpperCase(), maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, color: p.textTertiary, letterSpacing: 0.5)),
+                const SizedBox(height: 3),
+                Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.textPrimary, letterSpacing: -0.3)),
+              ],
             ),
-            const SizedBox(height: 16),
-            Text(
-              title,
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: Colors.black87,
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
     return Scaffold(
-      backgroundColor: Colors.grey.shade50,
-      appBar: AppBar(
-        title: Text('Bus $busNumber Dashboard', style: const TextStyle(fontWeight: FontWeight.w800, color: Colors.white)),
-        flexibleSpace: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [Colors.pink.shade600, Colors.pinkAccent.shade200],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
+      backgroundColor: p.background,
+      appBar: ZestTopBar(title: 'Bus dashboard'),
+      body: ListView(
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(kZestGutter, 8, kZestGutter, 32),
+        children: [
+          ZestScoreHeader(
+            icon: Icons.directions_bus_rounded,
+            color: p.accent,
+            title: 'Bus ${busNumber.toUpperCase()}',
+            subtitle: 'Quick actions',
           ),
-        ),
-        elevation: 0,
-      ),
-      body: Padding(
-        padding: const EdgeInsets.all(24.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Quick Actions',
-              style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.black87),
-            ),
-            const SizedBox(height: 20),
-            Expanded(
-              child: GridView.count(
-                crossAxisCount: 2,
-                mainAxisSpacing: 20,
-                crossAxisSpacing: 20,
-                children: [
-                  _buildDashboardCard(
-                    context: context,
-                    title: 'Bus Tracking',
-                    icon: Icons.location_on,
-                    color: Colors.blue.shade600,
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => BusTrackingScreen(targetBusId: busId)),
-                      );
-                    },
-                  ),
-                  _buildDashboardCard(
-                    context: context,
-                    title: 'Fuel Bill Entry',
-                    icon: Icons.local_gas_station,
-                    color: Colors.orange.shade600,
-                    onTap: () => _showFuelBillForm(context),
-                  ),
-                  _buildDashboardCard(
-                    context: context,
-                    title: 'View Fuel Bills',
-                    icon: Icons.receipt_long,
-                    color: Colors.indigo.shade600,
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => ViewFuelBillsScreen(busId: busId, busNumber: busNumber)),
-                      );
-                    },
-                  ),
-                  _buildDashboardCard(
-                    context: context,
-                    title: 'Student List',
-                    icon: Icons.people,
-                    color: Colors.purple.shade600,
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => BusStudentListScreen(busId: busId, busNumber: busNumber)),
-                      );
-                    },
-                  ),
-                  _buildDashboardCard(
-                    context: context,
-                    title: 'Service',
-                    icon: Icons.build,
-                    color: Colors.teal.shade600,
-                    onTap: () => _showServiceBillForm(context),
-                  ),
-                ],
+          const SizedBox(height: 22),
+          ZestHeroCard(
+            title: 'Bus Tracking',
+            subtitle: 'See this bus live on the map',
+            icon: Icons.location_on_rounded,
+            trailingIcon: Icons.open_in_new_rounded,
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => BusTrackingScreen(targetBusId: busId)),
+              );
+            },
+          ),
+          const SizedBox(height: 10),
+          GridView.count(
+            crossAxisCount: 2,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: 10,
+            crossAxisSpacing: 10,
+            childAspectRatio: 2.05,
+            children: [
+              _buildDashboardCard(
+                p: p,
+                context: context,
+                title: 'Fuel Bill Entry',
+                caption: 'Log a refill',
+                icon: Icons.local_gas_station_rounded,
+                color: p.warning,
+                onTap: () => _showFuelBillForm(context),
               ),
-            ),
-          ],
-        ),
+              _buildDashboardCard(
+                p: p,
+                context: context,
+                title: 'View Fuel Bills',
+                caption: 'History',
+                icon: Icons.receipt_long_rounded,
+                color: p.info,
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => ViewFuelBillsScreen(busId: busId, busNumber: busNumber)),
+                  );
+                },
+              ),
+              _buildDashboardCard(
+                p: p,
+                context: context,
+                title: 'Student List',
+                caption: 'Riders & attendance',
+                icon: Icons.people_alt_rounded,
+                color: p.accent,
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => BusStudentListScreen(busId: busId, busNumber: busNumber)),
+                  );
+                },
+              ),
+              _buildDashboardCard(
+                p: p,
+                context: context,
+                title: 'Service',
+                caption: 'Log maintenance',
+                icon: Icons.build_rounded,
+                color: p.success,
+                onTap: () => _showServiceBillForm(context),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

@@ -155,9 +155,17 @@ class AuthService extends ChangeNotifier {
     _isLoggingOut = true;
     notifyListeners();
     
-    await _clearLocalDeviceToken();
-    await _releaseSingleDeviceSession();
-    await _clearPersistedSession();
+    // Firestore writes only complete after the server acks them, so offline
+    // these could hang forever and leave the logout spinner on screen.
+    // The writes stay queued locally and sync when the device is back online.
+    const remoteTimeout = Duration(seconds: 6);
+    await _clearLocalDeviceToken().timeout(remoteTimeout, onTimeout: () {});
+    await _releaseSingleDeviceSession().timeout(remoteTimeout, onTimeout: () {});
+    try {
+      await _clearPersistedSession();
+    } catch (e) {
+      debugPrint('Logout: clearing persisted session failed: $e');
+    }
     _isAuthenticated = false;
     _currentUser = null;
     _errorMessage = null;

@@ -286,7 +286,7 @@ export const Step12Print = ({ data, admissionPdf, admissionNumber, onNewRegistra
 					</div>
 
 					{/* Card preview — this div's innerHTML is copied into the print window */}
-					<div ref={printRef} className="flex flex-wrap gap-8 items-start overflow-x-auto pb-2">
+					<div ref={printRef} className="light-scope flex flex-wrap gap-8 items-start overflow-x-auto pb-2">
 						<div ref={frontPrintRef} className="flex flex-col items-center gap-2">
 							<span className="id-print-label text-xs font-semibold text-slate-500 uppercase tracking-wide">Front Side</span>
 							<ParentIdCardFront

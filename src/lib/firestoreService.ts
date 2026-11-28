@@ -24,6 +24,7 @@ import type { StudentFormData } from "./admissionTypes";
 const STUDENTS_COLLECTION = "students";
 // Separate collection that stores parent photos keyed by phone number
 const PARENTS_COLLECTION = "parents";
+const COUNTERS_COLLECTION = "counters";
 
 const CLOUDINARY_CLOUD_NAME = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME as string;
 const CLOUDINARY_UPLOAD_PRESET = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET as string;

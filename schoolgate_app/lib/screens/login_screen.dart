@@ -1,9 +1,12 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../services/auth_service.dart';
 import '../services/firebase_service.dart';
 import '../services/notification_service.dart';
+import '../theme/app_theme.dart';
+import '../widgets/zest.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({Key? key}) : super(key: key);
@@ -18,8 +21,7 @@ class _LoginScreenState extends State<LoginScreen> {
   String _role = 'parent';
   bool _loading = false;
 
-  static const Color parentColor = Color(0xFF00C853);
-  static const Color staffColor = Color(0xFF6200EA);
+  AppPalette get p => context.palette;
 
   @override
   void dispose() {
@@ -29,6 +31,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _handleLogin() async {
+    HapticFeedback.lightImpact();
     final userId = _userIdController.text.trim();
     final pin = _pinController.text.trim();
 
@@ -41,114 +44,119 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (!mounted) return;
     final authService = context.read<AuthService>();
-    
+    final notificationService = context.read<NotificationService>();
+    final firebaseService = context.read<FirebaseService>();
+
     // Original flutter backend logic mapped securely
-    final success = await authService.loginWithPIN(
-      userId: userId,
-      pin: pin,
-      role: _role,
-    );
+    bool success = false;
+    try {
+      success = await authService.loginWithPIN(
+        userId: userId,
+        pin: pin,
+        role: _role,
+      );
+    } catch (e) {
+      debugPrint("Login error: $e");
+    }
+
+    // Sync notification token using the safe pre-captured service references
+    if (success && authService.currentUser != null && authService.currentUser!.role.toLowerCase() == 'parent') {
+      try {
+        await notificationService.syncParentToken(
+          parentId: authService.currentUser!.id,
+          firebaseService: firebaseService,
+        );
+      } catch (e) {
+        debugPrint("Error syncing parent token: $e");
+      }
+    }
+
+    // If login succeeded, Consumer<AuthService> unmounted this LoginScreen.
+    // Check mounted BEFORE calling setState or using context!
+    if (!mounted) return;
 
     setState(() => _loading = false);
 
-    if (!mounted) return;
-    if (!success && authService.errorMessage != null) {
-      _showErrorDialog("Login Failed", authService.errorMessage!);
-      return;
-    }
-
-    if (success && authService.currentUser != null && authService.currentUser!.role.toLowerCase() == 'parent') {
-      final notificationService = context.read<NotificationService>();
-      final firebaseService = context.read<FirebaseService>();
-      await notificationService.syncParentToken(
-        parentId: authService.currentUser!.id,
-        firebaseService: firebaseService,
+    if (!success) {
+      _showErrorDialog(
+        "Login Failed",
+        authService.errorMessage ?? "Something went wrong. Please check your connection and try again.",
       );
+      return;
     }
   }
 
   void _showErrorDialog(String title, String message) {
+    HapticFeedback.mediumImpact();
     showDialog(
       context: context,
-      builder: (_) => AlertDialog(
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
-        content: Text(message),
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, letterSpacing: -0.3)),
+        content: Text(message, style: const TextStyle(fontSize: 14, height: 1.4)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text("OK")),
+          TextButton(
+            onPressed: () {
+              HapticFeedback.lightImpact();
+              Navigator.pop(dialogContext);
+            },
+            child: const Text("OK", style: TextStyle(fontWeight: FontWeight.w600)),
+          ),
         ],
       ),
     );
   }
 
-  Color get _activeColor => _role == 'parent' ? parentColor : staffColor;
 
   @override
   Widget build(BuildContext context) {
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.dark,
-      child: Scaffold(
-      backgroundColor: const Color(0xFFFFFFFF),
-      // SafeArea equivalent to avoiding basic StatusBar bounds
-      body: SafeArea(
-        child: GestureDetector(
+    return Scaffold(
+      backgroundColor: p.background,
+      body: GestureDetector(
           onTap: () => FocusScope.of(context).unfocus(),
           child: LayoutBuilder(
             builder: (context, constraints) {
               return SingleChildScrollView(
-                physics: const ClampingScrollPhysics(),
+                physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
                 child: ConstrainedBox(
                   constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 30.0),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.center,
+                  child: Column(
                       children: [
-                        const SizedBox(height: 20),
                         // HEADER SECTION
-                        Image.asset(
-                          'assets/logo.png',
-                          width: 150,
-                          height: 150,
-                          fit: BoxFit.contain,
-                        ),
-                        const SizedBox(height: 15),
-                        const Text(
-                          'SVV HI-TECH',
-                          style: TextStyle(
-                            fontSize: 26,
-                            fontWeight: FontWeight.w900,
-                            color: Colors.black,
-                            letterSpacing: -0.5,
+                        ZestHeader(
+                          padding: const EdgeInsets.fromLTRB(24, 28, 24, 22),
+                          child: SizedBox(
+                            width: double.infinity,
+                            child: Column(
+                              children: [
+                                Container(
+                                  width: 116,
+                                  height: 116,
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                                  child: Image.asset('assets/logo.png', fit: BoxFit.contain),
+                                ),
+                                const SizedBox(height: 16),
+                                const Text('SVV HI-TECH', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: Colors.white, letterSpacing: -0.5)),
+                                const SizedBox(height: 4),
+                                const Text('FUTURE READY EDUCATION', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Color(0xFFB9B9BF), letterSpacing: 1.4)),
+                              ],
+                            ),
                           ),
                         ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: Column(
+                            children: [
                         const SizedBox(height: 4),
-                        const Text(
-                          'FUTURE READY EDUCATION',
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: Color(0xFF888888),
-                            fontWeight: FontWeight.w500,
-                            letterSpacing: 1.0,
-                          ),
-                        ),
-                        const SizedBox(height: 40),
 
                         // TAB CONTAINER
-                        Container(
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF5F5F5),
-                            borderRadius: BorderRadius.circular(50),
-                          ),
-                          padding: const EdgeInsets.all(5),
-                          child: Row(
-                            children: [
-                              _buildTabItem('parent', 'Parent'),
-                              _buildTabItem('staff', 'Staff'),
-                            ],
-                          ),
+                        ZestSegmented<String>(
+                          options: const [('parent', 'Parent'), ('staff', 'Staff')],
+                          value: _role,
+                          onChanged: (v) => setState(() => _role = v),
                         ),
-                        const SizedBox(height: 40),
+                        const SizedBox(height: 28),
 
                         // FORM SECTION
                         SizedBox(
@@ -158,18 +166,18 @@ class _LoginScreenState extends State<LoginScreen> {
                             children: [
                               Text(
                                 _role == 'parent' ? 'Hello, Parent! 👋' : 'Welcome Back, Staff!',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 22,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.black,
+                                  fontWeight: FontWeight.w600,
+                                  color: p.textPrimary,
                                 ),
                               ),
                               const SizedBox(height: 8),
-                              const Text(
+                              Text(
                                 'Enter your credentials to access the portal.',
                                 style: TextStyle(
                                   fontSize: 14,
-                                  color: Color(0xFF888888),
+                                  color: p.textSecondary,
                                   height: 1.4,
                                 ),
                               ),
@@ -181,6 +189,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 hint: _role == 'parent' ? 'P12345' : 'staff_01',
                                 controller: _userIdController,
                                 keyboardType: TextInputType.text,
+                                textInputAction: TextInputAction.next,
                               ),
                               const SizedBox(height: 20),
                               _buildInputField(
@@ -188,40 +197,33 @@ class _LoginScreenState extends State<LoginScreen> {
                                 hint: '••••••••',
                                 controller: _pinController,
                                 isPassword: true,
+                                textInputAction: TextInputAction.done,
+                                onSubmitted: (_) {
+                                  if (!_loading) _handleLogin();
+                                },
                               ),
                               const SizedBox(height: 30),
 
-                              // LOGIN BUTTON
-                              ElevatedButton(
+                              // LOGIN BUTTON (Apple-style Cupertino button with no Material ink renderer GlobalKey)
+                              CupertinoButton(
+                                padding: EdgeInsets.zero,
                                 onPressed: _loading ? null : _handleLogin,
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: _activeColor,
-                                  disabledBackgroundColor: _activeColor.withOpacity(0.6),
-                                  minimumSize: const Size.fromHeight(60),
-                                  shadowColor: Colors.black,
-                                  elevation: 5,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(16),
+                                child: Container(
+                                  height: 56,
+                                  width: double.infinity,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: _loading ? p.accent.withValues(alpha: 0.6) : p.accent,
+                                    borderRadius: BorderRadius.circular(18),
                                   ),
+                                  child: _loading
+                                      ? SizedBox(
+                                          width: 24,
+                                          height: 24,
+                                          child: CircularProgressIndicator(color: p.onAccent, strokeWidth: 3),
+                                        )
+                                      : Text('Sign In', style: TextStyle(fontFamily: AppTheme.fontFamily, fontSize: 16, fontWeight: FontWeight.w600, color: p.onAccent)),
                                 ),
-                                child: _loading
-                                    ? const SizedBox(
-                                        width: 24,
-                                        height: 24,
-                                        child: CircularProgressIndicator(
-                                          color: Colors.white,
-                                          strokeWidth: 3,
-                                        ),
-                                      )
-                                    : const Text(
-                                        'Sign In',
-                                        style: TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w800,
-                                          color: Colors.white,
-                                          letterSpacing: 0.5,
-                                        ),
-                                      ),
                               ),
 
                               // HELP LINK
@@ -231,16 +233,17 @@ class _LoginScreenState extends State<LoginScreen> {
                                   child: RichText(
                                     text: TextSpan(
                                       text: 'Trouble signing in? ',
-                                      style: const TextStyle(
+                                      style: TextStyle(
+                                        fontFamily: AppTheme.fontFamily,
                                         fontSize: 13,
-                                        color: Color(0xFF999999),
-                                        fontFamily: 'Inter',
+                                        color: p.textSecondary,
+                                        
                                       ),
                                       children: [
                                         TextSpan(
                                           text: 'Get Help',
                                           style: TextStyle(
-                                            color: _activeColor,
+                                            color: p.accent,
                                             fontWeight: FontWeight.w700,
                                           ),
                                         ),
@@ -252,53 +255,16 @@ class _LoginScreenState extends State<LoginScreen> {
                             ],
                           ),
                         ),
+                            ],
+                          ),
+                        ),
                       ],
                     ),
-                  ),
                 ),
               );
             },
           ),
         ),
-      ),
-    ),
-    );
-  }
-
-  Widget _buildTabItem(String roleKey, String label) {
-    final isActive = _role == roleKey;
-    final bgColor = isActive ? (roleKey == 'parent' ? parentColor : staffColor) : Colors.transparent;
-    final textColor = isActive ? Colors.white : const Color(0xFF888888);
-
-    return Expanded(
-      child: GestureDetector(
-        onTap: () => setState(() => _role = roleKey),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          decoration: BoxDecoration(
-            color: bgColor,
-            borderRadius: BorderRadius.circular(40),
-            boxShadow: isActive
-                ? [
-                    const BoxShadow(
-                      color: Colors.black12,
-                      blurRadius: 4,
-                      offset: Offset(0, 2),
-                    )
-                  ]
-                : [],
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: isActive ? FontWeight.bold : FontWeight.w600,
-              color: textColor,
-            ),
-          ),
-        ),
-      ),
     );
   }
 
@@ -308,17 +274,19 @@ class _LoginScreenState extends State<LoginScreen> {
     required TextEditingController controller,
     bool isPassword = false,
     TextInputType keyboardType = TextInputType.text,
+    TextInputAction? textInputAction,
+    ValueChanged<String>? onSubmitted,
   }) {
     final hasText = controller.text.isNotEmpty;
 
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xFFFAFAFA),
+        color: p.surface,
         border: Border.all(
-          color: hasText ? _activeColor : const Color(0xFFEAEAEA),
-          width: 1,
+          color: hasText ? p.accent : Colors.transparent,
+          width: 1.4,
         ),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
       ),
       padding: const EdgeInsets.only(left: 20, right: 20, top: 14, bottom: 10),
       child: Column(
@@ -326,10 +294,10 @@ class _LoginScreenState extends State<LoginScreen> {
         children: [
           Text(
             label,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 10,
               fontWeight: FontWeight.w800,
-              color: Color(0xFFAAAAAA),
+              color: p.textTertiary,
               letterSpacing: 0.5,
             ),
           ),
@@ -338,22 +306,29 @@ class _LoginScreenState extends State<LoginScreen> {
             controller: controller,
             obscureText: isPassword,
             keyboardType: keyboardType,
-            style: const TextStyle(
+            textInputAction: textInputAction,
+            onSubmitted: onSubmitted,
+            autocorrect: false,
+            enableSuggestions: false,
+            style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w600,
-              color: Colors.black,
+              color: p.textPrimary,
             ),
             decoration: InputDecoration(
               isDense: true,
               contentPadding: EdgeInsets.zero,
               border: InputBorder.none,
               hintText: hint,
-              hintStyle: const TextStyle(
-                color: Color(0xFFBBBBBB),
+              hintStyle: TextStyle(
+                color: p.textTertiary,
                 fontWeight: FontWeight.w600,
               ),
             ),
-            onChanged: (_) => setState(() {}),
+            // Only rebuild when the empty/non-empty state flips (border colour).
+            onChanged: (value) {
+              if (value.isEmpty != !hasText) setState(() {});
+            },
           ),
         ],
       ),

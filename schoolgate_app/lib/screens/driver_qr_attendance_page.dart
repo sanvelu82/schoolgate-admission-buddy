@@ -4,11 +4,14 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:audioplayers/audioplayers.dart';
 
 import '../services/auth_service.dart';
 import '../services/firebase_service.dart';
 import '../services/local_storage_service.dart';
 import '../services/connectivity_service.dart';
+import '../theme/app_theme.dart';
+import '../widgets/zest.dart';
 
 class DriverQrAttendancePage extends StatefulWidget {
   final String? busId;
@@ -27,8 +30,10 @@ class DriverQrAttendancePage extends StatefulWidget {
 }
 
 class _DriverQrAttendancePageState extends State<DriverQrAttendancePage> {
+  AppPalette get p => context.palette;
   final MobileScannerController _scannerController = MobileScannerController();
   final FlutterTts _flutterTts = FlutterTts();
+  final AudioPlayer _audioPlayer = AudioPlayer();
   
   bool _isProcessing = false;
   final Set<String> _recentlyScanned = {};
@@ -70,6 +75,7 @@ class _DriverQrAttendancePageState extends State<DriverQrAttendancePage> {
   void dispose() {
     _scannerController.dispose();
     _flutterTts.stop();
+    _audioPlayer.dispose();
     super.dispose();
   }
 
@@ -93,7 +99,7 @@ class _DriverQrAttendancePageState extends State<DriverQrAttendancePage> {
       debugPrint('Error processing scan: $e');
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Error processing barcode. Please try again.'), backgroundColor: Colors.red),
+        SnackBar(content: const Text('Error processing barcode. Please try again.'), backgroundColor: p.danger),
       );
     } finally {
       if (mounted) setState(() => _isProcessing = false);
@@ -159,27 +165,38 @@ class _DriverQrAttendancePageState extends State<DriverQrAttendancePage> {
     }
 
     if (!belongsToBus) {
+      final gradeSection = '${studentData?['classApplyingFor'] ?? ''} - ${studentData?['section'] ?? ''}'.trim();
+      final assignedBus = studentData?['vanNumber']?.toString() ?? 'Unknown';
+      
+      _firebaseService.sendAdminWrongBusAlert(
+        studentName: studentName,
+        gradeSection: gradeSection == '-' ? 'Unknown Grade' : gradeSection,
+        assignedBus: assignedBus,
+        currentBus: widget.busId ?? 'Unknown',
+      );
+
+      _audioPlayer.play(AssetSource('admin_warning.mp3'));
       await _flutterTts.speak("Student is not belong to this Buses, Please verify to accept.");
       final permit = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
         builder: (context) => AlertDialog(
-          title: const Row(
+          title: Row(
             children: [
-              Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 28),
-              SizedBox(width: 8),
-              Text('Wrong Bus Alert'),
+              Icon(Icons.warning_amber_rounded, color: p.warning, size: 28),
+              const SizedBox(width: 8),
+              const Text('Wrong Bus Alert'),
             ],
           ),
           content: Text('$studentName belongs to Bus ${studentData?['vanNumber']?.toString() ?? 'Unknown'}.\n\nDo you want to permit them on this bus?'),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel', style: TextStyle(color: Colors.grey, fontSize: 16)),
+              child: Text('Cancel', style: TextStyle(color: p.textTertiary, fontSize: 16)),
             ),
             ElevatedButton(
               onPressed: () => Navigator.of(context).pop(true),
-              style: ElevatedButton.styleFrom(backgroundColor: Colors.orange),
+              style: ElevatedButton.styleFrom(backgroundColor: p.warning),
               child: const Text('Permit', style: TextStyle(fontSize: 16)),
             ),
           ],
@@ -267,7 +284,7 @@ class _DriverQrAttendancePageState extends State<DriverQrAttendancePage> {
             Expanded(child: Text(isOnline ? '$studentName marked present' : '$studentName saved offline')),
           ],
         ),
-        backgroundColor: isOnline ? Colors.green : Colors.orange.shade700,
+        backgroundColor: isOnline ? p.success : p.warning,
         duration: const Duration(seconds: 2),
       ),
     );
@@ -275,80 +292,122 @@ class _DriverQrAttendancePageState extends State<DriverQrAttendancePage> {
 
   @override
   Widget build(BuildContext context) {
+    final frame = _isProcessing ? p.warning : p.accent;
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        leading: const BackButton(color: Colors.white),
-        title: const Text('Scan barcode', style: TextStyle(color: Colors.white)),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.flip_camera_ios, color: Colors.white),
-            onPressed: () => _scannerController.switchCamera(),
-          ),
-        ],
-      ),
       body: Stack(
         children: [
           MobileScanner(
             controller: _scannerController,
             onDetect: _handleScan,
           ),
-          
-          // Scanner Overlay Guide
+
+          // Scanner frame
           Center(
-            child: Container(
-              width: 250,
-              height: 250,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              width: 260,
+              height: 260,
               decoration: BoxDecoration(
-                border: Border.all(color: _isProcessing ? Colors.orange : Colors.pink, width: 3),
-                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: frame, width: 3),
+                borderRadius: BorderRadius.circular(36),
               ),
             ),
           ),
-          
+
           if (_isProcessing)
-            const Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
+            Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
+                decoration: BoxDecoration(color: const Color(0xE61C1D21), borderRadius: BorderRadius.circular(24)),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircularProgressIndicator(color: p.accent, strokeWidth: 3),
+                    const SizedBox(height: 14),
+                    const Text('Processing…', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+                  ],
+                ),
+              ),
+            ),
+
+          // Top bar: back, centred title, flip camera
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Row(
                 children: [
-                  CircularProgressIndicator(color: Colors.pink),
-                  SizedBox(height: 16),
-                  Text('Processing...', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+                  _glassButton(Icons.arrow_back_rounded, () => Navigator.of(context).maybePop()),
+                  const Expanded(
+                    child: Text(
+                      'Scan barcode',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600, letterSpacing: -0.2),
+                    ),
+                  ),
+                  _glassButton(Icons.flip_camera_ios_rounded, () => _scannerController.switchCamera()),
                 ],
               ),
             ),
-            
-          // Info Box
+          ),
+
+          // Info card
           Positioned(
-            bottom: 40,
-            left: 20,
-            right: 20,
-            child: Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.black54,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'Trip: ${widget.tripType.toUpperCase()}',
-                    style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Point camera at student barcode to mark attendance',
-                    style: TextStyle(color: Colors.white70, fontSize: 14),
-                    textAlign: TextAlign.center,
-                  ),
-                ],
+            bottom: 32,
+            left: 18,
+            right: 18,
+            child: SafeArea(
+              top: false,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(16, 16, 20, 16),
+                decoration: BoxDecoration(
+                  color: const Color(0xF22A2C32),
+                  borderRadius: BorderRadius.circular(26),
+                ),
+                child: Row(
+                  children: [
+                    ZestRingIcon(
+                      icon: widget.tripType == 'morning' ? Icons.wb_sunny_rounded : Icons.nights_stay_rounded,
+                      color: p.accent,
+                      fill: const Color(0xFF393B43),
+                      size: 52,
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            widget.tripType == 'morning' ? 'Morning trip' : 'Evening trip',
+                            style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600, letterSpacing: -0.3),
+                          ),
+                          const SizedBox(height: 3),
+                          const Text(
+                            'Point camera at student barcode to mark attendance',
+                            style: TextStyle(color: Color(0xFFA3A5AD), fontSize: 13, height: 1.3),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           )
         ],
+      ),
+    );
+  }
+
+  Widget _glassButton(IconData icon, VoidCallback onTap) {
+    return Material(
+      color: const Color(0x99000000),
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: SizedBox(width: 44, height: 44, child: Icon(icon, color: Colors.white, size: 21)),
       ),
     );
   }

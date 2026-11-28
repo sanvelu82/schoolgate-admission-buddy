@@ -63,6 +63,19 @@ class NotificationService {
   static const String _arrivalChannelId = 'bus_arrival_alerts_v3';
   static const String _parentAlertChannelId = 'parent_bus_alert_v4';
 
+  /// Returns a stable integer notification ID from a string key so that
+  /// Android *replaces* the existing notification instead of stacking a new one.
+  /// Using a timestamp-based ID (old behaviour) caused spam because each
+  /// delivery created a brand-new entry in the tray.
+  static int _stableId(String key) {
+    // Simple deterministic hash that stays in the 31-bit positive int range.
+    int hash = 0;
+    for (final char in key.codeUnits) {
+      hash = (hash * 31 + char) & 0x7FFFFFFF;
+    }
+    return hash == 0 ? 1 : hash; // avoid 0 which cancels all notifications
+  }
+
   static const AndroidNotificationChannel _arrivalChannel =
       AndroidNotificationChannel(
     _arrivalChannelId,
@@ -162,6 +175,18 @@ class NotificationService {
       return;
     }
 
+    // ── FOREGROUND NOTIFICATION ──────────────────────────────────────────────
+    // On Android, FCM messages with a `notification` payload are NOT displayed
+    // automatically when the app is in the foreground.  Only the `onMessage`
+    // stream fires, so we must always show a local notification here.
+    // (setForegroundNotificationPresentationOptions is iOS-only; it is a
+    //  no-op on Android.)
+    //
+    // To prevent spam we apply two guards:
+    //  1. A 20-minute per-stop cooldown in SharedPreferences.
+    //  2. A stable notification ID so Android replaces the existing notification
+    //     in the tray instead of adding a new one every time.
+
     final isBusArrival = message.data['type'] == 'bus_arrival' ||
         title.toLowerCase().contains('reached') ||
         title.toLowerCase().contains('arriv') ||
@@ -171,13 +196,15 @@ class NotificationService {
       final stopName = message.data['stopName']?.toString() ?? 'Stop';
       final prefs = await SharedPreferences.getInstance();
       final cacheKey = 'stop_alert_time_$stopName';
-      
+
       final lastAlertMs = prefs.getInt(cacheKey);
       final nowMs = DateTime.now().millisecondsSinceEpoch;
-      
-      // 4 hours cooldown
-      if (lastAlertMs != null && nowMs - lastAlertMs < 4 * 60 * 60 * 1000) {
-        return; // Already notified recently (via tracking screen or previous FCM)
+
+      // 20-minute client-side cooldown (mirrors server-side cooldown).
+      // Guards against duplicate FCM deliveries (multiple tokens) and race
+      // with showStopArrivalAlert() on the live-tracking screen.
+      if (lastAlertMs != null && nowMs - lastAlertMs < 20 * 60 * 1000) {
+        return; // Already notified recently — suppress this duplicate.
       }
       await prefs.setInt(cacheKey, nowMs);
     }
@@ -186,6 +213,7 @@ class NotificationService {
       title: title,
       body: body,
       isBusArrival: isBusArrival,
+      stableKey: message.data['stopId'] ?? message.data['stopName'] ?? title,
     );
   }
 
@@ -195,21 +223,23 @@ class NotificationService {
   }) async {
     final prefs = await SharedPreferences.getInstance();
     final cacheKey = 'stop_alert_time_$stopName';
-    
+
     final lastAlertMs = prefs.getInt(cacheKey);
     final nowMs = DateTime.now().millisecondsSinceEpoch;
-    
-    // 4 hours cooldown
-    if (lastAlertMs != null && nowMs - lastAlertMs < 4 * 60 * 60 * 1000) {
+
+    // 20-minute cooldown — prevents duplicate alerts when the tracking screen
+    // detects proximity at the same time an FCM push arrives.
+    if (lastAlertMs != null && nowMs - lastAlertMs < 20 * 60 * 1000) {
       return;
     }
-    
+
     await prefs.setInt(cacheKey, nowMs);
 
     return _showLocalNotification(
       title: 'Bus reached $stopName',
       body: 'Bus is near your selected stop ($distanceMeters m).',
       isBusArrival: true,
+      stableKey: stopName,
     );
   }
 
@@ -217,6 +247,7 @@ class NotificationService {
     required String title,
     required String body,
     bool isBusArrival = false,
+    String stableKey = '',
   }) async {
     final channelId = isBusArrival ? _parentAlertChannelId : _arrivalChannelId;
 
@@ -234,9 +265,17 @@ class NotificationService {
       ticker: 'schoolgate-alert',
     );
 
+    // Use a *stable* ID derived from the stop/content key so Android replaces
+    // the existing notification in the tray instead of stacking a new one.
+    // The old code used millisecondsSinceEpoch % 100000 which produced a
+    // unique ID every call — causing spam in the notification drawer.
+    final notifId = stableKey.isNotEmpty
+        ? _stableId(stableKey)
+        : _stableId(title);
+
     final details = NotificationDetails(android: androidDetails);
     await _localNotifications.show(
-      DateTime.now().millisecondsSinceEpoch % 100000,
+      notifId,
       title,
       body,
       details,

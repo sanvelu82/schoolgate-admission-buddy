@@ -5,6 +5,7 @@ import 'dart:ui';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:geolocator/geolocator.dart';
@@ -16,6 +17,9 @@ import '../widgets/polyline_decoder.dart';
 import '../services/auth_service.dart';
 import '../services/firebase_service.dart';
 import 'driver_students_page.dart';
+import '../theme/app_theme.dart';
+import '../widgets/theme_mode_switch.dart';
+import '../widgets/zest.dart';
 
 class DriverHomeScreen extends StatefulWidget {
   const DriverHomeScreen({Key? key}) : super(key: key);
@@ -25,6 +29,7 @@ class DriverHomeScreen extends StatefulWidget {
 }
 
 class _DriverHomeScreenState extends State<DriverHomeScreen> {
+  AppPalette get p => context.palette;
   static const Duration _adaptiveCheckInterval = Duration(seconds: 1);
   static const Duration _continuousWriteInterval = Duration(seconds: 2);
   static const Duration _stalePositionThreshold = Duration(seconds: 4);
@@ -170,6 +175,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   }
 
   Future<void> _toggleGpsTracking() async {
+    HapticFeedback.mediumImpact();
     if (_isBusy) {
       return;
     }
@@ -251,8 +257,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         ? AndroidSettings(
             accuracy: LocationAccuracy.bestForNavigation,
             distanceFilter: 5, // Requires 5 meters of physical movement before updating
-            intervalDuration: Duration(seconds: 1),
-            foregroundNotificationConfig: ForegroundNotificationConfig(
+            intervalDuration: const Duration(seconds: 1),
+            foregroundNotificationConfig: const ForegroundNotificationConfig(
               notificationTitle: 'GPS tracking active',
               notificationText: 'Sharing live bus location for parents',
               enableWakeLock: true,
@@ -563,90 +569,53 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     return true;
   }
 
-  Widget _buildPremiumHeader(String driverName) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 20.0),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          colors: [Color(0xFFE91E63), Color(0xFF9C27B0)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.only(
-          bottomLeft: Radius.circular(32),
-          bottomRight: Radius.circular(32),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: const BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Image.asset('assets/logo.png', width: 42, height: 42),
-                    ),
-                    const SizedBox(width: 12),
-                    const Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('SVV HI - TECH', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w900, letterSpacing: 0.3)),
-                          Text('SRI VINAYAGA VIDYALAYA', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700), overflow: TextOverflow.ellipsis),
-                          Text('DRIVER PORTAL', style: TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.w600, letterSpacing: 1.2)),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
-                icon: const Icon(Icons.logout, color: Colors.white),
-                onPressed: () async {
-                  final confirmed = await showDialog<bool>(
-                    context: context,
-                    builder: (context) => AlertDialog(
-                      title: const Text('Logout'),
-                      content: const Text('Are you sure you want to logout?'),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(context, false),
-                          child: const Text('Cancel'),
-                        ),
-                        TextButton(
-                          onPressed: () async {
-                            Navigator.pop(context); // Close dialog
-                            if (mounted) {
-                              Navigator.of(context, rootNavigator: true).popUntil((route) => route.isFirst);
-                              await _stopGpsTracking(showFeedback: false, persistPreference: true);
-                              await context.read<AuthService>().logout();
-                            }
-                          },
-                          child: const Text('Logout', style: TextStyle(color: Colors.red)),
-                        ),
-                      ],
-                    ),
-                  );
-
-                  if (confirmed == true && mounted) {
-                    await _stopGpsTracking(showFeedback: false, persistPreference: true);
-                    await context.read<AuthService>().logout();
-                  }
-                },
-              ),
-            ],
+  Future<void> _confirmLogout() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Logout'),
+        content: const Text('Are you sure you want to logout?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
           ),
-          const SizedBox(height: 24),
-          Text('Welcome back, $driverName!', style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w500)),
+          TextButton(
+            onPressed: () async {
+              final authService = context.read<AuthService>();
+              Navigator.pop(context); // Close dialog
+              if (mounted) {
+                Navigator.of(context, rootNavigator: true).popUntil((route) => route.isFirst);
+                await _stopGpsTracking(showFeedback: false, persistPreference: true);
+                await authService.logout();
+              }
+            },
+            child: Text('Logout', style: TextStyle(color: p.danger)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true && mounted) {
+      final authService = context.read<AuthService>();
+      await _stopGpsTracking(showFeedback: false, persistPreference: true);
+      await authService.logout();
+    }
+  }
+
+  Widget _buildPremiumHeader(String driverName) {
+    return ZestHeader(
+      child: ZestGreetingHeader(
+        name: driverName,
+        subtitle: 'Driver · Sri Vinayaga Vidyalaya',
+        actions: [
+          ZestCircleButton(
+            icon: _isGpsActive ? Icons.sensors_rounded : Icons.sensors_off_rounded,
+            color: _isGpsActive ? AppPalette.header.success : AppPalette.header.textSecondary,
+            dot: _isGpsActive,
+            tooltip: _isGpsActive ? 'Live tracking on' : 'Tracking paused',
+          ),
+          ZestCircleButton(icon: Icons.logout_rounded, onTap: _confirmLogout, tooltip: 'Logout'),
         ],
       ),
     );
@@ -663,21 +632,15 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     ];
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F5F5),
-      body: SafeArea(
-        top: true,
-        child: pages[_selectedIndex],
-      ),
-      bottomNavigationBar: BottomNavigationBar(
+      backgroundColor: p.background,
+      body: pages[_selectedIndex],
+      bottomNavigationBar: ZestBottomBar(
         currentIndex: _selectedIndex,
         onTap: (index) => setState(() => _selectedIndex = index),
-        type: BottomNavigationBarType.fixed,
-        selectedItemColor: Colors.pink,
-        unselectedItemColor: Colors.grey,
         items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.map_rounded), label: 'Route'),
-          BottomNavigationBarItem(icon: Icon(Icons.people_alt_rounded), label: 'Students'),
-          BottomNavigationBarItem(icon: Icon(Icons.person_rounded), label: 'Profile'),
+          ZestNavItem(icon: Icons.map_outlined, activeIcon: Icons.map_rounded, label: 'Route'),
+          ZestNavItem(icon: Icons.people_alt_outlined, activeIcon: Icons.people_alt_rounded, label: 'Students'),
+          ZestNavItem(icon: Icons.person_outline_rounded, activeIcon: Icons.person_rounded, label: 'Profile'),
         ],
       ),
     );
@@ -688,14 +651,20 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       children: [
         _buildPremiumHeader(driverName),
         Expanded(
-          child: DriverRoutePage(
-            gpsActive: _isGpsActive,
-            isBusy: _isBusy,
-            busId: _busId,
-            lastPosition: _lastPosition,
-            lastRealtimeError: _lastRealtimeError,
-            lastRealtimeWriteAt: _lastRealtimeWriteAt,
-            onToggleGps: _toggleGpsTracking,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(kZestGutter, 0, kZestGutter, 8),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(kZestRadius + 2),
+              child: DriverRoutePage(
+                gpsActive: _isGpsActive,
+                isBusy: _isBusy,
+                busId: _busId,
+                lastPosition: _lastPosition,
+                lastRealtimeError: _lastRealtimeError,
+                lastRealtimeWriteAt: _lastRealtimeWriteAt,
+                onToggleGps: _toggleGpsTracking,
+              ),
+            ),
           ),
         ),
       ],
@@ -717,23 +686,17 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   }
 
   Widget _buildProfileContent(String driverName) {
-    return Column(
-      children: [
-        _buildPremiumHeader(driverName),
-        Expanded(
-          child: DriverProfilePage(
-            onLogout: () async {
-              // Stop GPS before logging out to prevent ghost tracking uploads.
-              if (_isGpsActive) {
-                await _stopGpsTracking(showFeedback: false, persistPreference: true);
-              }
-              if (mounted) {
-                await context.read<AuthService>().logout();
-              }
-            },
-          ),
-        ),
-      ],
+    return DriverProfilePage(
+      onLogout: () async {
+        final authService = context.read<AuthService>();
+        // Stop GPS before logging out to prevent ghost tracking uploads.
+        if (_isGpsActive) {
+          await _stopGpsTracking(showFeedback: false, persistPreference: true);
+        }
+        if (mounted) {
+          await authService.logout();
+        }
+      },
     );
   }
 }
@@ -760,154 +723,102 @@ class DriverRoutePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
     final rawSpeedKmh = (lastPosition?.speed ?? 0) * 3.6;
     final speedKmh = rawSpeedKmh.isFinite ? rawSpeedKmh.clamp(0, 220).toDouble() : 0.0;
+    final statusColor = gpsActive ? p.success : p.danger;
 
-    return Padding(
-      padding: const EdgeInsets.all(0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: Stack(
+    return Stack(
+      children: [
+        _DriverLiveMap(
+          busId: busId,
+          lastPosition: lastPosition,
+        ),
+        Positioned(
+          top: 12,
+          left: 12,
+          right: 12,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+            decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(kZestRadius),
+              boxShadow: [BoxShadow(color: p.shadow, blurRadius: 18, offset: const Offset(0, 6))],
+            ),
+            child: Row(
               children: [
-                _DriverLiveMap(
-                  busId: busId,
-                  lastPosition: lastPosition,
+                ZestRingIcon(
+                  icon: gpsActive ? Icons.radar_rounded : Icons.location_disabled_rounded,
+                  color: statusColor,
+                  progress: gpsActive ? 0.8 : 0.25,
+                  size: 50,
                 ),
-                Positioned(
-                  top: 16,
-                  left: 16,
-                  right: 16,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(24),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.85),
-                          borderRadius: BorderRadius.circular(24),
-                          border: Border.all(color: Colors.white, width: 1.5),
-                          boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 10, offset: Offset(0, 4))],
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: gpsActive ? const Color(0xFFFCE4EC) : const Color(0xFFFFEBEE),
-                                shape: BoxShape.circle,
-                              ),
-                              child: Icon(
-                                gpsActive ? Icons.radar : Icons.location_disabled,
-                                color: gpsActive ? const Color(0xFFE91E63) : Colors.red,
-                                size: 22,
-                              ),
-                            ),
-                            const SizedBox(width: 16),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    gpsActive ? 'Live Tracking On' : 'Tracking Paused',
-                                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: Color(0xFF1E293B), letterSpacing: -0.5),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    'Bus: ${busId?.toUpperCase() ?? 'Not assigned'}',
-                                    style: const TextStyle(color: Color(0xFF64748B), fontSize: 14, fontWeight: FontWeight.w600),
-                                  ),
-                                  if (lastRealtimeError != null && lastRealtimeError!.isNotEmpty) ...[
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      lastRealtimeError!,
-                                      style: const TextStyle(color: Colors.red, fontSize: 12, fontWeight: FontWeight.w500),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                              decoration: BoxDecoration(
-                                gradient: const LinearGradient(colors: [Color(0xFFE91E63), Color(0xFFC2185B)]),
-                                borderRadius: BorderRadius.circular(20),
-                                boxShadow: [BoxShadow(color: const Color(0xFFE91E63).withOpacity(0.3), blurRadius: 8, offset: const Offset(0, 4))],
-                              ),
-                              child: Row(
-                                children: [
-                                  Text(
-                                    speedKmh.toStringAsFixed(0),
-                                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 18),
-                                  ),
-                                  const SizedBox(width: 2),
-                                  const Text(
-                                    'km/h',
-                                    style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w600, fontSize: 11),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        gpsActive ? 'Live tracking on' : 'Tracking paused',
+                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16, color: p.textPrimary, letterSpacing: -0.3),
                       ),
-                    ),
+                      const SizedBox(height: 2),
+                      Text.rich(
+                        TextSpan(children: [
+                          const TextSpan(text: 'Bus '),
+                          TextSpan(text: busId?.toUpperCase() ?? 'Not assigned', style: TextStyle(fontWeight: FontWeight.w600, color: p.textPrimary)),
+                        ]),
+                        style: TextStyle(color: p.textSecondary, fontSize: 13, letterSpacing: 0),
+                      ),
+                      if (lastRealtimeError != null && lastRealtimeError!.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          lastRealtimeError!,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: p.danger, fontSize: 12, fontWeight: FontWeight.w500, letterSpacing: 0),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-                Positioned(
-                  bottom: 120, // Give space for the floating bottom nav
-                  left: 20,
-                  right: 20,
-                  child: InkWell(
-                    onTap: isBusy ? null : onToggleGps,
-                    borderRadius: BorderRadius.circular(24),
-                    child: Container(
-                      height: 64,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: gpsActive 
-                            ? [const Color(0xFFE53935), const Color(0xFFB71C1C)] 
-                            : [const Color(0xFFFF416C), const Color(0xFFFF4B2B)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                        borderRadius: BorderRadius.circular(24),
-                        boxShadow: [
-                          BoxShadow(
-                            color: (gpsActive ? Colors.red : const Color(0xFFFF416C)).withOpacity(0.5),
-                            blurRadius: 16,
-                            offset: const Offset(0, 8),
-                          )
-                        ],
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(20)),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Text(
+                        speedKmh.toStringAsFixed(0),
+                        style: TextStyle(color: p.onAccent, fontWeight: FontWeight.w600, fontSize: 18, letterSpacing: -0.4),
                       ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          if (isBusy)
-                            const SizedBox(
-                              width: 24,
-                              height: 24,
-                              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),
-                            )
-                          else
-                            Icon(gpsActive ? Icons.stop_circle_rounded : Icons.play_circle_fill_rounded, color: Colors.white, size: 30),
-                          const SizedBox(width: 14),
-                          Text(
-                            gpsActive ? 'END TRIP' : 'START TRACKING',
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 18, letterSpacing: 1.2),
-                          ),
-                        ],
+                      const SizedBox(width: 3),
+                      Text(
+                        'km/h',
+                        style: TextStyle(color: p.onAccent.withOpacity(0.75), fontWeight: FontWeight.w500, fontSize: 11, letterSpacing: 0),
                       ),
-                    ),
+                    ],
                   ),
                 ),
               ],
             ),
           ),
-        ],
-      ),
+        ),
+        Positioned(
+          bottom: 64,
+          left: 12,
+          right: 12,
+          child: ZestPillButton(
+            label: gpsActive ? 'End trip' : 'Start tracking',
+            icon: gpsActive ? Icons.stop_rounded : Icons.play_arrow_rounded,
+            color: gpsActive ? p.danger : p.accent,
+            foreground: gpsActive ? Colors.white : p.onAccent,
+            loading: isBusy,
+            onPressed: isBusy ? null : onToggleGps,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -926,14 +837,15 @@ class _DriverLiveMap extends StatefulWidget {
 }
 
 class _DriverLiveMapState extends State<_DriverLiveMap> {
+  AppPalette get p => context.palette;
   final MapController _mapController = MapController();
   final List<StreamSubscription<DocumentSnapshot>> _routeSubscriptions = [];
   
   Map<String, List<Polyline>> _activePolylinesMap = {};
   Map<String, List<Marker>> _activeStopsMap = {};
   
-  List<Polyline> _routePolylines = const <Polyline>[];
-  List<Marker> _stopMarkers = const <Marker>[];
+  List<Polyline> _routePolylines = <Polyline>[];
+  List<Marker> _stopMarkers = <Marker>[];
   
   bool _loadingRoute = true;
   String _routeStatus = 'Loading route...';
@@ -962,8 +874,8 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
       _cancelSubscriptions();
       _activePolylinesMap.clear();
       _activeStopsMap.clear();
-      _routePolylines = const <Polyline>[];
-      _stopMarkers = const <Marker>[];
+      _routePolylines = <Polyline>[];
+      _stopMarkers = <Marker>[];
       _loadingRoute = true;
       _routeStatus = 'Loading route...';
       _startRouteSync();
@@ -1092,7 +1004,7 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
   }) async {
     final stopIds = routeData?['stopIds'] as List<dynamic>?;
     if (stopIds == null || stopIds.isEmpty) {
-      return const <Marker>[];
+      return <Marker>[];
     }
 
     final markers = <Marker>[];
@@ -1123,7 +1035,7 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
                   decoration: BoxDecoration(
                     color: Colors.black87,
                     borderRadius: BorderRadius.circular(8),
-                    boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 2))],
+                    boxShadow: [BoxShadow(color: p.shadow, blurRadius: 4, offset: const Offset(0, 2))],
                   ),
                   child: Text(
                     name,
@@ -1138,8 +1050,8 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
                   width: 12,
                   height: 12,
                   decoration: BoxDecoration(
-                    color: Colors.white,
-                    border: Border.all(color: Colors.black87, width: 2),
+                    color: p.surface,
+                    border: Border.all(color: p.textPrimary, width: 2),
                     shape: BoxShape.circle,
                   ),
                 ),
@@ -1183,23 +1095,11 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
   }
 
   List<List<latlng.LatLng>> _buildTurnHighlightSegments(List<latlng.LatLng> points) {
-    if (points.length < 3) return const <List<latlng.LatLng>>[];
-    final segments = <List<latlng.LatLng>>[];
-    for (var i = 1; i < points.length - 1; i++) {
-      final prev = points[i - 1];
-      final curr = points[i];
-      final next = points[i + 1];
-      if (_segmentLengthDegrees(prev, curr) < 0.00005 || _segmentLengthDegrees(curr, next) < 0.00005) continue;
-      final inBearing = _bearingDegrees(prev, curr);
-      final outBearing = _bearingDegrees(curr, next);
-      final turnAngle = _turnAngleDegrees(inBearing, outBearing);
-      if (turnAngle >= 22) segments.add([curr, next]);
-    }
-    return segments;
+    return <List<latlng.LatLng>>[];
   }
 
   List<Marker> _buildTurnPointMarkers(List<latlng.LatLng> points) {
-    if (points.length < 3) return const <Marker>[];
+    if (points.length < 3) return <Marker>[];
     final markers = <Marker>[];
     for (var i = 1; i < points.length - 1; i++) {
       final prev = points[i - 1];
@@ -1232,29 +1132,24 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
 
   List<Polyline> _buildStyledPolylines(String encodedPolyline, [int colorIndex = 0]) {
     if (encodedPolyline.isEmpty) {
-      return const <Polyline>[];
+      return <Polyline>[];
     }
 
     final points = decodePolyline(encodedPolyline);
     if (points.isEmpty) {
-      return const <Polyline>[];
+      return <Polyline>[];
     }
 
     final baseColor = _routeColors[colorIndex % _routeColors.length];
-    final glowColor = baseColor.withValues(alpha: 0.6);
-    final turnSegments = _buildTurnHighlightSegments(points);
+    final _ = _buildTurnHighlightSegments(points);
 
     return [
-      Polyline(points: points, color: Colors.white, strokeWidth: 13, borderStrokeWidth: 0),
-      Polyline(points: points, color: baseColor, strokeWidth: 9, borderStrokeWidth: 0),
-      Polyline(points: points, color: glowColor, strokeWidth: 5, borderStrokeWidth: 0),
-      ...turnSegments.map(
-        (segment) => Polyline(
-          points: segment,
-          color: const Color(0xEBF59E0B),
-          strokeWidth: 11,
-          borderStrokeWidth: 0,
-        ),
+      Polyline(
+        points: points,
+        color: baseColor.withValues(alpha: 0.82),
+        strokeWidth: 6.0,
+        borderColor: const Color(0x66FFFFFF),
+        borderStrokeWidth: 1.5,
       ),
     ];
   }
@@ -1309,10 +1204,10 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
                 child: Container(
                   width: 42,
                   height: 42,
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
+                  decoration: BoxDecoration(
+                    color: p.surface,
                     shape: BoxShape.circle,
-                    boxShadow: [
+                    boxShadow: const [
                       BoxShadow(
                         color: Color(0x33000000),
                         blurRadius: 8,
@@ -1354,8 +1249,8 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
             ),
             children: [
               TileLayer(
-                urlTemplate: 'https://a.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
-                retinaMode: true,
+                urlTemplate: 'https://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
+                subdomains: const ['mt0', 'mt1', 'mt2', 'mt3'],
                 userAgentPackageName: 'com.schoolgate.app',
               ),
               PolylineLayer(polylines: _routePolylines),
@@ -1367,10 +1262,10 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
             right: 10,
             bottom: 10,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.92),
-                borderRadius: BorderRadius.circular(10),
+                color: p.surface.withOpacity(0.95),
+                borderRadius: BorderRadius.circular(18),
               ),
               child: Row(
                 children: [
@@ -1381,12 +1276,12 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   else
-                    const Icon(Icons.alt_route, size: 16, color: Color(0xFF2563EB)),
+                    Icon(Icons.alt_route_rounded, size: 16, color: p.accent),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       _routeStatus,
-                      style: const TextStyle(fontSize: 12),
+                      style: TextStyle(fontSize: 12, color: p.textSecondary, letterSpacing: 0),
                     ),
                   ),
                 ],
@@ -1395,9 +1290,9 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
           ),
           Positioned(
             right: 12,
-            bottom: 72,
+            bottom: 134,
             child: Material(
-              color: Colors.white,
+              color: p.surface,
               elevation: 3,
               shape: const CircleBorder(),
               child: InkWell(
@@ -1410,7 +1305,7 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
                   padding: const EdgeInsets.all(12),
                   child: Icon(
                     Icons.my_location,
-                    color: _followDriver ? const Color(0xFF2563EB) : Colors.black87,
+                    color: _followDriver ? p.accent : p.textPrimary,
                     size: 22,
                   ),
                 ),
@@ -1435,124 +1330,23 @@ class DriverProfilePage extends StatelessWidget {
     final name = user?.name ?? 'Driver';
     final email = user?.email ?? '';
 
-    return SingleChildScrollView(
-      physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        children: [
-          const SizedBox(height: 10),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(vertical: 30),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(20),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.grey.withOpacity(0.1),
-                  spreadRadius: 2,
-                  blurRadius: 10,
-                  offset: const Offset(0, 3),
-                ),
-              ],
-            ),
-            child: Column(
-              children: [
-                CircleAvatar(
-                  radius: 45,
-                  backgroundColor: const Color(0xFFFCE4EC),
-                  child: Text(
-                    name.isNotEmpty ? name[0].toUpperCase() : 'D',
-                    style: const TextStyle(fontSize: 36, fontWeight: FontWeight.bold, color: Color(0xFFE91E63)),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Text(name, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
-                if (email.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(email, style: const TextStyle(color: Color(0xFF64748B), fontSize: 14)),
-                ],
-                const SizedBox(height: 10),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFCE4EC),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: const Text('Bus Driver', style: TextStyle(color: Color(0xFFE91E63), fontSize: 13, fontWeight: FontWeight.w700)),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 20),
-          _buildInfoTile(Icons.person_rounded, 'Full Name', name),
-          if (email.isNotEmpty) _buildInfoTile(Icons.email_rounded, 'Email', email),
-          _buildInfoTile(Icons.badge_rounded, 'Role', 'Bus Driver'),
-          const SizedBox(height: 24),
-          ElevatedButton.icon(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.red.shade50,
-              foregroundColor: Colors.red,
-              elevation: 0,
-              minimumSize: const Size(double.infinity, 56),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            ),
-            icon: const Icon(Icons.logout),
-            label: const Text('Log Out', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            onPressed: () async {
-              // onLogout stops GPS first (if active), then calls AuthService.logout().
-              if (onLogout != null) {
-                await onLogout!();
-              } else {
-                await context.read<AuthService>().logout();
-              }
-            },
-          ),
-          const SizedBox(height: 40),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildInfoTile(IconData icon, String label, String value) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.grey.withOpacity(0.1),
-            spreadRadius: 2,
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFCE4EC),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(icon, color: const Color(0xFFE91E63), size: 22),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label, style: const TextStyle(color: Color(0xFF64748B), fontSize: 12, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 2),
-                Text(value, style: const TextStyle(color: Color(0xFF1E293B), fontSize: 16, fontWeight: FontWeight.w700)),
-              ],
-            ),
-          ),
-        ],
-      ),
+    return ZestProfileView(
+      name: name,
+      role: 'Bus Driver',
+      rows: [
+        (Icons.person_rounded, 'Full name', name),
+        if (email.isNotEmpty) (Icons.email_rounded, 'Email', email),
+        (Icons.badge_rounded, 'Role', 'Bus Driver'),
+      ],
+      appearance: const ThemeModeSwitch(),
+      onLogout: () async {
+        // onLogout stops GPS first (if active), then calls AuthService.logout().
+        if (onLogout != null) {
+          await onLogout!();
+        } else {
+          await context.read<AuthService>().logout();
+        }
+      },
     );
   }
 }

@@ -2,7 +2,7 @@ name: schoolgate_app
 description: "SVV - Parent tracking and driver management in one app with role-based login."
 publish_to: 'none'
 
-version: 1.0.6+10
+version: 1.0.8+12
 
 environment:
   sdk: '>=3.1.0 <4.0.0'
@@ -28,6 +28,7 @@ dependencies:
 
   # UI
   flutter_svg: ^2.0.7
+  marquee: ^2.2.3
   intl: ^0.19.0
 
   # Networking
@@ -50,6 +51,7 @@ dependencies:
   csv: ^8.0.0
   path_provider: ^2.1.6
   share_plus: ^10.0.0
+  audioplayers: ^5.2.1
 
 dev_dependencies:
   flutter_test:
@@ -73,6 +75,7 @@ flutter:
     - assets/history_icon.png
     - assets/profile_icon.png
     - assets/bus_track_icon.png
+    - assets/images/bus_marker_body.png
     - assets/call_driver_icon.png
     - assets/attendance_icon.png
     - assets/bus_right.png
@@ -82,6 +85,18 @@ flutter:
     - assets/school_icon.png
     - assets/home_mark_icon.png
     - assets/profile_placeholder.png
+    - assets/admin_warning.mp3
+  fonts:
+    - family: GeneralSans
+      fonts:
+        - asset: assets/fonts/GeneralSans-Regular.otf
+          weight: 400
+        - asset: assets/fonts/GeneralSans-Medium.otf
+          weight: 500
+        - asset: assets/fonts/GeneralSans-Semibold.otf
+          weight: 600
+        - asset: assets/fonts/GeneralSans-Bold.otf
+          weight: 700
 flutter_icons:
   android: true
   ios: true

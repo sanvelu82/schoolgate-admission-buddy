@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../models/complaint.dart';
+import '../../theme/app_theme.dart';
 
 class ComplaintsTab extends StatelessWidget {
   final List<String> classes;
@@ -8,6 +9,7 @@ class ComplaintsTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
     // Mock data for complaints
     final List<Complaint> mockComplaints = [
       Complaint(
@@ -34,10 +36,10 @@ class ComplaintsTab extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            children: const [
-              Icon(Icons.report_problem, color: Colors.red, size: 32),
-              SizedBox(width: 12),
-              Text('Parent Complaints', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+            children: [
+              Icon(Icons.report_problem, color: p.danger, size: 32),
+              const SizedBox(width: 12),
+              const Text('Parent Complaints', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
             ],
           ),
           const SizedBox(height: 24),
@@ -47,11 +49,11 @@ class ComplaintsTab extends StatelessWidget {
               itemBuilder: (context, index) {
                 final complaint = mockComplaints[index];
                 return Card(
-                  elevation: 2,
+                  elevation: 0,
                   margin: const EdgeInsets.symmetric(vertical: 8),
                   child: ListTile(
                     contentPadding: const EdgeInsets.all(16),
-                    title: Text(complaint.title, style: const TextStyle(fontWeight: FontWeight.bold)),
+                    title: Text(complaint.title, style: const TextStyle(fontWeight: FontWeight.w600)),
                     subtitle: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -63,11 +65,11 @@ class ComplaintsTab extends StatelessWidget {
                           children: [
                             Text(
                               complaint.classSection,
-                              style: const TextStyle(color: Colors.grey, fontWeight: FontWeight.bold, fontSize: 12),
+                              style: TextStyle(color: p.textTertiary, fontWeight: FontWeight.w600, fontSize: 12),
                             ),
                             Text(
                               '${complaint.timestamp.day}/${complaint.timestamp.month}/${complaint.timestamp.year}',
-                              style: const TextStyle(color: Colors.grey, fontSize: 12),
+                              style: TextStyle(color: p.textTertiary, fontSize: 12),
                             ),
                           ],
                         ),

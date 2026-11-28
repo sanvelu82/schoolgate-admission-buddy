@@ -28,6 +28,7 @@ type Stop = {
 type StopArrivalRuntime = {
   lastNotifiedStopIds?: string[];
   lastProcessedAtMs?: number;
+  lastNotificationSentAtMs?: number; // Timestamp of the last successful FCM send for this bus
 };
 
 type ParentTokenLookupResult = {
@@ -56,10 +57,20 @@ const ADMISSION_COUNTER_DOC = "admissionNumber";
 const PARENT_COUNTER_DOC = "parentIdNumber";
 const RUNTIME_ROOT = "stopArrivalRuntime";
 
-const STOP_ARRIVAL_RADIUS_KM = 0.25;
+const STOP_ARRIVAL_RADIUS_KM = 0.25; // 250 meters — safe buffer for driving speed to prevent missed stop arrivals without bleeding into adjacent stops
+const SCHOOL_LAT = 12.325779;
+const SCHOOL_LNG = 78.046003;
+const SCHOOL_CAMPUS_RADIUS_KM = 0.40; // 400 meters — campus & depot buffer (includes Jenni Kottai which is 315m away)
 const MIN_PROCESS_INTERVAL_MS = 5000;
-const NOTIFICATION_COOLDOWN_MS = 14400000; // 4 hours cooldown
+const NOTIFICATION_COOLDOWN_MS = 1200000; // 20 minutes per stop — prevents re-alerting while bus lingers at the same stop
 const MAX_NOTIFICATIONS_PER_TRIP = 50;
+// ── Rate-limiting rules per your requirements ──────────────────────────────────
+// Rule 1: A parent device may receive at most 2 notifications per 4-hour window.
+const MAX_NOTIFS_PER_PARENT_4H = 2;
+const FOUR_HOUR_WINDOW_MS = 4 * 60 * 60 * 1000; // 4 hours in ms
+// Rule 2: Each successive bus-arrival notification must be at least 3 minutes
+// after the previous one (global bus-level gate, not per-stop).
+const GLOBAL_MIN_GAP_BETWEEN_NOTIFS_MS = 3 * 60 * 1000; // 3 minutes in ms
 const PARENT_ID_PREFIX = "SVVP";
 const PARENT_ID_DIGITS = 4;
 
@@ -512,41 +523,93 @@ async function processStopArrivals({
     return;
   }
 
+  // ── SCHOOL CAMPUS SUPPRESSION ─────────────────────────────────────────────
+  // If the bus is physically located at or inside the school campus / parking depot
+  // (within 400m of SVV Hi-Tech School), NEVER trigger stop proximity alerts.
+  // This completely stops false arrival alerts (e.g. for Jenni Kottai, 315m away)
+  // while the bus is parked or idling at the school before departing on its trip.
+  const distToSchoolKm = haversineKm(busPosition, { lat: SCHOOL_LAT, lng: SCHOOL_LNG });
+  if (distToSchoolKm <= SCHOOL_CAMPUS_RADIUS_KM) {
+    logger.info("Bus is inside school campus area; suppressing stop arrival alerts", {
+      busId,
+      distToSchoolMeters: Math.round(distToSchoolKm * 1000),
+      radiusMeters: Math.round(SCHOOL_CAMPUS_RADIUS_KM * 1000),
+    });
+    await runtimeRef.set({
+      lastNotifiedStopIds: [],
+      lastProcessedAtMs: nowMs,
+    } satisfies StopArrivalRuntime);
+    return;
+  }
+
+  const assignmentStopIds = new Set<string>();
+  try {
+    const assignmentsSnap = await getCachedCollection("busStopAssignments");
+    for (const aDoc of assignmentsSnap.docs) {
+      const aData = aDoc.data() as Record<string, unknown>;
+      const rawBusValues = [
+        aData.busId, aData.busID, aData.busNumber, aData.vehicleNumber, aData.number
+      ];
+      let matchesBus = false;
+      for (const val of rawBusValues) {
+        if (!isInvalidValue(val)) {
+          for (const exp of expandBusAliases(val)) {
+            if (busAliases.has(exp)) {
+              matchesBus = true;
+              break;
+            }
+          }
+        }
+        if (matchesBus) break;
+      }
+      if (matchesBus) {
+        const sId = normalize(String(aData.stopId ?? aData.id ?? ""));
+        if (sId && !isInvalidValue(sId)) assignmentStopIds.add(sId);
+      }
+    }
+  } catch (error) {
+    logger.warn("Failed to read busStopAssignments", { error: String(error) });
+  }
+
   const stopsSnap = await getCachedCollection(STOPS_COLLECTION);
   let linkedByBusField = 0;
   let linkedByRoute = 0;
+  let linkedByAssignment = 0;
   const stops: Stop[] = stopsSnap.docs
     .map((doc) => {
       const data = doc.data() as Record<string, unknown>;
-      const stopBusAlias = normalize(
-        String(
-          data.busId ??
-            data.busID ??
-            data.busNumber ??
-            data.registrationNumber ??
-            data.vehicleNumber ??
-            data.number ??
-            "",
-        ),
-      );
+      const stopBusRaw = data.busId ??
+        data.busID ??
+        data.busNumber ??
+        data.registrationNumber ??
+        data.vehicleNumber ??
+        data.number;
+      const stopBusAliases = expandBusAliases(stopBusRaw);
+      const linkedViaBusField = stopBusAliases.some((alias) => busAliases.has(alias));
 
-      const linkedViaBusField = !!stopBusAlias && busAliases.has(stopBusAlias);
-      const linkedViaRoute = routeStopIds.has(doc.id);
+      const stopIdField = normalize(String(data.stopId ?? data.id ?? data.stopID ?? ""));
+      const stopNameField = normalize(String(data.name ?? data.stopName ?? ""));
+      const linkedViaRoute =
+        routeStopIds.has(doc.id) ||
+        routeStopIds.has(normalize(doc.id)) ||
+        (stopIdField !== "" && routeStopIds.has(stopIdField)) ||
+        (stopNameField !== "" && routeStopIds.has(stopNameField));
+      const linkedViaAssignment =
+        assignmentStopIds.has(doc.id) ||
+        assignmentStopIds.has(normalize(doc.id)) ||
+        (stopIdField !== "" && assignmentStopIds.has(stopIdField));
 
-      if (!linkedViaBusField && !linkedViaRoute) {
+      if (!linkedViaBusField && !linkedViaRoute && !linkedViaAssignment) {
         return null;
       }
 
-      if (linkedViaBusField) {
-        linkedByBusField += 1;
-      }
-      if (linkedViaRoute) {
-        linkedByRoute += 1;
-      }
+      if (linkedViaBusField) linkedByBusField += 1;
+      if (linkedViaRoute) linkedByRoute += 1;
+      if (linkedViaAssignment) linkedByAssignment += 1;
 
       return {
         id: doc.id,
-        stopIdField: String(data.stopId ?? ""),
+        stopIdField: String(data.stopId ?? data.id ?? data.stopID ?? ""),
         name: String(data.name ?? data.stopName ?? "Stop"),
         lat: toNumber(data.lat ?? data.latitude) as number,
         lng: toNumber(data.lng ?? data.longitude ?? data.lon) as number,
@@ -559,6 +622,7 @@ async function processStopArrivals({
       busId,
       aliasCount: busAliases.size,
       routeStopIds: routeStopIds.size,
+      assignmentStopIds: assignmentStopIds.size,
     });
     return;
   }
@@ -568,7 +632,9 @@ async function processStopArrivals({
     totalCandidateStops: stops.length,
     linkedByBusField,
     linkedByRoute,
+    linkedByAssignment,
     routeStopIds: routeStopIds.size,
+    assignmentStopIds: assignmentStopIds.size,
   });
 
   const nearestStop = stops.reduce<{ id: string; name: string; distanceKm: number } | null>((best, stop) => {
@@ -599,6 +665,16 @@ async function processStopArrivals({
   let nearStopCount = 0;
   for (const stop of stops) {
     if (!Number.isFinite(stop.lat) || !Number.isFinite(stop.lng)) {
+      continue;
+    }
+
+    // Ignore the school stop itself (SVVSP035 / SVV HI TECH SCHOOL).
+    // School arrival is tracked via student QR scan, not bus stop proximity notifications.
+    const isSchoolStop =
+      stop.id.toLowerCase() === "svvsp035" ||
+      stop.name.toLowerCase().includes("svv hi tech") ||
+      stop.name.toLowerCase().includes("hi tech school");
+    if (isSchoolStop) {
       continue;
     }
 
@@ -653,6 +729,20 @@ async function processStopArrivals({
       continue;
     }
 
+    // ── RULE 2: 3-minute global gap ────────────────────────────────────────
+    // Even if we have a different stop to notify, we must wait at least 3 minutes
+    // since the last successful notification sent for this bus. This ensures
+    // consecutive stop notifications never arrive less than 3 minutes apart on
+    // a parent’s device.
+    const lastNotifSentAtMs = runtime.lastNotificationSentAtMs ?? 0;
+    const timeSinceLastNotifMs = nowMs - lastNotifSentAtMs;
+    if (timeSinceLastNotifMs < GLOBAL_MIN_GAP_BETWEEN_NOTIFS_MS) {
+      logger.info("Skipping: global 3-minute inter-notification gap active", {
+        busId, stopId: stop.id, timeSinceLastNotifMs, minGapMs: GLOBAL_MIN_GAP_BETWEEN_NOTIFS_MS,
+      });
+      continue;
+    }
+
     const tokenLookup = await getParentTokensForStop(
       stop.id,
       stop.stopIdField,
@@ -679,16 +769,52 @@ async function processStopArrivals({
       continue;
     }
 
+    // ── RULE 1: Per-parent device 4-hour cap (max 2 notifications) ─────────
+    // For each FCM token, read its notification history from RTDB. If it has
+    // already received MAX_NOTIFS_PER_PARENT_4H (2) notifications within the
+    // last FOUR_HOUR_WINDOW_MS (4 hours), skip it from this send batch.
+    const cappedTokens: string[] = [];
+    const tokenCapKeys: string[] = [];
+    for (const token of parentTokens) {
+      // Stable short key from token: first 40 chars is enough to uniquely
+      // identify without hitting RTDB path length limits.
+      const tokenKey = token.replace(/[.#$[\]]/g, "_").substring(0, 40);
+      const capPath = `${RUNTIME_ROOT}/parentNotifCap/${tokenKey}`;
+      const capSnap = await realtimeDb.ref(capPath).get();
+      const capData = (capSnap.val() as { timestamps?: number[] } | null) ?? {};
+      const recentTimestamps = ((capData.timestamps ?? []) as number[]).filter(
+        (ts) => nowMs - ts < FOUR_HOUR_WINDOW_MS,
+      );
+      if (recentTimestamps.length >= MAX_NOTIFS_PER_PARENT_4H) {
+        logger.info("Skipping token: 4-hour notification cap reached", {
+          busId,
+          stopId: stop.id,
+          tokenSample: token.substring(0, 20) + "...",
+          notifCountInWindow: recentTimestamps.length,
+          cap: MAX_NOTIFS_PER_PARENT_4H,
+        });
+        continue;
+      }
+      cappedTokens.push(token);
+      tokenCapKeys.push(tokenKey);
+    }
+
+    if (cappedTokens.length === 0) {
+      logger.info("All tokens suppressed by 4-hour cap", { busId, stopId: stop.id });
+      continue;
+    }
+
     try {
       logger.info("Sending FCM notification", {
         busId,
         stopId: stop.id,
-        tokenCount: parentTokens.length,
-        tokenSamples: parentTokens.slice(0, 2).map(t => t.substring(0, 20) + "..."),
+        tokenCount: cappedTokens.length,
+        suppressedByCap: parentTokens.length - cappedTokens.length,
+        tokenSamples: cappedTokens.slice(0, 2).map(t => t.substring(0, 20) + "..."),
       });
 
       const sendResult = await messaging.sendEachForMulticast({
-        tokens: parentTokens,
+        tokens: cappedTokens,
         notification: { title: alertTitle, body: alertBody },
         data: {
           type: "bus_arrival",
@@ -697,7 +823,7 @@ async function processStopArrivals({
           stopName: stop.name,
         },
           android: {
-          ttl: 0,
+          ttl: 300000, // 5 minutes in ms — ensures reliable delivery even if device is momentarily sleeping/dozing
           priority: "high",
           notification: {
             channelId: "parent_bus_alert_v4",
@@ -717,15 +843,17 @@ async function processStopArrivals({
       const failedTokenSamples: string[] = [];
       const staleTokens: string[] = [];
       const failureCodes = new Set<string>();
+      const successfulTokenIndices: number[] = [];
       sendResult.responses.forEach((response, index) => {
         if (response.success) {
+          successfulTokenIndices.push(index);
           return;
         }
 
         const code = response.error?.code ?? "unknown";
         failureCodes.add(code);
         if (failedTokenSamples.length < 3) {
-          failedTokenSamples.push(parentTokens[index]);
+          failedTokenSamples.push(cappedTokens[index]);
         }
         // Collect stale/invalid tokens for cleanup.
         // Firebase returns these codes for tokens that are no longer valid.
@@ -734,7 +862,7 @@ async function processStopArrivals({
           code === "messaging/invalid-registration-token" ||
           code === "messaging/invalid-argument"
         ) {
-          staleTokens.push(parentTokens[index]);
+          staleTokens.push(cappedTokens[index]);
         }
       });
 
@@ -745,11 +873,31 @@ async function processStopArrivals({
         await purgeStaleTokensFromFirestore(staleTokens);
       }
 
+      // ── RULE 1 update: Record this notification in the per-token 4-hour cap ──
+      // For every token that was successfully delivered, push nowMs into its
+      // RTDB timestamps array so subsequent invocations can enforce the 2-per-4h cap.
+      for (const idx of successfulTokenIndices) {
+        const tokenKey = tokenCapKeys[idx];
+        if (!tokenKey) continue;
+        const capPath = `${RUNTIME_ROOT}/parentNotifCap/${tokenKey}`;
+        const capSnap = await realtimeDb.ref(capPath).get();
+        const capData = (capSnap.val() as { timestamps?: number[] } | null) ?? {};
+        const updatedTimestamps = [
+          ...((capData.timestamps ?? []) as number[]).filter((ts) => nowMs - ts < FOUR_HOUR_WINDOW_MS),
+          nowMs,
+        ];
+        await realtimeDb.ref(capPath).set({ timestamps: updatedTimestamps });
+      }
+
       await realtimeDb.ref(`${RUNTIME_ROOT}/lastSent/${busId}:${stop.id}:${alertStage}`).set(nowMs);
+      // Update global last-notification timestamp for the 3-minute gap rule.
+      // Do this in-place on the runtime object so subsequent stops in the same
+      // location batch also see the updated timestamp.
+      runtime.lastNotificationSentAtMs = nowMs;
       logger.info("Bus arrival notification sent", {
         busId,
         stopId: stop.id,
-        parentCount: parentTokens.length,
+        parentCount: cappedTokens.length,
         fcmSuccessCount: sendResult.successCount,
         fcmFailureCount: sendResult.failureCount,
         fcmFailureCodes: Array.from(failureCodes),
@@ -779,6 +927,7 @@ async function processStopArrivals({
   await runtimeRef.set({
     lastNotifiedStopIds: nowNotifiedIds,
     lastProcessedAtMs: nowMs,
+    lastNotificationSentAtMs: runtime.lastNotificationSentAtMs ?? undefined,
   } satisfies StopArrivalRuntime);
 }
 
@@ -794,35 +943,65 @@ async function getParentTokensForStop(
   const tokenSet = new Set<string>();
   const normalizedStopId = normalize(stopId);
   const normalizedStopName = normalize(stopName);
-
-  const normalizeSet = (values: unknown[]): Set<string> =>
-    new Set(values.map((v) => normalize(String(v ?? ""))).filter((v) => v.length > 0));
+  const normalizedStopIdField = normalize(stopIdField);
 
   const studentStopsByParent = new Map<string, Set<string>>();
   const studentBusesByParent = new Map<string, Set<string>>();
+  const studentStopsByStudentId = new Map<string, Set<string>>();
+  const studentBusesByStudentId = new Map<string, Set<string>>();
 
   for (const doc of studentsSnap.docs) {
     const sData = doc.data() as Record<string, unknown>;
-    const pidCandidates = normalizeSet([
-      sData.parentIdNumber, sData.parentId, sData.fatherMobile, sData.motherMobile, sData.userId
-    ]);
-    const sStopIds = normalizeSet([
+    const rawPids = [
+      sData.parentIdNumber, sData.parentId, sData.fatherMobile, sData.motherMobile,
+      sData.userId, sData.phone, sData.mobile, sData.contact, sData.parentPhone, sData.parentMobile
+    ];
+    const pidCandidates = new Set<string>();
+    for (const p of rawPids) {
+      if (!isInvalidValue(p)) {
+        for (const exp of expandPhoneCandidates(p)) {
+          pidCandidates.add(exp);
+        }
+      }
+    }
+
+    const rawStops = [
       sData.stopId, sData.stopID, sData.assignedStopId, sData.assignedStopID,
       sData.pickupStopId, sData.pickupStopID, sData.pickupStop, sData.stop,
-      sData.stopName, sData.assignedStopName, sData.nearestStop, sData.nearestStopName
-    ]);
-    const sBusIds = normalizeSet([
-      sData.busId, sData.busID, sData.assignedBusId, sData.currentBusId,
-      sData.assignedBus, sData.busNumber, sData.registrationNumber, sData.vehicleNumber, sData.number
-    ]);
-
-    if (sStopIds.size > 0 || sBusIds.size > 0) {
-      for (const pid of pidCandidates) {
-        if (!studentStopsByParent.has(pid)) studentStopsByParent.set(pid, new Set());
-        if (!studentBusesByParent.has(pid)) studentBusesByParent.set(pid, new Set());
-        for (const st of sStopIds) studentStopsByParent.get(pid)!.add(st);
-        for (const bs of sBusIds) studentBusesByParent.get(pid)!.add(bs);
+      sData.stopName, sData.assignedStopName, sData.nearestStop, sData.nearestStopName,
+      sData.boardingStop, sData.dropStop
+    ];
+    const sStopIds = new Set<string>();
+    for (const st of rawStops) {
+      if (!isInvalidValue(st)) {
+        sStopIds.add(normalize(String(st)));
       }
+    }
+
+    const rawBuses = [
+      sData.busId, sData.busID, sData.assignedBusId, sData.currentBusId,
+      sData.assignedBus, sData.busNumber, sData.registrationNumber, sData.vehicleNumber,
+      sData.vanNumber
+    ];
+    const sBusIds = new Set<string>();
+    for (const b of rawBuses) {
+      if (!isInvalidValue(b)) {
+        for (const exp of expandBusAliases(b)) {
+          sBusIds.add(exp);
+        }
+      }
+    }
+
+    studentStopsByStudentId.set(doc.id, sStopIds);
+    studentStopsByStudentId.set(normalize(doc.id), sStopIds);
+    studentBusesByStudentId.set(doc.id, sBusIds);
+    studentBusesByStudentId.set(normalize(doc.id), sBusIds);
+
+    for (const pid of pidCandidates) {
+      if (!studentStopsByParent.has(pid)) studentStopsByParent.set(pid, new Set());
+      if (!studentBusesByParent.has(pid)) studentBusesByParent.set(pid, new Set());
+      for (const st of sStopIds) studentStopsByParent.get(pid)!.add(st);
+      for (const bs of sBusIds) studentBusesByParent.get(pid)!.add(bs);
     }
   }
 
@@ -839,7 +1018,6 @@ async function getParentTokensForStop(
     stopConstraintSample: [] as string[],
   };
 
-
   const normalizeStopSelections = (raw: unknown): Set<string> => {
     if (!Array.isArray(raw)) {
       return new Set<string>();
@@ -853,7 +1031,7 @@ async function getParentTokensForStop(
 
       if (typeof entry === "string" || typeof entry === "number") {
         const normalized = normalize(String(entry));
-        if (normalized) {
+        if (normalized && !isInvalidValue(normalized)) {
           values.add(normalized);
         }
         continue;
@@ -863,7 +1041,7 @@ async function getParentTokensForStop(
         const obj = entry as Record<string, unknown>;
         for (const key of ["id", "stopId", "stopID", "name", "stopName", "value", "label"]) {
           const normalized = normalize(String(obj[key] ?? ""));
-          if (normalized) {
+          if (normalized && !isInvalidValue(normalized)) {
             values.add(normalized);
           }
         }
@@ -886,7 +1064,8 @@ async function getParentTokensForStop(
   for (const doc of allUsers) {
     const data = doc.data() as Record<string, unknown>;
 
-    const parentIdCandidates = normalizeSet([
+    const parentIdCandidates = new Set<string>();
+    const rawParentIds = [
       doc.id,
       data.id,
       data.parentId,
@@ -896,9 +1075,17 @@ async function getParentTokensForStop(
       data.phone,
       data.mobile,
       data.phoneNumber,
-    ]);
+    ];
+    for (const p of rawParentIds) {
+      if (!isInvalidValue(p)) {
+        for (const exp of expandPhoneCandidates(p)) {
+          parentIdCandidates.add(exp);
+        }
+      }
+    }
 
-    const parentStopIds = normalizeSet([
+    const parentStopIds = new Set<string>();
+    const rawParentStops = [
       data.stopId,
       data.stopID,
       data.assignedStopId,
@@ -911,13 +1098,19 @@ async function getParentTokensForStop(
       data.assignedStopName,
       data.nearestStop,
       data.nearestStopName,
-    ]);
+    ];
+    for (const st of rawParentStops) {
+      if (!isInvalidValue(st)) {
+        parentStopIds.add(normalize(String(st)));
+      }
+    }
 
     const parentStopSelections = normalizeStopSelections(
       data.assignedStopIds ?? data.assignedStops ?? data.stopIds ?? data.stops,
     );
 
-    const parentBusIds = normalizeSet([
+    const parentBusIds = new Set<string>();
+    const rawParentBuses = [
       data.busId,
       data.busID,
       data.assignedBusId,
@@ -927,8 +1120,16 @@ async function getParentTokensForStop(
       data.registrationNumber,
       data.vehicleNumber,
       data.number,
-    ]);
+    ];
+    for (const b of rawParentBuses) {
+      if (!isInvalidValue(b)) {
+        for (const exp of expandBusAliases(b)) {
+          parentBusIds.add(exp);
+        }
+      }
+    }
 
+    // Link stops and buses from students via parent phone/ID candidates
     for (const pid of parentIdCandidates) {
       const sStops = studentStopsByParent.get(pid);
       if (sStops) {
@@ -940,11 +1141,33 @@ async function getParentTokensForStop(
       }
     }
 
-    const alertBusIds = normalizeSet([
-      data.alertBusId,
-      data.alertBusID,
-      data.selectedAlertBusId,
-    ]);
+    // Link stops and buses from students via parent's studentIds array or studentId field
+    const linkedStudentIds: string[] = [];
+    if (!isInvalidValue(data.studentId)) linkedStudentIds.push(String(data.studentId));
+    if (Array.isArray(data.studentIds)) {
+      for (const sid of data.studentIds) {
+        if (!isInvalidValue(sid)) linkedStudentIds.push(String(sid));
+      }
+    }
+    for (const sid of linkedStudentIds) {
+      const sStops = studentStopsByStudentId.get(sid) ?? studentStopsByStudentId.get(normalize(sid));
+      if (sStops) {
+        for (const st of sStops) parentStopIds.add(st);
+      }
+      const sBuses = studentBusesByStudentId.get(sid) ?? studentBusesByStudentId.get(normalize(sid));
+      if (sBuses) {
+        for (const bs of sBuses) parentBusIds.add(bs);
+      }
+    }
+
+    const alertBusIds = new Set<string>();
+    for (const b of [data.alertBusId, data.alertBusID, data.selectedAlertBusId]) {
+      if (!isInvalidValue(b)) {
+        for (const exp of expandBusAliases(b)) {
+          alertBusIds.add(exp);
+        }
+      }
+    }
 
     const selectedStopIds = normalizeStopSelections(
       Array.isArray(data.selectedAlertStopIds)
@@ -970,22 +1193,18 @@ async function getParentTokensForStop(
       parentStopIds.has(normalizedStopName) ||
       parentStopSelections.has(normalizedStopId) ||
       parentStopSelections.has(normalizedStopName) ||
-      (stopIdField.trim() !== "" && parentStopIds.has(normalize(stopIdField)));
+      (normalizedStopIdField !== "" && (parentStopIds.has(normalizedStopIdField) || parentStopSelections.has(normalizedStopIdField)));
 
     const stopMatchesSelection =
       selectedStopIds.has(normalizedStopId) ||
       selectedStopIds.has(normalizedStopName) ||
-      (stopIdField.trim() !== "" && selectedStopIds.has(normalize(stopIdField)));
+      (normalizedStopIdField !== "" && selectedStopIds.has(normalizedStopIdField));
 
-    // If user explicitly selected alert stops, honor only those selections.
-    // Fallback to direct assigned stop fields only when no explicit selection exists.
-    // CRITICAL: If parent has NO stop constraint at all, do NOT allow them through
-    // by default to avoid spamming them for every stop.
     const allowStop = hasSelectedStopConstraint
       ? stopMatchesSelection
       : hasDirectStopConstraint
         ? stopMatchesDirect
-        : false; // No stop constraint = do NOT send notification
+        : false;
 
     if (!allowStop) {
       if (hasExplicitStopConstraint) {
@@ -1066,6 +1285,11 @@ async function getParentTokensForStop(
     };
   }
 
+  // ── FALLBACK: bus-only match (STRICT STOP REQUIRED) ──────────────────────
+  // Previously this fallback notified parents who matched the bus but had NO
+  // stop recorded, causing them to receive alerts for every stop on their bus.
+  // The fallback now requires a stop match as well — parents with no stop data
+  // are EXCLUDED. This is the main cause of non-related stop notifications.
   const busFallbackTokens = getBusFallbackTokens(
     parentsSnap.docs,
     busAliases,
@@ -1213,6 +1437,15 @@ function getBusFallbackTokens(
     const hasSelectedStopConstraint = selectedStopIds.size > 0;
     const hasDirectStopConstraint = parentStopIds.size > 0;
     const hasExplicitStopConstraint = hasSelectedStopConstraint || hasDirectStopConstraint;
+
+    // ── STRICT STOP REQUIREMENT in fallback ─────────────────────────────────
+    // Parents with NO stop data are excluded from the fallback.
+    // Previously, parents with no stop = they passed the bus-only check and
+    // received notifications for EVERY stop on their bus. That is the bug.
+    if (!hasExplicitStopConstraint) {
+      continue; // No stop assigned — skip this parent in the fallback path.
+    }
+
     if (hasExplicitStopConstraint) {
       const matchesSelectedStop =
         selectedStopIds.has(normalizedStopId) || selectedStopIds.has(normalizedStopName);
@@ -1253,9 +1486,8 @@ function getBusFallbackTokens(
 async function getBusAliases(busId: string): Promise<Set<string>> {
   const aliases = new Set<string>();
   const addAlias = (value: unknown): void => {
-    const normalized = normalize(String(value ?? ""));
-    if (normalized) {
-      aliases.add(normalized);
+    for (const exp of expandBusAliases(value)) {
+      aliases.add(exp);
     }
   };
 
@@ -1287,38 +1519,53 @@ async function getRouteStopIdsForBus(busAliases: Set<string>): Promise<Set<strin
     const routesSnap = await getCachedCollection(ROUTES_COLLECTION);
     for (const doc of routesSnap.docs) {
       const data = doc.data() as Record<string, unknown>;
-      const routeBusAliases = new Set(
-        [
-          data.busId,
-          data.busID,
-          data.assignedBusId,
-          data.currentBusId,
-          data.busNumber,
-          data.registrationNumber,
-          data.vehicleNumber,
-          data.number,
-        ]
-          .map((v) => normalize(String(v ?? "")))
-          .filter((v) => v.length > 0),
-      );
+      const rawRouteBuses = [
+        data.busId,
+        data.busID,
+        data.assignedBusId,
+        data.currentBusId,
+        data.busNumber,
+        data.registrationNumber,
+        data.vehicleNumber,
+        data.number,
+      ];
 
       let busMatched = false;
-      for (const alias of routeBusAliases) {
-        if (busAliases.has(alias)) {
-          busMatched = true;
-          break;
+      for (const val of rawRouteBuses) {
+        if (!isInvalidValue(val)) {
+          for (const exp of expandBusAliases(val)) {
+            if (busAliases.has(exp)) {
+              busMatched = true;
+              break;
+            }
+          }
         }
+        if (busMatched) break;
       }
 
       if (!busMatched) {
         continue;
       }
 
-      const routeStopIds = Array.isArray(data.stopIds) ? data.stopIds : [];
-      for (const stopId of routeStopIds) {
-        const normalizedStopId = String(stopId ?? "").trim();
-        if (normalizedStopId) {
-          stopIds.add(normalizedStopId);
+      const rawStops = Array.isArray(data.stopIds)
+        ? data.stopIds
+        : Array.isArray(data.stops)
+          ? data.stops
+          : [];
+      for (const item of rawStops) {
+        if (typeof item === "string" || typeof item === "number") {
+          const norm = normalize(String(item));
+          if (norm && !isInvalidValue(norm)) {
+            stopIds.add(norm);
+          }
+        } else if (item && typeof item === "object") {
+          const obj = item as Record<string, unknown>;
+          for (const k of ["id", "stopId", "stopID", "name", "stopName"]) {
+            const norm = normalize(String(obj[k] ?? ""));
+            if (norm && !isInvalidValue(norm)) {
+              stopIds.add(norm);
+            }
+          }
         }
       }
     }
@@ -1352,6 +1599,12 @@ function toNumber(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : Number.NaN;
 }
 
+function isInvalidValue(value: unknown): boolean {
+  if (value == null) return true;
+  const v = String(value).trim().toLowerCase();
+  return !v || v === "—" || v === "-" || v === "none" || v === "n/a" || v === "null" || v === "undefined";
+}
+
 function normalize(value: string): string {
   return value.trim().toLowerCase();
 }
@@ -1360,6 +1613,46 @@ function normalizePhoneNumber(value: string): string {
   const digits = value.replace(/\D/g, "");
   if (digits.length <= 10) return digits;
   return digits.slice(-10);
+}
+
+function expandBusAliases(raw: unknown): string[] {
+  if (isInvalidValue(raw)) return [];
+  const norm = normalize(String(raw));
+  if (!norm) return [];
+  const results = new Set<string>();
+  results.add(norm);
+  // Strip "bus", "van", "route" prefixes e.g. "bus 1" -> "1", "bus-12" -> "12"
+  const stripped = norm.replace(/^(bus|van|route)\s*[-_]?\s*/i, "").trim();
+  if (stripped && !isInvalidValue(stripped)) {
+    results.add(stripped);
+  }
+  // Slugified version
+  const slug = norm.replace(/\s+/g, "-").replace(/[^\w-]+/g, "");
+  if (slug && !isInvalidValue(slug)) {
+    results.add(slug);
+  }
+  return Array.from(results);
+}
+
+function expandPhoneCandidates(raw: unknown): string[] {
+  if (isInvalidValue(raw)) return [];
+  const str = String(raw).trim();
+  const norm = normalize(str);
+  if (!norm) return [];
+  const results = new Set<string>();
+  results.add(norm);
+  const digits = normalizePhoneNumber(str);
+  if (digits.length >= 10) {
+    results.add(digits);
+    results.add("svvp" + digits);
+  }
+  if (norm.startsWith("svvp")) {
+    const withoutSvvp = norm.replace(/^svvp/i, "").trim();
+    if (withoutSvvp && !isInvalidValue(withoutSvvp)) {
+      results.add(withoutSvvp);
+    }
+  }
+  return Array.from(results);
 }
 
 function readString(value: unknown): string | null {
@@ -1998,9 +2291,6 @@ function haversineKmCoords(lat1: number, lon1: number, lat2: number, lon2: numbe
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-/** School GPS coordinates */
-const SCHOOL_LAT = 12.325779;
-const SCHOOL_LNG = 78.046003;
 /** Max radius (km) to consider a scan "at school" */
 const SCHOOL_RADIUS_KM = 0.15; // 150 metres
 
@@ -2211,3 +2501,52 @@ export const notifyParentOnEmergencyPickup = onDocumentCreated(
 );
 
 
+
+export const onAdminAlertCreated = onDocumentCreated(
+  {
+    document: "adminAlerts/{alertId}",
+    region: "asia-southeast1",
+  },
+  async (event) => {
+    const snap = event.data;
+    if (!snap) return;
+
+    const data = snap.data();
+    if (data.type !== "wrong_bus_boarding") return;
+
+    const message = String(data.message || "Wrong Bus Alert");
+    const title = String(data.title || "Admin Alert");
+
+    try {
+      await messaging.send({
+        topic: "admin_alerts",
+        notification: {
+          title,
+          body: message,
+        },
+        android: {
+          ttl: 300000,
+          priority: "high",
+          notification: {
+            channelId: "parent_bus_alert_v4",
+            sound: "admin_warning",
+          },
+        },
+        apns: {
+          headers: {
+            "apns-expiration": `${Math.floor(Date.now() / 1000) + 300}`,
+            "apns-priority": "10",
+          },
+          payload: {
+            aps: {
+              sound: "admin_warning.mp3",
+            },
+          },
+        },
+      });
+      logger.info("Sent FCM admin alert", { alertId: event.params.alertId });
+    } catch (error) {
+      logger.error("Failed to send FCM admin alert", { error: String(error) });
+    }
+  }
+);

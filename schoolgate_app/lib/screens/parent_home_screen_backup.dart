@@ -2156,10 +2156,10 @@ class _LiveBusMapState extends State<_LiveBusMap> {
                   top: 16,
                   right: 16,
                   child: Container(
-                    decoration: BoxDecoration(
+                    decoration: const BoxDecoration(
                       color: Colors.white,
                       shape: BoxShape.circle,
-                      boxShadow: const [
+                      boxShadow: [
                         BoxShadow(
                           color: Color(0x33000000),
                           blurRadius: 8,

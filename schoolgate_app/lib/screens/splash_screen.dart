@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
@@ -15,6 +16,7 @@ class _SplashScreenState extends State<SplashScreen> {
   late VideoPlayerController _controller;
   bool _initialized = false;
   bool _finished = false;
+  Timer? _initTimeout;
 
   @override
   void initState() {
@@ -24,6 +26,8 @@ class _SplashScreenState extends State<SplashScreen> {
 
     _controller = VideoPlayerController.asset('assets/intro_video.mp4')
       ..initialize().then((_) {
+        _initTimeout?.cancel();
+        if (!mounted || _finished) return;
         setState(() {
           _initialized = true;
         });
@@ -36,6 +40,11 @@ class _SplashScreenState extends State<SplashScreen> {
       });
 
     _controller.addListener(_videoListener);
+
+    // Never leave the user stuck on the splash if the video can't load.
+    _initTimeout = Timer(const Duration(seconds: 6), () {
+      if (!_initialized) _finishSplash();
+    });
   }
 
   void _videoListener() {
@@ -59,6 +68,7 @@ class _SplashScreenState extends State<SplashScreen> {
 
   @override
   void dispose() {
+    _initTimeout?.cancel();
     _controller.removeListener(_videoListener);
     _controller.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: SystemUiOverlay.values);
@@ -89,13 +99,13 @@ class _SplashScreenState extends State<SplashScreen> {
             ),
 
           // BRANDING
-          Positioned(
+          const Positioned(
             bottom: 50,
             left: 0,
             right: 0,
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              children: const [
+              children: [
                 Text(
                   'Powered by',
                   style: TextStyle(

@@ -94,7 +94,7 @@ export const PrintStaffIdCardModal = ({ open, onOpenChange, staff }: PrintStaffI
 							<Button variant="ghost" size="sm" onClick={() => setShowAddressEdit(!showAddressEdit)} className="text-blue-600 gap-1.5 self-end">
 								<Edit3 className="h-3.5 w-3.5" /> Edit Print Address
 							</Button>
-							<div ref={staffRef}>
+							<div ref={staffRef} className="light-scope">
 								<StaffIdCardFront
 									name={staff.name}
 									dob={role}

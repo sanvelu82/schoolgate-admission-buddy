@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../theme/app_theme.dart';
 
 class AnnouncementsTab extends StatefulWidget {
   final List<String> classes;
@@ -10,6 +11,7 @@ class AnnouncementsTab extends StatefulWidget {
 }
 
 class _AnnouncementsTabState extends State<AnnouncementsTab> {
+  AppPalette get p => context.palette;
   final _formKey = GlobalKey<FormState>();
   String? _selectedClass;
   String? _selectedSection;
@@ -48,9 +50,9 @@ class _AnnouncementsTabState extends State<AnnouncementsTab> {
         children: [
           Row(
             children: [
-              const Icon(Icons.campaign, color: Colors.orange, size: 32),
+              Icon(Icons.campaign, color: p.warning, size: 32),
               const SizedBox(width: 12),
-              const Text('Post Announcement', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+              const Text('Post Announcement', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
             ],
           ),
           const SizedBox(height: 24),
@@ -95,7 +97,7 @@ class _AnnouncementsTabState extends State<AnnouncementsTab> {
                   height: 50,
                   child: ElevatedButton(
                     onPressed: _submitAnnouncement,
-                    style: ElevatedButton.styleFrom(backgroundColor: Colors.orange, foregroundColor: Colors.white),
+                    style: ElevatedButton.styleFrom(backgroundColor: p.accent, foregroundColor: p.onAccent, shape: const StadiumBorder(), minimumSize: const Size(double.infinity, 54)),
                     child: const Text('Post Announcement', style: TextStyle(fontSize: 16)),
                   ),
                 ),

@@ -1,13 +1,25 @@
 import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Users, UserPlus, IndianRupee, ClipboardCheck, TrendingUp, Calendar, BookOpen, GraduationCap, AlertCircle, ArrowRight } from "lucide-react";
+import { Users, UserPlus, IndianRupee, ClipboardCheck, TrendingUp, BookOpen, GraduationCap, AlertCircle, ArrowRight, Bus, CheckCircle2, Sparkles } from "lucide-react";
+import { useAuth } from "@/contexts/AuthContext";
 import { subscribeStudents } from "@/lib/firestoreService";
 import { subscribeStaff, type StaffMember } from "@/lib/facultyService";
 import { subscribeAllFeeBills, type FeeBill } from "@/lib/feeService";
 import type { StudentFormData } from "@/lib/admissionTypes";
 import { Link } from "react-router-dom";
 
+// Shortcut pills — they only link to pages that already exist.
+const quickLinks = [
+  { label: "New Admission", to: "/admission", icon: UserPlus, primary: true },
+  { label: "Collect Fees", to: "/fees", icon: IndianRupee },
+  { label: "Student List", to: "/students", icon: Users },
+  { label: "Staff Attendance", to: "/faculty/attendance", icon: CheckCircle2 },
+  { label: "Transport", to: "/transport", icon: Bus },
+];
+
 const Dashboard = () => {
+  const { user } = useAuth();
+  const firstName = (user?.displayName || "Admin").trim().split(/\s+/)[0];
   const [students, setStudents] = useState<any[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [bills, setBills] = useState<FeeBill[]>([]);
@@ -25,7 +37,7 @@ const Dashboard = () => {
 
   const now = new Date();
   const dateStr = now.toLocaleDateString("en-IN", {
-    weekday: "long", year: "numeric", month: "long", day: "numeric",
+    weekday: "short", month: "long", day: "numeric", year: "numeric",
   });
   const academicYear = now.getMonth() >= 5
     ? `${now.getFullYear()}–${now.getFullYear() + 1}`
@@ -110,29 +122,47 @@ const Dashboard = () => {
   ];
 
   const quickStats = [
-    { label: "Classes", value: totalClasses.toString(), color: "bg-gradient-to-r from-indigo-500 to-indigo-600", width: "100%" },
-    { label: "Teachers", value: totalTeachers.toString(), color: "bg-gradient-to-r from-violet-500 to-purple-500", width: "100%" },
-    { label: "Pending Fees", value: `₹${totalPending.toLocaleString("en-IN")}`, color: "bg-gradient-to-r from-amber-500 to-orange-500", width: totalPending > 0 ? "100%" : "0%" },
+    { label: "Classes", value: totalClasses.toString(), color: "bg-[hsl(var(--teal))]", width: "100%" },
+    { label: "Teachers", value: totalTeachers.toString(), color: "bg-primary", width: "100%" },
+    { label: "Pending Fees", value: `₹${totalPending.toLocaleString("en-IN")}`, color: "bg-orange-400", width: totalPending > 0 ? "100%" : "0%" },
   ];
 
   return (
     <div className="p-4 sm:p-6 space-y-6 max-w-screen-xl mx-auto w-full">
-      {/* Page Header */}
-      <div className="flex items-start sm:items-center justify-between flex-col sm:flex-row gap-3 animate-slide-up" style={{ opacity: 0 }}>
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-foreground tracking-tight">
-            Dashboard
+      {/* Greeting header (reference style) */}
+      <div className="flex flex-col gap-5 animate-slide-up xl:flex-row xl:items-end xl:justify-between" style={{ opacity: 0 }}>
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-muted-foreground">{dateStr}</p>
+          <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-foreground sm:text-[2.5rem] sm:leading-[1.1]">
+            Hello, {firstName}
           </h1>
-          <p className="text-sm text-muted-foreground mt-0.5 flex items-center gap-1.5">
-            <Calendar className="h-3.5 w-3.5" />
-            {dateStr}
+          <p className="headline-gradient mt-1 text-2xl font-bold tracking-tight sm:text-[2.1rem] sm:leading-[1.15]">
+            What would you like to manage today?
           </p>
+          <div className="mt-5 flex flex-wrap gap-2">
+            {quickLinks.map(({ label, to, icon: Icon, primary }) => (
+              <Link
+                key={to}
+                to={to}
+                className={
+                  primary
+                    ? "btn-gradient inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold"
+                    : "inline-flex items-center gap-1.5 rounded-full border border-[hsl(var(--teal)/0.45)] bg-card px-4 py-2 text-sm font-semibold text-foreground shadow-sm transition-all hover:-translate-y-0.5 hover:border-[hsl(var(--teal))] hover:shadow-md"
+                }
+              >
+                {primary ? <Sparkles className="h-3.5 w-3.5" /> : <Icon className="h-3.5 w-3.5 text-muted-foreground" />}
+                {label}
+              </Link>
+            ))}
+          </div>
         </div>
-        <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-50 border border-indigo-100">
-          <BookOpen className="h-4 w-4 text-indigo-500" />
+        <div className="flex shrink-0 items-center gap-3 self-start rounded-2xl border border-border bg-card px-4 py-3 shadow-[var(--shadow-soft)] xl:self-end">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent">
+            <BookOpen className="h-4 w-4 text-primary" />
+          </div>
           <div>
-            <p className="text-[10px] text-indigo-400 font-semibold uppercase tracking-wider">Academic Year</p>
-            <p className="text-sm font-bold text-indigo-700">{academicYear}</p>
+            <p className="text-[11px] font-medium text-muted-foreground">Academic Year</p>
+            <p className="text-sm font-bold text-foreground">{academicYear}</p>
           </div>
         </div>
       </div>
@@ -142,8 +172,8 @@ const Dashboard = () => {
         {stats.map((stat, i) => (
           <Card
             key={stat.title}
-            className="border-0 shadow-sm hover-lift rounded-2xl overflow-hidden group animate-slide-up"
-            style={{ opacity: 0, animationDelay: `${150 + i * 80}ms`, boxShadow: `0 4px 20px ${stat.shadow}` }}
+            className="surface-card hover-lift overflow-hidden group animate-slide-up"
+            style={{ opacity: 0, animationDelay: `${150 + i * 80}ms` }}
           >
             <CardContent className="pt-5 pb-5 px-5 relative">
               <div className={`absolute top-0 right-0 w-24 h-24 rounded-full bg-gradient-to-br ${stat.gradient} opacity-[0.06] -translate-y-1/2 translate-x-1/2 transition-all duration-500 group-hover:opacity-[0.12] group-hover:scale-110`} />
@@ -151,7 +181,7 @@ const Dashboard = () => {
                 <div className={`h-11 w-11 rounded-xl bg-gradient-to-br ${stat.gradient} flex items-center justify-center shadow-md`}>
                   <stat.icon className="h-5 w-5 text-white" />
                 </div>
-                <span className="flex items-center gap-1 text-xs font-semibold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-100">
+                <span className="flex items-center gap-1 rounded-md bg-[hsl(var(--teal-soft))] px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-[hsl(176_55%_30%)] dark:text-[hsl(var(--teal))]">
                   <TrendingUp className="h-3 w-3" />
                   {stat.trend}
                 </span>
@@ -166,13 +196,13 @@ const Dashboard = () => {
 
       {/* Content Row */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <Card className="lg:col-span-2 border-0 shadow-sm rounded-2xl animate-slide-up" style={{ opacity: 0, animationDelay: "500ms" }}>
+        <Card className="surface-card lg:col-span-2 animate-slide-up" style={{ opacity: 0, animationDelay: "500ms" }}>
           <CardHeader className="pb-3 flex flex-row items-center justify-between">
             <CardTitle className="text-base font-bold flex items-center gap-2">
-              <UserPlus className="h-4 w-4 text-indigo-500" />
+              <UserPlus className="h-4 w-4 text-primary" />
               Recent Admissions
             </CardTitle>
-            <Link to="/students" className="text-xs text-indigo-600 font-semibold hover:text-indigo-800 flex items-center gap-1">
+            <Link to="/students" className="flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-primary transition-colors hover:bg-accent">
               View all <ArrowRight className="h-3 w-3" />
             </Link>
           </CardHeader>
@@ -205,7 +235,7 @@ const Dashboard = () => {
                       </div>
                     </div>
                     <div className="text-right">
-                      <span className="inline-flex items-center rounded-md bg-blue-50 px-2 py-1 text-xs font-medium text-blue-700 ring-1 ring-inset ring-blue-700/10">
+                      <span className="inline-flex items-center rounded-md bg-accent px-2 py-1 text-xs font-semibold text-accent-foreground">
                         Class {s.classApplyingFor}
                       </span>
                     </div>
@@ -216,10 +246,10 @@ const Dashboard = () => {
           </CardContent>
         </Card>
 
-        <Card className="border-0 shadow-sm rounded-2xl animate-slide-up" style={{ opacity: 0, animationDelay: "600ms" }}>
+        <Card className="surface-card animate-slide-up" style={{ opacity: 0, animationDelay: "600ms" }}>
           <CardHeader className="pb-3">
             <CardTitle className="text-base font-bold flex items-center gap-2">
-              <GraduationCap className="h-4 w-4 text-violet-500" />
+              <GraduationCap className="h-4 w-4 text-primary" />
               Quick Overview
             </CardTitle>
           </CardHeader>
@@ -230,7 +260,7 @@ const Dashboard = () => {
                   <span className="text-sm text-muted-foreground font-medium">{item.label}</span>
                   <span className="text-sm font-bold text-foreground">{item.value}</span>
                 </div>
-                <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                <div className="h-2 rounded-full bg-muted overflow-hidden">
                   <div
                     className={`h-full rounded-full ${item.color} transition-all duration-1000 ease-out`}
                     style={{ width: item.width }}

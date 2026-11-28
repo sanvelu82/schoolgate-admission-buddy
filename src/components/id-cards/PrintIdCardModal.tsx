@@ -175,7 +175,7 @@ export function PrintIdCardModal({ isOpen, onClose, student }: PrintIdCardModalP
 							<Button variant="ghost" size="sm" onClick={() => setShowStudentAddressEdit(!showStudentAddressEdit)} className="text-blue-600 gap-1.5 self-end">
 								<Edit3 className="h-3.5 w-3.5" /> Edit Print Address
 							</Button>
-							<div ref={studentRef}>
+							<div ref={studentRef} className="light-scope">
 								<StudentIdCardFront
 									name={student.studentFullName}
 									dob={student.dateOfBirth?.split("-").reverse().join("/") || ""}
@@ -247,7 +247,7 @@ export function PrintIdCardModal({ isOpen, onClose, student }: PrintIdCardModalP
 							<div className="flex flex-wrap gap-8 justify-center">
 							<div className="space-y-2">
 								<p className="text-sm text-center font-medium text-slate-500">Front Side</p>
-								<div ref={parentFrontRef}>
+								<div ref={parentFrontRef} className="light-scope">
 									<ParentIdCardFront
 										parentId={parentId}
 										name={parentDisplayName}
@@ -263,7 +263,7 @@ export function PrintIdCardModal({ isOpen, onClose, student }: PrintIdCardModalP
 							</div>
 							<div className="space-y-2">
 								<p className="text-sm text-center font-medium text-slate-500">Back Side</p>
-								<div ref={parentBackRef}>
+								<div ref={parentBackRef} className="light-scope">
 									<ParentIdCardBack children={childrenList} />
 								</div>
 							</div>

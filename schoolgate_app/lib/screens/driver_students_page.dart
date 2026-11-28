@@ -9,6 +9,8 @@ import '../services/firebase_service.dart';
 import '../services/connectivity_service.dart';
 import '../services/local_storage_service.dart';
 import 'driver_qr_attendance_page.dart';
+import '../theme/app_theme.dart';
+import '../widgets/zest.dart';
 
 class DriverStudentsPage extends StatefulWidget {
   final String? busId;
@@ -29,6 +31,7 @@ class DriverStudentsPage extends StatefulWidget {
 }
 
 class _DriverStudentsPageState extends State<DriverStudentsPage> {
+  AppPalette get p => context.palette;
   bool _isLoading = true;
   String _tripType = 'morning'; // 'morning' or 'evening'
   DateTime _selectedDate = DateTime.now();
@@ -268,11 +271,11 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
-      return const Center(child: CircularProgressIndicator(color: Colors.pink));
+      return Center(child: CircularProgressIndicator(color: p.accent));
     }
 
     if (widget.busId == null || widget.busId!.trim().isEmpty) {
-      return const Center(child: Text('No bus assigned.'));
+      return const ZestEmptyState(icon: Icons.directions_bus_rounded, title: 'No bus assigned', message: 'Ask the transport admin to assign your bus.');
     }
 
     int present = 0;
@@ -311,12 +314,8 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
     return Column(
       children: [
         // Top Controls
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            boxShadow: [BoxShadow(color: Colors.grey.withOpacity(0.1), blurRadius: 4, offset: const Offset(0, 2))],
-          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 4, 18, 4),
           child: Column(
             children: [
               // Admin Date Selector
@@ -325,14 +324,14 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
                   margin: const EdgeInsets.only(bottom: 12),
                   padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                   decoration: BoxDecoration(
-                    color: Colors.purple.shade50,
-                    borderRadius: BorderRadius.circular(12),
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(24),
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       IconButton(
-                        icon: Icon(Icons.chevron_left, color: Colors.purple.shade700),
+                        icon: Icon(Icons.chevron_left, color: p.accent),
                         onPressed: () {
                           setState(() => _selectedDate = _selectedDate.subtract(const Duration(days: 1)));
                           _fetchData();
@@ -353,17 +352,17 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
                         },
                         child: Row(
                           children: [
-                            Icon(Icons.calendar_today, size: 16, color: Colors.purple.shade700),
+                            Icon(Icons.calendar_today, size: 16, color: p.accent),
                             const SizedBox(width: 8),
                             Text(
                               "${_selectedDate.day}/${_selectedDate.month}/${_selectedDate.year}",
-                              style: TextStyle(fontWeight: FontWeight.bold, color: Colors.purple.shade800),
+                              style: TextStyle(fontWeight: FontWeight.w600, color: p.textPrimary),
                             ),
                           ],
                         ),
                       ),
                       IconButton(
-                        icon: Icon(Icons.chevron_right, color: Colors.purple.shade700),
+                        icon: Icon(Icons.chevron_right, color: p.accent),
                         onPressed: _selectedDate.day == DateTime.now().day && 
                                    _selectedDate.month == DateTime.now().month && 
                                    _selectedDate.year == DateTime.now().year
@@ -380,89 +379,45 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
               if (!_isOnline)
                 Container(
                   margin: const EdgeInsets.only(bottom: 12),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                   decoration: BoxDecoration(
-                    color: Colors.orange.shade100,
-                    borderRadius: BorderRadius.circular(8),
+                    color: p.warningSoft,
+                    borderRadius: BorderRadius.circular(20),
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(Icons.wifi_off_rounded, size: 16, color: Colors.orange.shade800),
+                      Icon(Icons.wifi_off_rounded, size: 16, color: p.warning),
                       const SizedBox(width: 8),
-                      Text('Offline Mode (Scans will be saved)', style: TextStyle(color: Colors.orange.shade800, fontSize: 12, fontWeight: FontWeight.bold)),
+                      Text('Offline Mode (Scans will be saved)', style: TextStyle(color: p.warning, fontSize: 12, fontWeight: FontWeight.bold)),
                     ],
                   ),
                 ),
 
               // Toggle
-              Container(
-                decoration: BoxDecoration(
-                  color: Colors.grey.shade200,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () => setState(() => _tripType = 'morning'),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          decoration: BoxDecoration(
-                            color: _tripType == 'morning' ? Colors.white : Colors.transparent,
-                            borderRadius: BorderRadius.circular(12),
-                            boxShadow: _tripType == 'morning' ? [const BoxShadow(color: Colors.black12, blurRadius: 4)] : [],
-                          ),
-                          child: Center(
-                            child: Text('Morning Trip', 
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold, 
-                                color: _tripType == 'morning' ? Colors.pink : Colors.grey.shade600
-                              )
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () => setState(() => _tripType = 'evening'),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          decoration: BoxDecoration(
-                            color: _tripType == 'evening' ? Colors.white : Colors.transparent,
-                            borderRadius: BorderRadius.circular(12),
-                            boxShadow: _tripType == 'evening' ? [const BoxShadow(color: Colors.black12, blurRadius: 4)] : [],
-                          ),
-                          child: Center(
-                            child: Text('Evening Trip', 
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold, 
-                                color: _tripType == 'evening' ? Colors.purple : Colors.grey.shade600
-                              )
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+              ZestSegmented<String>(
+                options: const [('morning', 'Morning Trip'), ('evening', 'Evening Trip')],
+                value: _tripType,
+                onChanged: (v) => setState(() => _tripType = v),
               ),
               const SizedBox(height: 12),
               // Stats
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                child: Row(
                 children: [
-                  _buildStatColumn('Total', _busStudents.length.toString(), Colors.blue),
-                  _buildStatColumn('Present', present.toString(), Colors.green),
-                  _buildStatColumn('Absent', absent.toString(), Colors.grey),
+                  _buildStatColumn('Total', _busStudents.length.toString(), p.info),
+                  _buildStatColumn('Present', present.toString(), p.success),
+                  _buildStatColumn('Absent', absent.toString(), p.textTertiary),
                   if (_tripType == 'evening')
-                    _buildStatColumn('Missing', missing.toString(), Colors.red),
+                    _buildStatColumn('Missing', missing.toString(), p.danger),
                   if (_tripType == 'evening' && emergency > 0)
-                    _buildStatColumn('Emergency\nPickup', emergency.toString(), Colors.orange),
+                    _buildStatColumn('Emergency\nPickup', emergency.toString(), p.warning),
                   if (_tripType == 'evening' && unscheduledEvening > 0)
-                    _buildStatColumn('Absent on\nMorning', unscheduledEvening.toString(), Colors.purple),
+                    _buildStatColumn('Absent on\nMorning', unscheduledEvening.toString(), p.accent),
                 ],
+              ),
               ),
             ],
           ),
@@ -471,7 +426,7 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
         // FAB replacement - big scan button
         if (!widget.isAdmin)
           Padding(
-            padding: const EdgeInsets.all(16.0),
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 6),
           child: GestureDetector(
             onTap: () async {
               await Navigator.of(context).push(
@@ -486,24 +441,11 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
               // Refresh when returning
               _fetchData();
             },
-            child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: _tripType == 'morning' 
-                      ? [Colors.pink.shade400, Colors.pink.shade600]
-                      : [Colors.purple.shade400, Colors.purple.shade600],
-                ),
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 8, offset: Offset(0, 4))],
-              ),
-              child: const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.barcode_reader, color: Colors.white, size: 28),
-                  SizedBox(width: 12),
-                  Text('SCAN STUDENT', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold, letterSpacing: 1)),
-                ],
+            child: AbsorbPointer(
+              child: ZestPillButton(
+                label: 'Scan student',
+                icon: Icons.qr_code_scanner_rounded,
+                onPressed: () {},
               ),
             ),
           ),
@@ -512,9 +454,9 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
         // List
         Expanded(
           child: _busStudents.isEmpty
-              ? const Center(child: Text('No students assigned to this bus.'))
+              ? const ZestEmptyState(icon: Icons.people_alt_rounded, title: 'No students yet', message: 'No students assigned to this bus.')
               : ListView.builder(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
                   itemCount: filteredStudentsByStop.keys.length + 1,
                   itemBuilder: (context, index) {
                     if (index == filteredStudentsByStop.keys.length) {
@@ -523,17 +465,17 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Divider(thickness: 2),
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+                          const SizedBox(height: 8),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
                             child: Row(
                               children: [
-                                Icon(Icons.people_outline, size: 20, color: Colors.purple),
-                                SizedBox(width: 8),
+                                Icon(Icons.people_outline, size: 20, color: p.accent),
+                                const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
                                     "Other Bus Student Here",
-                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.black87),
+                                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 17, color: p.textPrimary, letterSpacing: -0.3),
                                   ),
                                 ),
                               ],
@@ -553,21 +495,21 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
                       children: [
                         // Stop Header
                         Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                          padding: const EdgeInsets.fromLTRB(4, 12, 4, 10),
                           child: Row(
                             children: [
-                              const Icon(Icons.location_on, size: 18, color: Colors.pink),
+                              Icon(Icons.location_on_rounded, size: 18, color: p.accent),
                               const SizedBox(width: 6),
                               Expanded(
                                 child: Text(
                                   stopName,
-                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.black87),
+                                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 17, color: p.textPrimary, letterSpacing: -0.3),
                                 ),
                               ),
                               Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                decoration: BoxDecoration(color: Colors.grey.shade200, borderRadius: BorderRadius.circular(10)),
-                                child: Text('${studentsInStop.length}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(12)),
+                                child: Text('${studentsInStop.length}', style: TextStyle(fontWeight: FontWeight.w600, color: p.textSecondary)),
                               )
                             ],
                           ),
@@ -593,17 +535,28 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
           _activeFilter = isActive ? 'Total' : cleanLabel;
         });
       },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        margin: const EdgeInsets.only(right: 8),
+        constraints: const BoxConstraints(minWidth: 76),
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
         decoration: BoxDecoration(
-          color: isActive ? color.withOpacity(0.15) : Colors.transparent,
-          border: Border.all(color: isActive ? color.withOpacity(0.5) : Colors.transparent),
-          borderRadius: BorderRadius.circular(12),
+          color: isActive ? p.accent : p.surface,
+          borderRadius: BorderRadius.circular(22),
         ),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: color)),
-            Text(label, style: TextStyle(fontSize: 11, color: isActive ? color : Colors.grey, fontWeight: FontWeight.w600), textAlign: TextAlign.center),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(width: 8, height: 8, decoration: BoxDecoration(color: isActive ? p.onAccent : color, shape: BoxShape.circle)),
+                const SizedBox(width: 6),
+                Text(cleanLabel, style: TextStyle(fontSize: 12, color: isActive ? p.onAccent : p.textSecondary, fontWeight: FontWeight.w500, letterSpacing: 0)),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(value, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600, color: isActive ? p.onAccent : p.textPrimary, letterSpacing: -0.6, height: 1)),
           ],
         ),
       ),
@@ -632,40 +585,39 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
     }
     
     // Determine card color
-    Color bgColor = Colors.white;
+    Color bgColor = p.surface;
     Color borderColor = Colors.transparent;
     
     if (isScannedNow) {
-      bgColor = Colors.green.shade50;
-      borderColor = Colors.green.shade300;
+      bgColor = p.successSoft;
+      borderColor = p.success;
     } else if (isScannedOnOtherBus) {
-      bgColor = Colors.yellow.shade100;
-      borderColor = Colors.yellow.shade600;
+      bgColor = p.warningSoft;
+      borderColor = p.warning;
     } else if (_tripType == 'evening' && wasScannedMorning) {
       final isPickedUp = (sid != null && _emergencyPickups.contains(sid)) || (alternativeId != null && _emergencyPickups.contains(alternativeId));
       if (isPickedUp) {
-        bgColor = Colors.orange.shade50;
-        borderColor = Colors.orange.shade400;
+        bgColor = p.warningSoft;
+        borderColor = p.warning;
       } else {
-        bgColor = Colors.red.shade50;
-        borderColor = Colors.red.shade400;
+        bgColor = p.dangerSoft;
+        borderColor = p.danger;
       }
     } else if (_tripType == 'evening' && !wasScannedMorning && isScannedNow) {
-      bgColor = Colors.cyan.shade50;
-      borderColor = Colors.cyan.shade400;
+      bgColor = p.infoSoft;
+      borderColor = p.info;
     } else if (_tripType == 'evening' && wasScannedMorning) {
       // Missing in evening!
-      bgColor = Colors.red.shade50;
-      borderColor = Colors.red.shade400;
+      bgColor = p.dangerSoft;
+      borderColor = p.danger;
     }
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
+      margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
         color: bgColor,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: borderColor, width: 1.5),
-        boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 2, offset: Offset(0, 1))],
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: borderColor == Colors.transparent ? Colors.transparent : borderColor.withOpacity(0.55), width: 1.2),
       ),
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -674,27 +626,28 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
           builder: (context, snapshot) {
             final hasPhoto = snapshot.hasData && snapshot.data != null;
             return CircleAvatar(
-              backgroundColor: isScannedNow ? Colors.green.shade100 : isScannedOnOtherBus ? Colors.yellow.shade200 : (_tripType == 'evening' && wasScannedMorning ? Colors.red.shade100 : Colors.grey.shade200),
+              radius: 22,
+              backgroundColor: isScannedNow ? p.success.withOpacity(0.18) : isScannedOnOtherBus ? p.warning.withOpacity(0.18) : (_tripType == 'evening' && wasScannedMorning ? p.danger.withOpacity(0.18) : p.surfaceAlt),
               backgroundImage: hasPhoto ? MemoryImage(Uint8List.fromList(snapshot.data!)) : null,
               child: hasPhoto ? null : Text(
                 name.isNotEmpty ? name[0].toUpperCase() : '?',
                 style: TextStyle(
-                  color: isScannedNow ? Colors.green.shade800 : isScannedOnOtherBus ? Colors.yellow.shade900 : (_tripType == 'evening' && wasScannedMorning ? Colors.red.shade800 : Colors.grey.shade700),
-                  fontWeight: FontWeight.bold
+                  color: isScannedNow ? p.success : isScannedOnOtherBus ? p.warning : (_tripType == 'evening' && wasScannedMorning ? p.danger : p.textSecondary),
+                  fontWeight: FontWeight.w600
                 ),
               ),
             );
           }
         ),
-        title: Text(name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-        subtitle: Text('Reg: $reg • Class: $cls', style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
+        title: Text(name, style: TextStyle(fontWeight: FontWeight.w500, fontSize: 15, color: p.textPrimary, letterSpacing: -0.2)),
+        subtitle: Text('Reg: $reg • Class: $cls', style: TextStyle(fontSize: 12, color: p.textSecondary, letterSpacing: 0)),
         trailing: isScannedNow
-            ? const Icon(Icons.check_circle, color: Colors.green)
+            ? ZestCheckCircle(checked: true, color: p.success)
             : isScannedOnOtherBus
-                ? const Icon(Icons.directions_bus, color: Colors.orange)
+                ? Icon(Icons.directions_bus, color: p.warning)
                 : (_tripType == 'evening' && wasScannedMorning)
-                    ? const Icon(Icons.warning_rounded, color: Colors.red)
-                    : const Icon(Icons.radio_button_unchecked, color: Colors.grey),
+                    ? Icon(Icons.warning_rounded, color: p.danger)
+                    : const ZestCheckCircle(checked: false),
       ),
     );
   }
@@ -708,10 +661,9 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
-        color: Colors.purple.shade50,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.purple.shade300, width: 1.5),
-        boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 2, offset: Offset(0, 1))],
+        color: p.accentSoft,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: p.accent.withOpacity(0.55), width: 1.2),
       ),
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -720,21 +672,21 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
           builder: (context, snapshot) {
             final hasPhoto = snapshot.hasData && snapshot.data != null;
             return CircleAvatar(
-              backgroundColor: Colors.purple.shade100,
+              backgroundColor: p.accentSoft,
               backgroundImage: hasPhoto ? MemoryImage(Uint8List.fromList(snapshot.data!)) : null,
               child: hasPhoto ? null : Text(
                 name.isNotEmpty ? name[0].toUpperCase() : '?',
                 style: TextStyle(
-                  color: Colors.purple.shade800,
+                  color: p.accent,
                   fontWeight: FontWeight.bold
                 ),
               ),
             );
           }
         ),
-        title: Text(name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-        subtitle: Text('Reg: $reg • Class: $cls', style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
-        trailing: const Icon(Icons.check_circle, color: Colors.purple),
+        title: Text(name, style: TextStyle(fontWeight: FontWeight.w500, fontSize: 15, color: p.textPrimary, letterSpacing: -0.2)),
+        subtitle: Text('Reg: $reg • Class: $cls', style: TextStyle(fontSize: 12, color: p.textSecondary, letterSpacing: 0)),
+        trailing: ZestCheckCircle(checked: true, color: p.accent),
       ),
     );
   }

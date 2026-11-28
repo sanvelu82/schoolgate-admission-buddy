@@ -2,13 +2,18 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/auth_service.dart';
 import '../services/firebase_service.dart';
 import '../services/notification_service.dart';
 import 'bus_intro_screen.dart';
+import 'bus_tracking_screen.dart';
 import 'student_detail_screen.dart';
+import '../theme/app_theme.dart';
+import '../widgets/zest.dart';
+import '../widgets/theme_mode_switch.dart';
 
 // ── Data models ────────────────────────────────────────────────────────────────
 
@@ -19,6 +24,9 @@ class _StudentData {
   final String section;
   final String rollNumber;
   final String attendanceStatus; // 'Present' / 'Absent' / 'Unknown'
+  final String? busId;
+  final String? busNumber;
+  final String? stopName;
 
   const _StudentData({
     required this.id,
@@ -27,6 +35,9 @@ class _StudentData {
     required this.section,
     required this.rollNumber,
     required this.attendanceStatus,
+    this.busId,
+    this.busNumber,
+    this.stopName,
   });
 
   Map<String, dynamic> toJson() => {
@@ -36,6 +47,9 @@ class _StudentData {
         'section': section,
         'rollNumber': rollNumber,
         'attendanceStatus': attendanceStatus,
+        'busId': busId,
+        'busNumber': busNumber,
+        'stopName': stopName,
       };
 
   factory _StudentData.fromJson(Map<String, dynamic> j) => _StudentData(
@@ -45,6 +59,9 @@ class _StudentData {
         section: j['section']?.toString() ?? '',
         rollNumber: j['rollNumber']?.toString() ?? '',
         attendanceStatus: j['attendanceStatus']?.toString() ?? 'Unknown',
+        busId: j['busId']?.toString(),
+        busNumber: j['busNumber']?.toString(),
+        stopName: j['stopName']?.toString(),
       );
 }
 
@@ -88,9 +105,18 @@ class ParentHomeScreen extends StatefulWidget {
 }
 
 class _ParentHomeScreenState extends State<ParentHomeScreen> {
+  AppPalette get p => context.palette;
+
+  /// Text that sits on top of the (always light) map tiles.
+  static const Color _mapInk = Color(0xFF1A1D1E);
   int _currentIndex = 0;
   int _selectedStudentIndex = 0;
-  
+  String _searchQuery = '';
+  String? _trackingStudentId;
+  String? _trackingBusNumber;
+  final TextEditingController _searchController = TextEditingController();
+  final GlobalKey _attendanceSectionKey = GlobalKey();
+
   _ParentData? _parentData;
   bool _loadingData = true;
 
@@ -98,17 +124,19 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
   StreamSubscription<QuerySnapshot>? _studentsSub;
   bool _isRealtimeSetup = false;
 
-  static const Color primaryColor = Color(0xFFE91E63);
-  static const Color lightText = Color(0xFF64748B);
+  // Coalesces bursts of snapshot events into a single Firebase refresh.
+  Timer? _refreshDebounce;
+  Future<void>? _activeRefresh;
+  bool _refreshQueued = false;
+  bool _openingTracking = false;
+  bool _loggingOut = false;
 
   late ScrollController _scrollController;
-  late PageController _studentPageController;
 
   @override
   void initState() {
     super.initState();
     _scrollController = ScrollController();
-    _studentPageController = PageController();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadParentData();
       _syncParentNotificationToken();
@@ -126,21 +154,34 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
 
     firebaseService.findParentById(parentId).then((parentDoc) {
       if (parentDoc != null && mounted) {
-        _parentSub = firebaseService.parents.doc(parentDoc.id).snapshots().listen((_) {
-           if (mounted) _refreshParentDataFromFirebase(parentId);
-        });
+        _parentSub = firebaseService.parents.doc(parentDoc.id).snapshots().listen(
+          (_) => _scheduleRefresh(parentId),
+          onError: (e) => debugPrint('ParentHome: parent listener error: $e'),
+        );
       }
+    }).catchError((e) {
+      debugPrint('ParentHome: parent lookup failed: $e');
     });
 
-    _studentsSub = firebaseService.students.where('parentId', isEqualTo: parentId).snapshots().listen((_) {
-        if (mounted) _refreshParentDataFromFirebase(parentId);
+    _studentsSub = firebaseService.students.where('parentId', isEqualTo: parentId).snapshots().listen(
+      (_) => _scheduleRefresh(parentId),
+      onError: (e) => debugPrint('ParentHome: students listener error: $e'),
+    );
+  }
+
+  void _scheduleRefresh(String parentId) {
+    if (!mounted) return;
+    _refreshDebounce?.cancel();
+    _refreshDebounce = Timer(const Duration(milliseconds: 400), () {
+      if (mounted) _refreshParentDataFromFirebase(parentId);
     });
   }
 
   @override
   void dispose() {
     _scrollController.dispose();
-    _studentPageController.dispose();
+    _searchController.dispose();
+    _refreshDebounce?.cancel();
     _parentSub?.cancel();
     _studentsSub?.cancel();
     super.dispose();
@@ -150,10 +191,17 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
     if (!mounted) return;
     final parentId = context.read<AuthService>().currentUser?.id;
     if (parentId == null) return;
-    await context.read<NotificationService>().syncParentToken(
-          parentId: parentId,
-          firebaseService: context.read<FirebaseService>(),
-        );
+    final notificationService = context.read<NotificationService>();
+    final firebaseService = context.read<FirebaseService>();
+    try {
+      await notificationService.syncParentToken(
+        parentId: parentId,
+        firebaseService: firebaseService,
+      );
+    } catch (e) {
+      // Offline / FCM unavailable — must not surface as an uncaught error.
+      debugPrint('ParentHome: token sync failed: $e');
+    }
   }
 
   // ── Data loading ────────────────────────────────────────────────────────────
@@ -183,15 +231,33 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
     _refreshParentDataFromFirebase(parentId);
   }
 
-  Future<void> _refreshParentDataFromFirebase(String parentId) async {
+  /// Runs at most one Firebase refresh at a time; calls made while one is in
+  /// flight are folded into a single follow-up refresh.
+  Future<void> _refreshParentDataFromFirebase(String parentId) {
+    final active = _activeRefresh;
+    if (active != null) {
+      _refreshQueued = true;
+      return active;
+    }
+    final run = _fetchParentDataFromFirebase(parentId).whenComplete(() {
+      _activeRefresh = null;
+      if (_refreshQueued && mounted) {
+        _refreshQueued = false;
+        _refreshParentDataFromFirebase(parentId);
+      }
+    });
+    _activeRefresh = run;
+    return run;
+  }
+
+  Future<void> _fetchParentDataFromFirebase(String parentId) async {
+    if (!mounted) return;
     try {
       final firebaseService = context.read<FirebaseService>();
 
       final results = await Future.wait([
         firebaseService.findParentById(parentId),
-        firebaseService.students
-            .where('parentId', isEqualTo: parentId)
-            .get(),
+        firebaseService.students.where('parentId', isEqualTo: parentId).get(),
       ]);
 
       final parentDoc = results[0];
@@ -201,7 +267,9 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
       final name = _firstStr(parentRaw, ['name', 'displayName', 'parentName']) ?? parentId;
       final phone = _firstStr(parentRaw, ['phone', 'mobile', 'phoneNumber']) ?? '';
       final coins = (parentRaw['coinBalance'] ?? parentRaw['coins'] ?? parentRaw['balance'] ?? 0);
-      final coinBalance = (coins as num).toInt();
+      // Coins may be stored as a number or a string; never let a bad value
+      // abort the whole refresh.
+      final coinBalance = coins is num ? coins.toInt() : (num.tryParse(coins.toString())?.toInt() ?? 0);
 
       final studentsQuery = studentsSnap as dynamic;
       final studentDocs = (studentsQuery?.docs ?? []) as List<dynamic>;
@@ -216,17 +284,35 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
           section: _firstStr(d, ['section']) ?? '',
           rollNumber: _firstStr(d, ['registrationNumber', 'regNo', 'rollNumber', 'roll', 'admissionNumber']) ?? '',
           attendanceStatus: _firstStr(d, ['attendanceStatus', 'attendance', 'todayStatus']) ?? 'Unknown',
+          busId: _firstStr(d, ['busId', 'assignedBusId', 'bus_id', 'busNumber']),
+          busNumber: _firstStr(d, ['busNumber', 'assignedBusNumber', 'bus_number']),
+          stopName: _firstStr(d, ['pickupLocation', 'stopName', 'busStop', 'assignedStop', 'location']),
         );
       }
 
-      final ids = parentRaw['studentIds'] ?? parentRaw['childrenIds'] ?? parentRaw['students'];
-      if (ids is List && ids.isNotEmpty) {
-        for (final sid in ids) {
-          final strId = sid.toString();
-          if (strId.isNotEmpty && !uniqueStudents.containsKey(strId)) {
+      // Parent records have existed in several shapes: `studentIds` is usually
+      // a list of document IDs, while older `students` fields can contain
+      // student maps. Never stringify a map into an ID ("{id: ...}").
+      final ids = <String>{
+        ..._studentIds(parentRaw['studentIds']),
+        ..._studentIds(parentRaw['childrenIds']),
+        ..._studentIds(parentRaw['students']),
+        ..._studentIds(parentRaw['studentId']),
+        ..._studentIds(parentRaw['assignedStudentId']),
+      };
+      final missingIds = ids.where((id) => id.isNotEmpty && !uniqueStudents.containsKey(id)).toList();
+      if (missingIds.isNotEmpty) {
+        // Fetch linked students in parallel instead of one-by-one.
+        final linkedDocs = await Future.wait(missingIds.map((strId) async {
+          try {
+            return await firebaseService.students.doc(strId).get();
+          } catch (_) {
+            return null;
+          }
+        }));
+        for (final sdoc in linkedDocs) {
             try {
-              final sdoc = await firebaseService.students.doc(strId).get();
-              if (sdoc.exists) {
+              if (sdoc != null && sdoc.exists) {
                 final d = sdoc.data() as Map<String, dynamic>? ?? {};
                 uniqueStudents[sdoc.id] = _StudentData(
                   id: sdoc.id,
@@ -235,10 +321,12 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
                   section: _firstStr(d, ['section']) ?? '',
                   rollNumber: _firstStr(d, ['registrationNumber', 'regNo', 'rollNumber', 'roll', 'admissionNumber']) ?? '',
                   attendanceStatus: _firstStr(d, ['attendanceStatus', 'attendance', 'todayStatus']) ?? 'Unknown',
+                  busId: _firstStr(d, ['busId', 'assignedBusId', 'bus_id', 'busNumber']),
+                  busNumber: _firstStr(d, ['busNumber', 'assignedBusNumber', 'bus_number']),
+                  stopName: _firstStr(d, ['pickupLocation', 'stopName', 'busStop', 'assignedStop', 'location']),
                 );
               }
             } catch (_) {}
-          }
         }
       }
 
@@ -276,455 +364,742 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
     return null;
   }
 
+  Set<String> _studentIds(Object? value) {
+    final ids = <String>{};
+    void add(Object? item) {
+      if (item is String || item is num) {
+        final id = item.toString().trim();
+        if (id.isNotEmpty) ids.add(id);
+      } else if (item is Map) {
+        // Embedded student references may use either Firestore docId or id.
+        final id = item['id'] ?? item['studentId'] ?? item['studentDocId'];
+        if (id is String || id is num) {
+          final normalized = id.toString().trim();
+          if (normalized.isNotEmpty) ids.add(normalized);
+        }
+      }
+    }
+
+    if (value is Iterable) {
+      for (final item in value) {
+        add(item);
+      }
+    } else {
+      add(value);
+    }
+    return ids;
+  }
+
+  Future<void> _handleTrackNavigation() async {
+    if (_openingTracking) return; // ignore double taps
+    _openingTracking = true;
+    try {
+      await _openTracking();
+    } finally {
+      _openingTracking = false;
+    }
+  }
+
+  Future<void> _openTracking() async {
+    HapticFeedback.lightImpact();
+    bool isEnabled = true;
+    try {
+      final doc = await FirebaseFirestore.instance.collection('app_settings').doc('global').get();
+      isEnabled = doc.data()?['parentTrackingEnabled'] != false;
+    } catch (e) {
+      // Offline: keep the same default as a missing setting (enabled).
+      debugPrint('ParentHome: tracking setting fetch failed: $e');
+    }
+    if (!isEnabled) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Tracking is currently disabled by the Transport Admin.')),
+        );
+      }
+      return;
+    }
+
+    final students = _parentData?.students ?? [];
+    final targetStudentId = (students.isNotEmpty && _selectedStudentIndex < students.length)
+        ? students[_selectedStudentIndex].id
+        : null;
+
+    if (mounted) {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => BusIntroScreen(targetStudentId: targetStudentId),
+        ),
+      );
+    }
+  }
+
+  void _showNotificationsDialog() {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          children: [
+            Icon(Icons.notifications_active_rounded, color: p.accent),
+            const SizedBox(width: 10),
+            const Text('Notifications', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: p.surfaceAlt,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: p.border),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.directions_bus_rounded, color: p.textPrimary, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Bus tracking active. Live GPS updates are broadcasting for your route.',
+                      style: TextStyle(fontSize: 13, color: p.textPrimary),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text('Close', style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+  }
+
   // ── Build ────────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
     final parentName = _parentData?.name ?? 'Parent';
     final parentPhone = _parentData?.phone ?? '';
-    
-    final List<Widget> pages = [
-      _buildHomeContent(),
-      _buildProfileTab(parentName, parentPhone),
-    ];
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFF5F5F5),
-      body: SafeArea(
-        top: _currentIndex == 0,
-        child: pages[_currentIndex],
-      ),
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _currentIndex,
-        onTap: (index) => setState(() => _currentIndex = index),
-        type: BottomNavigationBarType.fixed,
-        selectedItemColor: Colors.pink,
-        unselectedItemColor: Colors.grey,
-        items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.home), label: 'Home'),
-          BottomNavigationBarItem(icon: Icon(Icons.person), label: 'Profile'),
-        ],
+    return PopScope(
+      // Android back on Profile returns to Home instead of closing the app.
+      canPop: _currentIndex == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _currentIndex != 0) {
+          setState(() => _currentIndex = 0);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: p.background,
+        body: _currentIndex == 3
+            ? _buildProfileTab(parentName, parentPhone)
+            : _buildHomeContent(parentName),
+        bottomNavigationBar: _buildBottomNav(),
       ),
     );
   }
 
-  Widget _buildHomeContent() {
-    final parentName = _parentData?.name ?? 'Parent';
-    
+  Widget _buildHomeContent(String parentName) {
+    final students = _parentData?.students ?? [];
+    // If the student list shrinks, fall back to the first child.
+    final selectedIndex = _selectedStudentIndex < students.length ? _selectedStudentIndex : 0;
+    final activeStudent = students.isNotEmpty ? students[selectedIndex] : null;
+
+    final filteredStudents = _searchQuery.isEmpty
+        ? students
+        : students.where((s) {
+            final q = _searchQuery;
+            return s.name.toLowerCase().contains(q) ||
+                s.className.toLowerCase().contains(q) ||
+                s.rollNumber.toLowerCase().contains(q) ||
+                (s.stopName?.toLowerCase().contains(q) ?? false) ||
+                (s.busNumber?.toLowerCase().contains(q) ?? false) ||
+                (s.busId?.toLowerCase().contains(q) ?? false);
+          }).toList();
+
     return Column(
       children: [
-        // Premium Header
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 20.0),
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              colors: [Color(0xFFE91E63), Color(0xFF9C27B0)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            borderRadius: BorderRadius.only(
-              bottomLeft: Radius.circular(32),
-              bottomRight: Radius.circular(32),
-            ),
-          ),
+        ZestHeader(
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(4),
-                          decoration: const BoxDecoration(
-                            color: Colors.white,
-                            shape: BoxShape.circle,
-                          ),
-                          child: Image.asset('assets/logo.png', width: 42, height: 42),
-                        ),
-                        const SizedBox(width: 12),
-                        const Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('SVV HI - TECH', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w900, letterSpacing: 0.3)),
-                              Text('SRI VINAYAGA VIDYALAYA', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700), overflow: TextOverflow.ellipsis),
-                              Text('PARENT PORTAL', style: TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.w600, letterSpacing: 1.2)),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
+              Builder(builder: (_) => _buildTopBar(parentName)),
+              const SizedBox(height: 16),
+              Builder(builder: (headerContext) => _buildSearchBar(headerContext.palette)),
+            ],
+          ),
+        ),
+        Expanded(
+          child: RefreshIndicator(
+      color: p.accent,
+      backgroundColor: p.surface,
+      onRefresh: () async {
+        final parentId = context.read<AuthService>().currentUser?.id;
+        if (parentId != null) await _refreshParentDataFromFirebase(parentId);
+      },
+      child: ListView(
+        controller: _scrollController,
+        padding: const EdgeInsets.fromLTRB(18, 2, 18, 24),
+        // AlwaysScrollable so pull-to-refresh works even when content is short.
+        physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        children: [
+          // ── 3. CURRENT TRACKING CARD ────────────────────────────────────────
+          if (students.length > 1) ...[
+            _buildStudentSelector(students, selectedIndex),
+            const SizedBox(height: 12),
+          ],
+          _buildCurrentTrackingCard(activeStudent),
+          const SizedBox(height: 24),
+
+          // ── 4. STUDENT ATTENDANCE SECTION ──────────────────────────────────
+          Row(
+            key: _attendanceSectionKey,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Text(
+                'Student Attendance',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: p.textPrimary,
+                  letterSpacing: -0.3,
+                ),
+              ),
+              if (students.length > 1)
+                Text(
+                  '${students.length} Students',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: p.textSecondary,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 14),
+
+          // List of Student Attendance Cards
+          if (_loadingData && _parentData == null)
+            Container(
+              height: 120,
+              decoration: BoxDecoration(
+                color: p.surface,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Center(child: CircularProgressIndicator(strokeWidth: 2.5, color: p.accent)),
+            )
+          else if (filteredStudents.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(28),
+              decoration: BoxDecoration(
+                color: p.surface,
+                borderRadius: BorderRadius.circular(20),
+                boxShadow: [
+                  BoxShadow(
+                    color: p.shadow,
+                    blurRadius: 16,
+                    offset: const Offset(0, 4),
                   ),
                 ],
               ),
-              const SizedBox(height: 24),
-              Text('Welcome back, $parentName!', style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w500)),
-            ],
-          ),
-        ),
-        
-        Expanded(
-          child: ListView(
-            controller: _scrollController,
-            padding: const EdgeInsets.only(top: 20, bottom: 100),
-            physics: const BouncingScrollPhysics(),
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Your Children', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.black87)),
-                    const SizedBox(height: 20),
-                    _buildStudentCards(),
-                  ],
+              child: Center(
+                child: Text(
+                  _searchQuery.isNotEmpty ? 'No student matching "$_searchQuery"' : 'No students registered to this account.',
+                  style: TextStyle(color: p.textSecondary, fontSize: 14, fontWeight: FontWeight.w500),
                 ),
               ),
-              const SizedBox(height: 35),
-              // ── ACTION GRID ─────────────────────────────────────────────────────
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Quick Actions',
-                        style: TextStyle(
-                            fontSize: 22, fontWeight: FontWeight.bold, color: Colors.black87)),
-                    const SizedBox(height: 15),
-                    GridView.count(
-                      crossAxisCount: 2,
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      crossAxisSpacing: 16,
-                      mainAxisSpacing: 16,
-                      children: [
-                        _buildActionCard(
-                          label: 'Bus Tracking',
-                          icon: Icons.directions_bus_filled_rounded,
-                          color: Colors.blue,
-                          onTap: () async {
-
-                            final doc = await FirebaseFirestore.instance.collection('app_settings').doc('global').get();
-                            final isEnabled = doc.data()?['parentTrackingEnabled'] ?? true;
-                            if (!isEnabled) {
-                              if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('Tracking is currently disabled by the Transport Admin.')),
-                                );
-                              }
-                              return;
-                            }
-
-                            final targetStudentId = (_parentData?.students.isNotEmpty == true && _selectedStudentIndex < _parentData!.students.length) 
-                               ? _parentData!.students[_selectedStudentIndex].id 
-                               : null;
-                            Navigator.push(context,
-                                MaterialPageRoute(builder: (_) => BusIntroScreen(targetStudentId: targetStudentId)));
-                          },
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 30),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildStudentCards() {
-    if (_loadingData && _parentData == null) {
-      return Container(
-        height: 100,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFFE0E0E0)),
-        ),
-        child: const Center(child: CircularProgressIndicator(strokeWidth: 2)),
-      );
-    }
-
-    final students = _parentData?.students ?? [];
-
-    if (students.isEmpty) {
-      return Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFFE0E0E0)),
-        ),
-        child: const Center(
-          child: Text('No students linked to this account.',
-              style: TextStyle(color: lightText)),
-        ),
-      );
-    }
-
-    return Column(
-      children: [
-        SizedBox(
-          height: 140,
-          child: PageView.builder(
-            controller: _studentPageController,
-            itemCount: students.length,
-            onPageChanged: (i) => setState(() => _selectedStudentIndex = i),
-            itemBuilder: (_, i) => GestureDetector(
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => StudentDetailScreen(
-                      studentId: students[i].id,
-                      studentName: students[i].name,
-                      className: students[i].className,
-                      section: students[i].section,
-                      rollNumber: students[i].rollNumber,
-                      attendanceStatus: students[i].attendanceStatus,
-                    ),
-                  ),
-                );
-              },
-              child: _buildStudentCard(students[i]),
-            ),
-          ),
-        ),
-        if (students.length > 1) ...[
-          const SizedBox(height: 10),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: List.generate(
-              students.length,
-              (i) => AnimatedContainer(
-                duration: const Duration(milliseconds: 250),
-                margin: const EdgeInsets.symmetric(horizontal: 3),
-                width: i == _selectedStudentIndex ? 18 : 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  color: i == _selectedStudentIndex
-                      ? primaryColor
-                      : Colors.grey.shade300,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-
-  Widget _buildStudentCard(_StudentData student) {
-    final attendanceColor = student.attendanceStatus.toLowerCase() == 'present'
-        ? Colors.green
-        : student.attendanceStatus.toLowerCase() == 'absent'
-            ? Colors.red
-            : Colors.orange;
-
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.grey.withOpacity(0.1),
-            spreadRadius: 2,
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
+            )
+          else
+            ...filteredStudents.map(_buildStudentAttendanceCard),
         ],
       ),
-      padding: const EdgeInsets.all(20),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ── Child selector (only shown for parents with 2+ students) ──────────────
+
+  Widget _buildStudentSelector(List<_StudentData> students, int selectedIndex) {
+    return SizedBox(
+      height: 38,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        itemCount: students.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        itemBuilder: (context, i) {
+          final selected = i == selectedIndex;
+          final firstName = students[i].name.trim().split(RegExp(r'\s+')).first;
+          return GestureDetector(
+            onTap: () {
+              if (selected) return;
+              HapticFeedback.selectionClick();
+              setState(() => _selectedStudentIndex = i);
+            },
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: selected ? p.accent : p.surface,
+                borderRadius: BorderRadius.circular(19),
+                boxShadow: [
+                  BoxShadow(
+                    color: p.shadow,
+                    blurRadius: 8,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
+              ),
+              child: Text(
+                firstName.isEmpty ? 'Student' : firstName,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? p.onAccent : p.textPrimary,
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  // ── 1. Top Bar Component ─────────────────────────────────────────────────────
+
+  Widget _buildTopBar(String parentName) {
+    return ZestGreetingHeader(
+      name: parentName,
+      subtitle: 'Sri Vinayaga Vidyalaya',
+      actions: [
+        ZestCircleButton(icon: Icons.notifications_none_rounded, dot: true, onTap: _showNotificationsDialog),
+      ],
+    );
+  }
+
+  // ── 2. Search Bar Component ──────────────────────────────────────────────────
+
+  Widget _buildSearchBar(AppPalette hp) {
+    return Container(
+      height: 50,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      decoration: BoxDecoration(color: hp.surface, borderRadius: BorderRadius.circular(18)),
       child: Row(
         children: [
-          Container(
-            width: 60,
-            height: 60,
-            decoration: BoxDecoration(
-              color: Colors.pink.withOpacity(0.1),
-              shape: BoxShape.circle,
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              student.name.isNotEmpty ? student.name[0].toUpperCase() : 'S',
-              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.pink),
-            ),
-          ),
-          const SizedBox(width: 20),
+          Icon(Icons.search_rounded, color: hp.textSecondary, size: 22),
+          const SizedBox(width: 10),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(student.name,
-                    style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.black87),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis),
-                const SizedBox(height: 4),
-                Text(
-                  [
-                    if (student.className.isNotEmpty) 'Class ${student.className}',
-                    if (student.rollNumber.isNotEmpty) 'Reg No ${student.rollNumber}',
-                  ].join(' • '),
-                  style: const TextStyle(
-                      fontSize: 13, color: Colors.grey),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: attendanceColor.withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            student.attendanceStatus.toLowerCase() == 'present'
-                                ? Icons.check_circle
-                                : Icons.info,
-                            size: 14,
-                            color: attendanceColor,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            student.attendanceStatus.toUpperCase(),
-                            style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                                color: attendanceColor),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+            child: TextField(
+              controller: _searchController,
+              onChanged: (val) => setState(() => _searchQuery = val.trim().toLowerCase()),
+              style: TextStyle(fontSize: 14, color: hp.textPrimary, fontWeight: FontWeight.w500),
+              cursorColor: hp.accent,
+              decoration: InputDecoration(
+                hintText: 'Search student or bus...',
+                hintStyle: TextStyle(color: hp.textTertiary, fontSize: 14),
+                border: InputBorder.none,
+                isDense: true,
+              ),
             ),
           ),
-          const Icon(Icons.chevron_right, color: Colors.grey),
+          if (_searchQuery.isNotEmpty)
+            GestureDetector(
+              onTap: () {
+                _searchController.clear();
+                setState(() => _searchQuery = '');
+              },
+              child: Icon(Icons.close_rounded, size: 18, color: hp.textTertiary),
+            ),
         ],
       ),
     );
   }
 
-  Widget _buildActionCard({required String label, required IconData icon, required Color color, required VoidCallback onTap}) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.grey.withOpacity(0.1),
-              spreadRadius: 2,
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: color.withOpacity(0.1),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(icon, size: 40, color: color),
-            ),
-            const SizedBox(height: 16),
-            Text(label, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-          ],
-        ),
-      ),
-    );
-  }
+  // ── 3. Active Bus Route Card Component ───────────────────────────────────────
 
-  Widget _buildProfileTab(String name, String phone) {
-    return SingleChildScrollView(
+  Widget _buildCurrentTrackingCard(_StudentData? student) {
+    final busLabel = _trackingStudentId == student?.id && _trackingBusNumber != null
+        ? _trackingBusNumber
+        : (student?.busNumber?.isNotEmpty == true ? student!.busNumber : student?.busId) ?? 'Loading';
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(28)),
       child: Column(
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 40.0),
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                colors: [Color(0xFFE91E63), Color(0xFF9C27B0)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
+          SizedBox(
+            height: 196,
+            width: double.infinity,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(22),
+              child: student == null
+                  ? const Center(child: Text('Select a student to view bus tracking'))
+                  : BusTrackingScreen(
+                      key: ValueKey('home-tracking-${student.id}'),
+                      targetStudentId: student.id,
+                      compactMapOnly: true,
+                      onBusNumberResolved: (number) {
+                        if (!mounted) return;
+                        setState(() {
+                          _trackingStudentId = student.id;
+                          _trackingBusNumber = number;
+                        });
+                      },
+                    ),
             ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 12, 6, 6),
             child: Row(
               children: [
-                CircleAvatar(
-                  radius: 35,
-                  backgroundColor: Colors.white,
-                  child: Text(
-                    name.isNotEmpty ? name[0].toUpperCase() : 'P',
-                    style: const TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: Colors.pink),
-                  ),
-                ),
-                const SizedBox(width: 20),
+                ZestRingIcon(icon: Icons.directions_bus_rounded, color: p.accent, size: 48),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(name, style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
-                      if (phone.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(phone, style: const TextStyle(color: Colors.white70, fontSize: 16)),
-                      ]
+                      Text('Bus No. $busLabel',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: p.textPrimary, letterSpacing: -0.2)),
+                      const SizedBox(height: 2),
+                      Text('Live bus location', style: TextStyle(fontSize: 13, color: p.textSecondary)),
                     ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                ZestPillButton(label: 'Track', icon: Icons.near_me_rounded, height: 48, expand: false, onPressed: _handleTrackNavigation),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── 4. Student Attendance Cards Component ───────────────────────────────────
+
+  Widget _buildStudentAttendanceCard(_StudentData student) {
+    final isPresent = student.attendanceStatus.toLowerCase() == 'present';
+    final isAbsent = student.attendanceStatus.toLowerCase() == 'absent';
+    final showAttendanceStatus = isPresent || isAbsent;
+    final stopName = student.stopName?.trim();
+    final classDetails = [
+      if (student.className.trim().isNotEmpty) 'Class ${student.className.trim()}',
+      if (student.section.trim().isNotEmpty) 'Section ${student.section.trim()}',
+    ].join(' • ');
+
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => StudentDetailScreen(
+              studentId: student.id,
+              studentName: student.name,
+              className: student.className,
+              section: student.section,
+              rollNumber: student.rollNumber,
+              attendanceStatus: student.attendanceStatus,
+            ),
+          ),
+        );
+      },
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 14),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(24)),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 64,
+                  height: 64,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(color: p.accentSoft, borderRadius: BorderRadius.circular(20)),
+                  child: Text(
+                    student.name.isNotEmpty ? student.name[0].toUpperCase() : 'S',
+                    style: TextStyle(fontSize: 26, fontWeight: FontWeight.w600, color: p.accent),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        student.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: p.textPrimary, letterSpacing: -0.2),
+                      ),
+                      if (classDetails.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(classDetails, style: TextStyle(fontSize: 13, color: p.textSecondary)),
+                      ],
+                      if (student.rollNumber.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text('Roll No: ${student.rollNumber}', style: TextStyle(fontSize: 12, color: p.textTertiary)),
+                      ],
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right_rounded, color: p.textTertiary),
+              ],
+            ),
+            if (showAttendanceStatus || (stopName != null && stopName.isNotEmpty)) ...[
+              const SizedBox(height: 12),
+              const ZestDashedDivider(),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  if (stopName != null && stopName.isNotEmpty) ...[
+                    Icon(Icons.location_on_rounded, size: 16, color: p.accent),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(stopName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: p.textSecondary)),
+                    ),
+                  ] else
+                    const Spacer(),
+                  // Show a badge only when attendance has been recorded.
+                  if (showAttendanceStatus)
+                    ZestChip(
+                      label: isPresent ? 'Present today' : 'Absent',
+                      icon: isPresent ? Icons.check_circle_rounded : Icons.cancel_rounded,
+                      color: isPresent ? p.success : p.danger,
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── 5. Bottom Navigation Bar ─────────────────────────────────────────────────
+
+  Widget _buildBottomNav() {
+    return ZestBottomBar(
+      currentIndex: _currentIndex,
+      onTap: _onNavTap,
+      items: const [
+        ZestNavItem(icon: Icons.home_outlined, activeIcon: Icons.home_rounded, label: 'Home'),
+        ZestNavItem(icon: Icons.place_outlined, activeIcon: Icons.place_rounded, label: 'Track'),
+        ZestNavItem(icon: Icons.fact_check_outlined, activeIcon: Icons.fact_check_rounded, label: 'Attendance'),
+        ZestNavItem(icon: Icons.person_outline_rounded, activeIcon: Icons.person_rounded, label: 'Profile'),
+      ],
+    );
+  }
+
+  void _onNavTap(int index) {
+    if (index == 1) {
+      _handleTrackNavigation();
+      return;
+    }
+    if (index == 0) {
+      setState(() => _currentIndex = 0);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scrollController.hasClients) {
+          _scrollController.animateTo(
+            0,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+          );
+        }
+      });
+      return;
+    }
+    if (index == 2) {
+      setState(() => _currentIndex = 2);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final sectionContext = _attendanceSectionKey.currentContext;
+        if (sectionContext != null && mounted) {
+          Scrollable.ensureVisible(
+            sectionContext,
+            alignment: 0.05,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+          );
+        }
+      });
+      return;
+    }
+    setState(() => _currentIndex = index);
+  }
+
+  // ── 6. Profile & Logout Tab ──────────────────────────────────────────────────
+
+  Widget _buildProfileTab(String name, String phone) {
+    return ZestProfileView(
+      name: name,
+      role: 'Parent / Guardian',
+      rows: [
+        if (phone.isNotEmpty) (Icons.phone_rounded, 'Phone', phone),
+        (Icons.school_rounded, 'Institution', 'Sri Vinayaga Vidyalaya'),
+        (Icons.monetization_on_rounded, 'Coin Balance', '${_parentData?.coinBalance ?? 0} Coins'),
+      ],
+      appearance: const ThemeModeSwitch(),
+      onLogout: _loggingOut ? null : _confirmAndLogout,
+    );
+  }
+
+  Future<void> _confirmAndLogout() async {
+    HapticFeedback.lightImpact();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('Log out?', style: TextStyle(fontWeight: FontWeight.bold)),
+        content: const Text('You will stop receiving bus notifications on this device until you sign in again.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text('Cancel', style: TextStyle(color: p.textPrimary)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text('Log Out', style: TextStyle(color: p.danger, fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _loggingOut = true);
+    final authService = context.read<AuthService>();
+    final notificationService = context.read<NotificationService>();
+    final firebaseService = context.read<FirebaseService>();
+    final parentId = authService.currentUser?.id;
+    if (parentId != null) {
+      try {
+        await notificationService
+            .clearParentToken(parentId: parentId, firebaseService: firebaseService)
+            .timeout(const Duration(seconds: 6));
+      } catch (e) {
+        // Offline / timeout must not block logout.
+        debugPrint('ParentHome: clearing token failed: $e');
+      }
+    }
+    await authService.logout();
+    if (mounted) setState(() => _loggingOut = false);
+  }
+}
+
+// ── Slide to Track Button ──────────────────────────────────────────────────────
+
+class _SlideToTrackButton extends StatefulWidget {
+  final VoidCallback onTrack;
+
+  const _SlideToTrackButton({Key? key, required this.onTrack}) : super(key: key);
+
+  @override
+  State<_SlideToTrackButton> createState() => _SlideToTrackButtonState();
+}
+
+class _SlideToTrackButtonState extends State<_SlideToTrackButton> {
+  AppPalette get p => context.palette;
+  double _dragPosition = 0.0;
+  static const double _trackHeight = 44.0;
+  static const double _thumbSize = 36.0;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxDrag = constraints.maxWidth - _thumbSize - 8.0;
+
+        return GestureDetector(
+          onTap: () {
+            HapticFeedback.mediumImpact();
+            widget.onTrack();
+          },
+          child: Container(
+            height: _trackHeight,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            decoration: BoxDecoration(
+              color: p.textPrimary.withOpacity(0.92),
+              borderRadius: BorderRadius.circular(_trackHeight / 2),
+            ),
+            child: Stack(
+              alignment: Alignment.centerLeft,
+              children: [
+                Center(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text(
+                        'Slide to track bus',
+                        style: TextStyle(
+                          color: Colors.white70,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.2,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(Icons.chevron_right, size: 16, color: Colors.white.withOpacity(0.4)),
+                      Icon(Icons.chevron_right, size: 16, color: Colors.white.withOpacity(0.7)),
+                    ],
+                  ),
+                ),
+                Positioned(
+                  left: 4 + _dragPosition,
+                  child: GestureDetector(
+                    onHorizontalDragUpdate: (details) {
+                      setState(() {
+                        _dragPosition = (_dragPosition + details.delta.dx).clamp(0.0, maxDrag);
+                      });
+                    },
+                    onHorizontalDragEnd: (details) {
+                      if (_dragPosition >= maxDrag * 0.65) {
+                        HapticFeedback.mediumImpact();
+                        widget.onTrack();
+                      }
+                      setState(() {
+                        _dragPosition = 0.0;
+                      });
+                    },
+                    child: Container(
+                      width: _thumbSize,
+                      height: _thumbSize,
+                      decoration: BoxDecoration(
+                        color: p.accent,
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color: p.shadow,
+                            blurRadius: 4,
+                            offset: const Offset(0, 1),
+                          ),
+                        ],
+                      ),
+                      child: Icon(
+                        Icons.directions_bus_filled_rounded,
+                        color: p.textPrimary,
+                        size: 19,
+                      ),
+                    ),
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 20),
-          Padding(
-            padding: const EdgeInsets.all(20.0),
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.red.shade50,
-                foregroundColor: Colors.red,
-                elevation: 0,
-                minimumSize: const Size(double.infinity, 56),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              ),
-              icon: const Icon(Icons.logout),
-              label: const Text('Log Out', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-              onPressed: () async {
-                final parentId = context.read<AuthService>().currentUser?.id;
-                if (parentId != null) {
-                  // Clear FCM token from Firestore so push notifications
-                  // stop immediately after logout — not just when token refreshes.
-                  await context.read<NotificationService>().clearParentToken(
-                    parentId: parentId,
-                    firebaseService: context.read<FirebaseService>(),
-                  );
-                }
-                await context.read<AuthService>().logout();
-              },
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

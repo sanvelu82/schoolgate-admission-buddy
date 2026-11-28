@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../services/auth_service.dart';
 import '../../services/firebase_service.dart';
+import '../../theme/app_theme.dart';
 
 class StudentMarkState {
   final DocumentSnapshot studentDoc;
@@ -26,6 +27,7 @@ class ExamMarksTab extends StatefulWidget {
 }
 
 class _ExamMarksTabState extends State<ExamMarksTab> {
+  AppPalette get p => context.palette;
   final FirebaseService _firebaseService = FirebaseService();
 
   String? _assignedClass;
@@ -261,16 +263,16 @@ class _ExamMarksTabState extends State<ExamMarksTab> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Text('Exam Marks', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+            const Text('Exam Marks', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(
-                color: Colors.pink.shade50,
+                color: p.accentSoft,
                 borderRadius: BorderRadius.circular(20),
               ),
               child: Text(
                 '$_assignedClass - $_assignedSection',
-                style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.pink),
+                style: TextStyle(fontWeight: FontWeight.w600, color: p.accent),
               ),
             )
           ],
@@ -285,26 +287,26 @@ class _ExamMarksTabState extends State<ExamMarksTab> {
             icon: const Icon(Icons.add_circle_outline),
             label: Text(
               _isCurrentWeekUploaded ? 'Already Uploaded for this week' : 'Upload This Week ($_currentWeekTitle)',
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
             ),
             style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.pink,
-              foregroundColor: Colors.white,
-              disabledBackgroundColor: Colors.grey.shade300,
-              disabledForegroundColor: Colors.grey.shade600,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              backgroundColor: p.accent,
+              foregroundColor: p.onAccent,
+              disabledBackgroundColor: p.border,
+              disabledForegroundColor: p.textSecondary,
+              shape: const StadiumBorder(),
             ),
           ),
         ),
 
         const SizedBox(height: 32),
-        const Text('Previous Weeks', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.blueGrey)),
+        Text('Previous Weeks', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: p.textTertiary)),
         const SizedBox(height: 12),
         
         if (_historyTitles.isEmpty)
-          const Padding(
-            padding: EdgeInsets.all(24.0),
-            child: Center(child: Text('No exam marks history found.', style: TextStyle(color: Colors.grey))),
+          Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: Center(child: Text('No exam marks history found.', style: TextStyle(color: p.textTertiary))),
           )
         else
           ListView.builder(
@@ -315,15 +317,15 @@ class _ExamMarksTabState extends State<ExamMarksTab> {
               final title = _historyTitles[index];
               return Card(
                 margin: const EdgeInsets.only(bottom: 12),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                elevation: 1,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+                elevation: 0,
                 child: ListTile(
                   contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                  leading: const CircleAvatar(
-                    backgroundColor: Colors.blue,
-                    child: Icon(Icons.assignment_turned_in, color: Colors.white),
+                  leading: CircleAvatar(
+                    backgroundColor: p.info,
+                    child: const Icon(Icons.assignment_turned_in, color: Colors.white),
                   ),
-                  title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                  title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => _startForm(title),
                 ),
@@ -351,16 +353,16 @@ class _ExamMarksTabState extends State<ExamMarksTab> {
                 _loadHistory();
               },
             ),
-            const Text('Upload Exam Marks', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+            const Text('Upload Exam Marks', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(
-                color: Colors.pink.shade50,
+                color: p.accentSoft,
                 borderRadius: BorderRadius.circular(20),
               ),
               child: Text(
                 '$_assignedClass - $_assignedSection',
-                style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.pink),
+                style: TextStyle(fontWeight: FontWeight.w600, color: p.accent),
               ),
             )
           ],
@@ -368,8 +370,8 @@ class _ExamMarksTabState extends State<ExamMarksTab> {
         const SizedBox(height: 24),
         
         Card(
-          elevation: 2,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          elevation: 0,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
           child: Padding(
             padding: const EdgeInsets.all(16.0),
             child: Column(
@@ -412,7 +414,7 @@ class _ExamMarksTabState extends State<ExamMarksTab> {
         ),
         
         const SizedBox(height: 24),
-        const Text('Students List', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        const Text('Students List', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
         const SizedBox(height: 12),
         
         if (_studentStates.isEmpty)
@@ -431,7 +433,7 @@ class _ExamMarksTabState extends State<ExamMarksTab> {
 
               return Card(
                 margin: const EdgeInsets.only(bottom: 12),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
                   child: Row(
@@ -440,7 +442,7 @@ class _ExamMarksTabState extends State<ExamMarksTab> {
                         flex: 3,
                         child: Text(
                           studentName, 
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
@@ -466,9 +468,11 @@ class _ExamMarksTabState extends State<ExamMarksTab> {
                           : ElevatedButton(
                               onPressed: () => _uploadStudentMark(index),
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: isUploaded ? Colors.green : Colors.pink,
-                                foregroundColor: Colors.white,
+                                backgroundColor: isUploaded ? p.success : p.accent,
+                                foregroundColor: isUploaded ? Colors.white : p.onAccent,
                                 padding: const EdgeInsets.symmetric(horizontal: 0),
+                                minimumSize: const Size(0, 44),
+                                shape: const StadiumBorder(),
                               ),
                               child: Text(isUploaded ? 'Update' : 'Upload'),
                             ),
@@ -486,12 +490,12 @@ class _ExamMarksTabState extends State<ExamMarksTab> {
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
-      return const Center(child: CircularProgressIndicator(color: Colors.pink));
+      return Center(child: CircularProgressIndicator(color: p.accent));
     }
 
     if (_assignedClass == null || _assignedSection == null) {
-      return const Center(
-        child: Text('No class or section assigned.', style: TextStyle(fontSize: 16, color: Colors.grey)),
+      return Center(
+        child: Text('No class or section assigned.', style: TextStyle(fontSize: 16, color: p.textTertiary)),
       );
     }
 

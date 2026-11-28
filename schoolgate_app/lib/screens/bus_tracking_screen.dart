@@ -2,24 +2,28 @@ import '../widgets/polyline_decoder.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'package:marquee/marquee.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
-import 'parent_home_screen.dart';
+import 'package:flutter/services.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter_map/flutter_map.dart';
-import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart' as latlng;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/auth_service.dart';
 import '../services/firebase_service.dart';
 import '../services/notification_service.dart';
+import '../theme/app_theme.dart';
+import '../widgets/zest.dart';
 
 class BusTrackingScreen extends StatefulWidget {
   final String? targetStudentId;
   final String? targetBusId;
-  const BusTrackingScreen({Key? key, this.targetStudentId, this.targetBusId}) : super(key: key);
+  final bool compactMapOnly;
+  final ValueChanged<String>? onBusNumberResolved;
+  const BusTrackingScreen({Key? key, this.targetStudentId, this.targetBusId, this.compactMapOnly = false, this.onBusNumberResolved}) : super(key: key);
 
   @override
   State<BusTrackingScreen> createState() => _BusTrackingScreenState();
@@ -44,6 +48,9 @@ class _BusTrackingScreenState extends State<BusTrackingScreen> {
       _loadingBusId = false;
       _showManualBusPicker = false;
     } else {
+      // Show the spinner (not the manual "Could not auto-assign" form) during
+      // the first frame, before the cached/remote bus lookup starts.
+      _loadingBusId = true;
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadDefaultBusId());
     }
     
@@ -103,7 +110,13 @@ class _BusTrackingScreenState extends State<BusTrackingScreen> {
 
     final authService = context.read<AuthService>();
     final parentId = authService.currentUser?.id;
-    if (parentId == null || parentId.isEmpty) return;
+    if (parentId == null || parentId.isEmpty) {
+      setState(() {
+        _loadingBusId = false;
+        _showManualBusPicker = true;
+      });
+      return;
+    }
 
     final studentPrefix = widget.targetStudentId != null ? '${widget.targetStudentId}_' : '';
     final cacheKey = 'parent_bus_id_$studentPrefix$parentId';
@@ -124,6 +137,7 @@ class _BusTrackingScreenState extends State<BusTrackingScreen> {
           // (e.g. 'TN29DW7992') don't differ from live lowercase RTDB keys.
           _activeBusId = cachedBusId.toLowerCase();
           _resolvedBusNumber = cachedBusNumber ?? cachedBusId;
+          widget.onBusNumberResolved?.call(_resolvedBusNumber!);
           _resolvedDriverName = cachedDriverName;
           _resolvedDriverPhone = cachedDriverPhone;
           _loadingBusId = false;
@@ -149,6 +163,7 @@ class _BusTrackingScreenState extends State<BusTrackingScreen> {
       setState(() {
         _activeBusId = result.$1;
         _resolvedBusNumber = result.$2;
+      widget.onBusNumberResolved?.call(result.$2);
         _resolvedDriverName = result.$3;
         _resolvedDriverPhone = result.$4;
         _loadingBusId = false;
@@ -178,11 +193,12 @@ class _BusTrackingScreenState extends State<BusTrackingScreen> {
       await prefs.setString(cacheNumKey, result.$2);
       await prefs.setString(cacheDriverNameKey, result.$3);
       await prefs.setString(cacheDriverPhoneKey, result.$4);
-      // Only call setState if bus actually changed
-      if (_activeBusId != result.$1 || _resolvedDriverName != result.$3) {
+      // Refresh UI with updated bus and stop info
+      if (mounted) {
         setState(() {
           _activeBusId = result.$1;
           _resolvedBusNumber = result.$2;
+          widget.onBusNumberResolved?.call(result.$2);
           _resolvedDriverName = result.$3;
           _resolvedDriverPhone = result.$4;
         });
@@ -207,7 +223,37 @@ class _BusTrackingScreenState extends State<BusTrackingScreen> {
         final parentDataDoc = await firebaseService.parents.doc(parentId).get();
         if (parentDataDoc.exists) {
            final parentData = parentDataDoc.data() as Map<String, dynamic>;
-           _targetStopId = parentData['stopId']?.toString() ?? parentData['assignedStopId']?.toString();
+           _targetStopId = parentData['stopId']?.toString() ??
+               parentData['assignedStopId']?.toString() ??
+               parentData['pickupStopId']?.toString() ??
+               parentData['pickupStop']?.toString() ??
+               parentData['stop']?.toString();
+           if (_targetStopId == null || _targetStopId!.isEmpty) {
+             final sIds = <String>[];
+             if (parentData['studentId'] != null) sIds.add(parentData['studentId'].toString());
+             if (parentData['studentIds'] is List) {
+               for (final sid in parentData['studentIds']) {
+                 if (sid != null) sIds.add(sid.toString());
+               }
+             }
+             for (final sid in sIds) {
+               try {
+                 final sDoc = await firebaseService.students.doc(sid).get();
+                 if (sDoc.exists) {
+                   final sData = sDoc.data() as Map<String, dynamic>?;
+                   final sStop = sData?['stopId']?.toString() ??
+                       sData?['assignedStopId']?.toString() ??
+                       sData?['pickupStopId']?.toString() ??
+                       sData?['pickupStop']?.toString() ??
+                       sData?['stop']?.toString();
+                   if (sStop != null && sStop.isNotEmpty) {
+                     _targetStopId = sStop;
+                     break;
+                   }
+                 }
+               } catch (_) {}
+             }
+           }
         } else {
            // If not a parent, check if they are staff/teacher and have an assigned stop
            final staffDataDoc = await firebaseService.staff.doc(parentId).get();
@@ -368,7 +414,7 @@ class _BusTrackingScreenState extends State<BusTrackingScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).extension<AppPalette>()?.surface,
       body: _activeBusId == null
         ? Center(
             child: _loadingBusId 
@@ -397,6 +443,7 @@ class _BusTrackingScreenState extends State<BusTrackingScreen> {
             driverPhone: _resolvedDriverPhone,
             parentId: context.read<AuthService>().currentUser?.id,
             targetStopId: _targetStopId,
+            compactMapOnly: widget.compactMapOnly,
           ),
     );
   }
@@ -409,6 +456,7 @@ class _LiveBusMap extends StatefulWidget {
   final String? driverPhone;
   final String? parentId;
   final String? targetStopId;
+  final bool compactMapOnly;
 
   const _LiveBusMap({
     required this.busId,
@@ -417,13 +465,15 @@ class _LiveBusMap extends StatefulWidget {
     this.driverPhone,
     required this.parentId,
     this.targetStopId,
+    this.compactMapOnly = false,
   });
 
   @override
   State<_LiveBusMap> createState() => _LiveBusMapState();
 }
 
-class _LiveBusMapState extends State<_LiveBusMap> {
+class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderStateMixin {
+  AppPalette get p => context.palette;
   static final Map<String, _RoutePolylineCacheEntry> _routePolylineCache = {};
   static const Duration _motionTick = Duration(milliseconds: 16);
   static const double _stopAlertDistanceKm = 0.12;
@@ -432,7 +482,14 @@ class _LiveBusMapState extends State<_LiveBusMap> {
   Map<String, List<Polyline>> _activePolylinesMap = {};
   Map<String, List<_RouteStopView>> _activeStopsMap = {};
   Map<String, String> _activeRouteSignatures = {};
+  final Map<String, String> _activeRouteNames = {};
+  String _routeName = '';
   MapController? _mapController;
+  final ValueNotifier<double> _trackingSheetExtent = ValueNotifier<double>(0.42);
+  bool _hasInitializedTrackingSheetExtent = false;
+  AnimationController? _sheetResizeController;
+  Animation<double>? _sheetExtentAnimation;
+  double? _expandedSheetExtentCache;
   bool _isMapReady = false;
   Future<Map<String, dynamic>>? _trackingContextFuture;
   double _mapRotation = 0; // Track map rotation in state
@@ -448,10 +505,13 @@ class _LiveBusMapState extends State<_LiveBusMap> {
   double _lastKnownSpeedKmh = 0;
   double _derivedHeading = 0;
   bool _isFollowMode = true;
+  bool _showAllStops = false;
+  String? _approachZoomedForStopId;
+  DateTime? _lastApproachZoomCheckAt;
   Timer? _recenterTimer;
   Timer? _busMarkerAnimationTimer;
-  List<Polyline> _routePolylines = const <Polyline>[];
-  List<_RouteStopView> _routeStops = const <_RouteStopView>[];
+  List<Polyline> _routePolylines = <Polyline>[];
+  List<_RouteStopView> _routeStops = <_RouteStopView>[];
   bool _routePolylinesLoading = true;
   String? _activeRouteSignature;
   String _routeStatus = 'Loading route...';
@@ -460,6 +520,7 @@ class _LiveBusMapState extends State<_LiveBusMap> {
   latlng.LatLng? _lastAlignedRoutePoint;
   String? _streamBusId;
   bool _isResolvingStreamFallback = false;
+  Stream<DataSnapshot>? _busLocationStream;
   
   // Strict deduplication: track location fingerprint to prevent double-move
   String? _lastProcessedLocationFingerprint;
@@ -470,18 +531,25 @@ class _LiveBusMapState extends State<_LiveBusMap> {
   double _progressDirectionScore = 0;
   Set<String> get _alertStopIds {
     if (widget.targetStopId != null && widget.targetStopId!.isNotEmpty) {
+      final normalized = widget.targetStopId!.trim().toLowerCase();
+      if (_routeStops.isNotEmpty) {
+        final matched = _routeStops.where((s) =>
+          s.stopId.trim().toLowerCase() == normalized ||
+          s.name.trim().toLowerCase() == normalized
+        ).map((s) => s.stopId).toSet();
+        if (matched.isNotEmpty) return matched;
+      }
       return {widget.targetStopId!};
     }
-    // If no target stop is set, ONLY teachers should receive alerts for all stops.
-    // Parents without an assigned stop, and Transport Admins, get NO alerts.
     final role = context.read<AuthService>().currentUser?.role;
-    if (role == 'teacher') {
+    if (role == 'teacher' || role == 'parent') {
       return _routeStops.map((s) => s.stopId).toSet();
     }
     return {};
   }
   final Set<String> _alertedStopIds = <String>{};
   final Map<String, double> _stopProgressKmCache = <String, double>{};
+  final Map<String, double?> _routeStopProjectionCache = <String, double?>{};
   double? _lastAlertCheckProgressKm;
 
   @override
@@ -497,6 +565,10 @@ class _LiveBusMapState extends State<_LiveBusMap> {
     });
   }
 
+  void _refreshBusLocationStream(FirebaseService firebaseService) {
+    _busLocationStream = firebaseService.streamBusLocation(_streamBusId ?? widget.busId);
+  }
+
   @override
   void didUpdateWidget(covariant _LiveBusMap oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -510,14 +582,14 @@ class _LiveBusMapState extends State<_LiveBusMap> {
         sub.cancel();
       }
       _routeSubscriptions.clear();
-      _routePolylines = const <Polyline>[];
-      _routeStops = const <_RouteStopView>[];
+      _routePolylines = <Polyline>[];
+      _routeStops = <_RouteStopView>[];
+      _routeStopProjectionCache.clear();
       _activePolylinesMap.clear();
       _activeStopsMap.clear();
       _activeRouteSignatures.clear();
       _routePolylinesLoading = true;
       _activeRouteSignature = null;
-      _isMapReady = false;
       _cachedBusLocationData = null;
       _lastBusLocation = null;
       _targetBusLocation = null;
@@ -526,6 +598,7 @@ class _LiveBusMapState extends State<_LiveBusMap> {
       _lastProcessedLocationFingerprint = null; // Reset strict dedup on bus change
       _packetIngestCount = 0;
       _streamBusId = widget.busId;
+      _busLocationStream = null; // Will be re-created on next build
       _isResolvingStreamFallback = false;
       _reverseHoldKm = 0;
       _reverseHoldSince = null;
@@ -559,6 +632,7 @@ class _LiveBusMapState extends State<_LiveBusMap> {
       if (fallback != (_streamBusId ?? widget.busId)) {
         setState(() {
           _streamBusId = fallback;
+          _busLocationStream = null; // Force stream recreation for the new bus ID
         });
       }
     } finally {
@@ -697,6 +771,8 @@ class _LiveBusMapState extends State<_LiveBusMap> {
 
   @override
   void dispose() {
+    _sheetResizeController?.dispose();
+    _trackingSheetExtent.dispose();
     for (final sub in _routeSubscriptions) {
       sub.cancel();
     }
@@ -786,15 +862,10 @@ class _LiveBusMapState extends State<_LiveBusMap> {
   void _ensureMotionLoop() {
     final alreadyRunning = _busMarkerAnimationTimer?.isActive ?? false;
     if (alreadyRunning) {
-      if (_trackingDebug) {
-        print('Motion loop already running, skipping restart');
-      }
       return;
     }
 
-    if (_trackingDebug) {
-      print('Starting motion loop timer');
-    }
+    var previousFrameAt = DateTime.now();
     _busMarkerAnimationTimer = Timer.periodic(_motionTick, (timer) {
       final display = _displayBusLocation;
       final target = _targetBusLocation;
@@ -802,15 +873,17 @@ class _LiveBusMapState extends State<_LiveBusMap> {
         return;
       }
 
-      final predicted = _predictedTargetLocation(baseTarget: target);
       final distanceKm = _distanceKm(
         display.latitude,
         display.longitude,
-        predicted.latitude,
-        predicted.longitude,
+        target.latitude,
+        target.longitude,
       );
+      final frameAt = DateTime.now();
+      final frameDeltaSeconds = (frameAt.difference(previousFrameAt).inMicroseconds / 1000000).clamp(0.0, 0.05);
+      previousFrameAt = frameAt;
 
-      if (distanceKm < 0.00001) {
+      if (distanceKm < 0.00002) {
         final lastUpdateAt = _lastRawBusUpdateAt;
         final idleSec = lastUpdateAt == null
             ? 99.0
@@ -825,15 +898,20 @@ class _LiveBusMapState extends State<_LiveBusMap> {
         return;
       }
 
-      final alpha = distanceKm > 0.08
-          ? 0.45
-          : distanceKm > 0.02
-              ? 0.30
-              : 0.18;
+      // Time-based exponential smoothing keeps the bus motion consistent even
+      // when a frame is delayed or GPS packets arrive at uneven intervals.
+      final alpha = 1 - exp(-frameDeltaSeconds / 0.22);
 
-      final lat = display.latitude + (predicted.latitude - display.latitude) * alpha;
-      final lng = display.longitude + (predicted.longitude - display.longitude) * alpha;
+      final lat = display.latitude + (target.latitude - display.latitude) * alpha;
+      final lng = display.longitude + (target.longitude - display.longitude) * alpha;
       final nextDisplay = latlng.LatLng(lat, lng);
+
+      // Dynamically update heading based on the animation direction
+      final moveDistKm = _distanceKm(display.latitude, display.longitude, lat, lng);
+      if (moveDistKm > 0.000005) {
+        final newHeading = _bearingDegrees(display, nextDisplay);
+        _derivedHeading = _smoothHeading(_derivedHeading, newHeading, factor: 0.4);
+      }
 
       setState(() => _displayBusLocation = nextDisplay);
       _maybeFollowBus(nextDisplay);
@@ -841,37 +919,9 @@ class _LiveBusMapState extends State<_LiveBusMap> {
   }
 
   latlng.LatLng _predictedTargetLocation({required latlng.LatLng baseTarget}) {
-    final lastUpdateAt = _lastRawBusUpdateAt;
-    if (lastUpdateAt == null || _lastKnownSpeedKmh < 2) {
-      return baseTarget;
-    }
-
-    final ageSec = DateTime.now().difference(lastUpdateAt).inMilliseconds / 1000.0;
-    if (ageSec <= 0 || ageSec > 2.2) {
-      return baseTarget;
-    }
-
-    final horizonSec = ageSec.clamp(0.0, 1.8);
-    final predicted = latlng.LatLng(
-      baseTarget.latitude + _velocityLatPerSec * horizonSec,
-      baseTarget.longitude + _velocityLngPerSec * horizonSec,
-    );
-
-    final extrapolatedKm = _distanceKm(
-      baseTarget.latitude,
-      baseTarget.longitude,
-      predicted.latitude,
-      predicted.longitude,
-    );
-    if (extrapolatedKm <= 0.035) {
-      return predicted;
-    }
-
-    final clampRatio = 0.035 / extrapolatedKm;
-    return latlng.LatLng(
-      baseTarget.latitude + (predicted.latitude - baseTarget.latitude) * clampRatio,
-      baseTarget.longitude + (predicted.longitude - baseTarget.longitude) * clampRatio,
-    );
+    // Deprecated: velocity-based extrapolation caused backwards jumps when GPS packets arrived out of order.
+    // We now just return the base target to ensure strictly forward-moving interpolation.
+    return baseTarget;
   }
 
   Future<void> _initRoutePolylineSync() async {
@@ -891,11 +941,14 @@ class _LiveBusMapState extends State<_LiveBusMap> {
         return;
       }
       setState(() {
-        _routePolylines = const <Polyline>[];
-        _routeStops = const <_RouteStopView>[];
+        _routePolylines = <Polyline>[];
+        _routeStops = <_RouteStopView>[];
+        _routeStopProjectionCache.clear();
         _activePolylinesMap.clear();
         _activeStopsMap.clear();
         _activeRouteSignatures.clear();
+        _activeRouteNames.clear();
+        _routeName = '';
         _routePolylinesLoading = false;
         _routeStatus = 'No route linked to this bus yet.';
       });
@@ -927,13 +980,19 @@ class _LiveBusMapState extends State<_LiveBusMap> {
           _activePolylinesMap.remove(routeId);
           _activeStopsMap.remove(routeId);
           _activeRouteSignatures.remove(routeId);
+          _activeRouteNames.remove(routeId);
           _refreshCombinedRouteState();
           return;
         }
 
         final routeData = snapshot.data() as Map<String, dynamic>?;
         final signature = _routeSignature(routeData);
+        final routeName = _firstRouteName(routeData);
         if (_activeRouteSignatures[routeId] == signature && _activePolylinesMap.containsKey(routeId)) {
+          if (routeName.isNotEmpty && _activeRouteNames[routeId] != routeName) {
+            _activeRouteNames[routeId] = routeName;
+            _refreshCombinedRouteState();
+          }
           return;
         }
 
@@ -962,6 +1021,7 @@ class _LiveBusMapState extends State<_LiveBusMap> {
         _activePolylinesMap[routeId] = polylines;
         _activeStopsMap[routeId] = stops;
         _activeRouteSignatures[routeId] = signature;
+        if (routeName.isNotEmpty) _activeRouteNames[routeId] = routeName;
         _refreshCombinedRouteState();
         
       }, onError: (e) {
@@ -997,6 +1057,9 @@ class _LiveBusMapState extends State<_LiveBusMap> {
     setState(() {
       _routePolylines = allPolylines;
       _routeStops = allStops;
+      _routeStopProjectionCache.clear();
+      final routeNames = _activeRouteNames.values.where((name) => name.trim().isNotEmpty).toList();
+      _routeName = routeNames.isEmpty ? '' : routeNames.first;
       _syncAlertSelectionsWithRouteStops();
       _routePolylinesLoading = false;
       _routeStatus = allPolylines.isEmpty 
@@ -1099,103 +1162,75 @@ class _LiveBusMapState extends State<_LiveBusMap> {
     final updatedAt = routeData['updatedAt']?.toString() ?? '';
     final metricsUpdatedAt = routeData['metricsUpdatedAt']?.toString() ?? '';
     final pointCount = routeData['geometryPointCount']?.toString() ?? '';
-    return '$updatedAt|$metricsUpdatedAt|$pointCount|$encoded';
+    return '$updatedAt|$metricsUpdatedAt|$pointCount|${_firstRouteName(routeData)}|$encoded';
+  }
+
+  String _firstRouteName(Map<String, dynamic>? routeData) {
+    if (routeData == null) return '';
+    for (final key in ['routeName', 'name', 'routeTitle', 'title', 'route', 'displayName']) {
+      final name = routeData[key]?.toString().trim();
+      if (name != null && name.isNotEmpty) return name;
+    }
+    return '';
   }
 
   static const List<Color> _routeColors = [
-    Color(0xFF2563EB), // Blue
-    Color(0xFF10B981), // Green
-    Color(0xFF8B5CF6), // Purple
-    Color(0xFFF59E0B), // Yellow
-    Color(0xFFEF4444), // Red
+    Color(0xFFFA5A05), // Brand orange
+    Color(0xFF7251B5), // Violet
+    Color(0xFF159D91), // Teal
+    Color(0xFFE07A43), // Warm orange
+    Color(0xFFD95768), // Rose
   ];
 
   List<Polyline> _buildStyledPolylines(String encodedPolyline, [int colorIndex = 0]) {
     if (encodedPolyline.isEmpty) {
-      return const <Polyline>[];
+      return <Polyline>[];
     }
 
     final points = decodePolyline(encodedPolyline);
     if (points.isEmpty) {
-      return const <Polyline>[];
+      return <Polyline>[];
     }
 
-    final baseColor = _routeColors[colorIndex % _routeColors.length];
-    final glowColor = baseColor.withOpacity(0.6);
-
-    final turnSegments = _buildTurnHighlightSegments(points);
-
-    return [
-      Polyline(points: points, color: Colors.white, strokeWidth: 13, borderStrokeWidth: 0),
-      Polyline(points: points, color: baseColor, strokeWidth: 9, borderStrokeWidth: 0),
-      Polyline(points: points, color: glowColor, strokeWidth: 5, borderStrokeWidth: 0),
-      ...turnSegments.map(
-        (segment) => Polyline(
-          points: segment,
-          color: const Color(0xEBF59E0B),
-          strokeWidth: 11,
-          borderStrokeWidth: 0,
-        ),
-      ),
-    ];
+    return _buildRouteLineLayers(points, _routeColors[colorIndex % _routeColors.length]);
   }
+
+  List<Polyline> _buildRouteLineLayers(List<latlng.LatLng> points, Color routeColor) => [
+        // A white halo separates the route from busy map details, with a
+        // charcoal casing keeping it legible over light and dark roads.
+        Polyline(
+          points: points,
+          color: const Color(0xEFFFFFFF),
+          strokeWidth: 11,
+        ),
+        Polyline(
+          points: points,
+          color: const Color(0xE61A1D1E),
+          strokeWidth: 8,
+        ),
+        Polyline(
+          points: points,
+          color: routeColor,
+          strokeWidth: 5,
+        ),
+      ];
 
   List<Polyline> _buildNavigationPolylines({
     required List<latlng.LatLng> routePoints,
   }) {
     if (routePoints.length < 2) {
-      return const <Polyline>[];
+      return <Polyline>[];
     }
-
-    final turnSegments = _buildTurnHighlightSegments(routePoints);
-
-    return [
-      // White casing gives the route a navigation-style lift from the map background.
-      Polyline(points: routePoints, color: Colors.white.withOpacity(0.92), strokeWidth: 13, borderStrokeWidth: 0),
-      // Default route stays blue.
-      Polyline(points: routePoints, color: const Color(0xF22563EB), strokeWidth: 9, borderStrokeWidth: 0),
-      // Route glow (same palette used in Admin Manage Routes map).
-      Polyline(points: routePoints, color: const Color(0xE660A5FA), strokeWidth: 5, borderStrokeWidth: 0),
-      // Turn/junction branch segments are emphasized in amber.
-      ...turnSegments.map(
-        (segment) => Polyline(
-          points: segment,
-          color: const Color(0xEBF59E0B),
-          strokeWidth: 11,
-          borderStrokeWidth: 0,
-        ),
-      ),
-    ];
+    return _buildRouteLineLayers(routePoints, const Color(0xFFFA5A05));
   }
 
   List<List<latlng.LatLng>> _buildTurnHighlightSegments(List<latlng.LatLng> points) {
-    if (points.length < 3) {
-      return const <List<latlng.LatLng>>[];
-    }
-
-    final segments = <List<latlng.LatLng>>[];
-    for (var i = 1; i < points.length - 1; i++) {
-      final prev = points[i - 1];
-      final curr = points[i];
-      final next = points[i + 1];
-      if (_segmentLengthDegrees(prev, curr) < 0.00005 || _segmentLengthDegrees(curr, next) < 0.00005) {
-        continue;
-      }
-
-      final inBearing = _bearingDegrees(prev, curr);
-      final outBearing = _bearingDegrees(curr, next);
-      final turnAngle = _turnAngleDegrees(inBearing, outBearing);
-      if (turnAngle >= 22) {
-        segments.add([curr, next]);
-      }
-    }
-
-    return segments;
+    return <List<latlng.LatLng>>[];
   }
 
   List<Marker> _buildTurnPointMarkers(List<latlng.LatLng> points) {
     if (points.length < 3) {
-      return const <Marker>[];
+      return <Marker>[];
     }
 
     final markers = <Marker>[];
@@ -1486,9 +1521,18 @@ class _LiveBusMapState extends State<_LiveBusMap> {
     required Map<String, dynamic> locationData,
     required latlng.LatLng currentLocation,
   }) {
-    final previousHeading = _derivedHeading;
+    // 1. Prefer the native device heading from the Firebase packet if available
+    final rawHeading = _toDouble(locationData['heading']);
+    if (rawHeading != null && rawHeading >= 0) {
+      _derivedHeading = _smoothHeading(_derivedHeading, rawHeading, factor: 0.2);
+      _lastBusLocation = currentLocation;
+      return _derivedHeading;
+    }
 
+    // 2. Fallback to manually deriving heading from GPS point changes
+    final previousHeading = _derivedHeading;
     final previous = _lastBusLocation;
+    
     if (previous != null) {
       final distanceMovedKm = _distanceKm(
         previous.latitude,
@@ -1520,8 +1564,10 @@ class _LiveBusMapState extends State<_LiveBusMap> {
     final startZoom = _mapController!.camera.zoom;
     final startRotation = _mapController!.camera.rotation;
     final targetZoom = zoom ?? max(startZoom, 16.0);
+    final targetCenter = _mapCenterForVisibleLocation(target, zoom: targetZoom);
     // Target rotation = negative heading so map "rotates under" bus
-    final targetRotation = heading != null ? -heading : 0.0;
+    // Keep the map north-up in both the embedded card and full tracking page.
+    const targetRotation = 0.0;
     const steps = 10;
     var tick = 0;
 
@@ -1530,8 +1576,8 @@ class _LiveBusMapState extends State<_LiveBusMap> {
       final t = (tick / steps).clamp(0.0, 1.0);
       final eased = Curves.easeOutCubic.transform(t);
 
-      final lat = start.latitude + (target.latitude - start.latitude) * eased;
-      final lng = start.longitude + (target.longitude - start.longitude) * eased;
+      final lat = start.latitude + (targetCenter.latitude - start.latitude) * eased;
+      final lng = start.longitude + (targetCenter.longitude - start.longitude) * eased;
       final z = startZoom + (targetZoom - startZoom) * eased;
       // Smooth shortest-path rotation
       final rotDelta = ((targetRotation - startRotation + 540) % 360) - 180;
@@ -1554,31 +1600,192 @@ class _LiveBusMapState extends State<_LiveBusMap> {
 
   void _maybeFollowBus(latlng.LatLng busLatLng) {
     if (!_isMapReady || _mapController == null || !_isFollowMode) return;
-    final currentCenter = _mapController!.camera.center;
-    final driftKm = _distanceKm(
-      currentCenter.latitude, currentCenter.longitude,
-      busLatLng.latitude, busLatLng.longitude,
+    _maybeZoomNearUpcomingStop(busLatLng);
+    final camera = _mapController!.camera;
+    final markerPoint = camera.latLngToScreenPoint(busLatLng);
+    final desiredY = camera.nonRotatedSize.y / 2;
+    final markerDriftPixels = sqrt(
+      pow(markerPoint.x - camera.nonRotatedSize.x / 2, 2) +
+      pow(markerPoint.y - desiredY, 2),
     );
 
     // Smoothly follow bus position
-    if (driftKm > 0.008) {
+    if (markerDriftPixels > 10) {
       _animateRecenterTo(
         busLatLng,
         zoom: max(_mapController!.camera.zoom, 16.0),
         enableFollow: true,
-        heading: _derivedHeading,
+        heading: null,
       );
     } else if (_isFollowMode) {
       // Even if position hasn't drifted far, keep rotation locked to heading
       final currentRot = _mapController!.camera.rotation;
-      final targetRot = -_derivedHeading;
+      const targetRot = 0.0;
       final rotDiff = ((targetRot - currentRot + 540) % 360) - 180;
       if (rotDiff.abs() > 1.5) {
         final smoothRot = currentRot + rotDiff * 0.25;
         _mapController!.rotate(smoothRot);
-        if (mounted) setState(() => _mapRotation = smoothRot);
+        _mapRotation = smoothRot;
       }
     }
+  }
+
+  latlng.LatLng _mapCenterForVisibleLocation(latlng.LatLng location, {double? zoom}) {
+    return location;
+  }
+
+  void _animateSheetTo(double extent) {
+    final controller = _sheetResizeController ??= AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+    )..addListener(() {
+        final animation = _sheetExtentAnimation;
+        if (animation != null && mounted) _trackingSheetExtent.value = animation.value;
+      });
+    controller.stop();
+    _sheetExtentAnimation = Tween<double>(
+      begin: _trackingSheetExtent.value,
+      end: extent,
+    ).animate(CurvedAnimation(
+      parent: controller,
+      curve: Curves.easeOutCubic,
+    ));
+    controller.forward(from: 0);
+  }
+
+  void _maybeZoomNearUpcomingStop(latlng.LatLng busLocation) {
+    final now = DateTime.now();
+    final lastCheck = _lastApproachZoomCheckAt;
+    if (lastCheck != null && now.difference(lastCheck) < const Duration(milliseconds: 400)) return;
+    _lastApproachZoomCheckAt = now;
+    if (_routeStops.isEmpty || _mapController == null) return;
+
+    _RouteStopView? stopToApproach;
+    final selectedId = widget.targetStopId?.trim().toLowerCase();
+    if (selectedId != null && selectedId.isNotEmpty) {
+      for (final stop in _routeStops) {
+        if (stop.stopId.trim().toLowerCase() == selectedId || stop.name.trim().toLowerCase() == selectedId) {
+          stopToApproach = stop;
+          break;
+        }
+      }
+    }
+
+    // Without a selected pickup, use the closest stop that has not yet been reached.
+    if (stopToApproach == null) {
+      var nearestDistance = double.infinity;
+      for (final stop in _routeStops) {
+        final distance = _distanceKm(
+          busLocation.latitude,
+          busLocation.longitude,
+          stop.location.latitude,
+          stop.location.longitude,
+        );
+        if (distance > 0.05 && distance < nearestDistance) {
+          nearestDistance = distance;
+          stopToApproach = stop;
+        }
+      }
+    }
+
+    if (stopToApproach == null || stopToApproach.stopId == _approachZoomedForStopId) return;
+    final distanceToStop = _distanceKm(
+      busLocation.latitude,
+      busLocation.longitude,
+      stopToApproach.location.latitude,
+      stopToApproach.location.longitude,
+    );
+    if (distanceToStop > 0.5) return;
+
+    _approachZoomedForStopId = stopToApproach.stopId;
+    _animateRecenterTo(busLocation, zoom: 17, enableFollow: true);
+  }
+
+  _RouteStopView? _primaryRouteStop(latlng.LatLng busLocation) {
+    final selectedId = widget.targetStopId?.trim().toLowerCase();
+    if (selectedId != null && selectedId.isNotEmpty) {
+      for (final stop in _routeStops) {
+        if (stop.stopId.trim().toLowerCase() == selectedId || stop.name.trim().toLowerCase() == selectedId) {
+          return stop;
+        }
+      }
+    }
+
+    _RouteStopView? nearest;
+    var nearestDistance = double.infinity;
+    for (final stop in _routeStops) {
+      final distance = _distanceKm(
+        busLocation.latitude,
+        busLocation.longitude,
+        stop.location.latitude,
+        stop.location.longitude,
+      );
+      if (distance > 0.05 && distance < nearestDistance) {
+        nearest = stop;
+        nearestDistance = distance;
+      }
+    }
+    return nearest ?? (_routeStops.isEmpty ? null : _routeStops.first);
+  }
+
+  List<latlng.LatLng> get _routeProgressPoints {
+    for (final polyline in _routePolylines) {
+      if (polyline.points.length > 1 && polyline.strokeWidth == 5) {
+        return polyline.points;
+      }
+    }
+    return _routePolylines.isEmpty ? [] : _routePolylines.first.points;
+  }
+
+  double? _routeProgressForPoint(latlng.LatLng point) =>
+      _projectPointToRouteWithProgress(point, _routeProgressPoints)?.progressKm;
+
+  double? _routeProgressForStop(_RouteStopView stop) {
+    if (_routeStopProjectionCache.containsKey(stop.stopId)) {
+      return _routeStopProjectionCache[stop.stopId];
+    }
+    final progress = _routeProgressForPoint(stop.location);
+    _routeStopProjectionCache[stop.stopId] = progress;
+    return progress;
+  }
+
+  List<_RouteStopView> _upcomingStops(latlng.LatLng busLocation) {
+    if (_routeStops.isEmpty) return [];
+    final busProgress = _lastAlignedRouteProgressKm ?? _routeProgressForPoint(busLocation);
+    if (busProgress == null || _routeProgressPoints.length < 2) {
+      final nearest = _primaryRouteStop(busLocation);
+      final start = nearest?.index ?? 0;
+      return _routeStops.where((stop) => stop.index >= start).toList()
+        ..sort((a, b) => a.index.compareTo(b.index));
+    }
+
+    final progressByStop = <_RouteStopView, double>{};
+    for (final stop in _routeStops) {
+      final progress = _routeProgressForStop(stop);
+      if (progress != null) progressByStop[stop] = progress;
+    }
+    final ordered = _routeStops.where(progressByStop.containsKey).toList()
+      ..sort((a, b) => a.index.compareTo(b.index));
+    if (ordered.isEmpty) return _routeStops;
+
+    return ordered.where((stop) => progressByStop[stop]! > busProgress + 0.035).toList();
+  }
+
+  _RouteStopView? _assignedRouteStop(latlng.LatLng? assignedLocation) {
+    final targetId = widget.targetStopId?.trim().toLowerCase();
+    for (final stop in _routeStops) {
+      if (targetId != null && targetId.isNotEmpty &&
+          (stop.stopId.trim().toLowerCase() == targetId || stop.name.trim().toLowerCase() == targetId)) {
+        return stop;
+      }
+      if (assignedLocation != null && _distanceKm(
+            stop.location.latitude, stop.location.longitude,
+            assignedLocation.latitude, assignedLocation.longitude,
+          ) < 0.05) {
+        return stop;
+      }
+    }
+    return null;
   }
 
   int _nearestRoutePointIndex(List<latlng.LatLng> points, latlng.LatLng busLocation) {
@@ -1658,15 +1865,45 @@ class _LiveBusMapState extends State<_LiveBusMap> {
   }
 
   void _showStopDetails(_RouteStopView stop) {
+    final busLocation = _displayBusLocation;
+    final stopEta = busLocation == null
+        ? null
+        : _buildEta(
+            busLocation: busLocation,
+            stopLocation: stop.location,
+            speedKmh: _lastKnownSpeedKmh,
+          );
     showDialog(
       context: context,
       builder: (BuildContext context) {
         return AlertDialog(
-          title: Text('Stop ${stop.index + 1}: ${stop.name}'),
+          title: Text(stop.name),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (_routeName.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.route_rounded, size: 16, color: Color(0xFFFA5A05)),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(_routeName, maxLines: 2, overflow: TextOverflow.ellipsis)),
+                    ],
+                  ),
+                ),
+              if (stopEta != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.directions_bus_rounded, size: 16, color: Color(0xFFFA5A05)),
+                      const SizedBox(width: 8),
+                      Text('Bus arrival: ${stopEta.etaLabel}'),
+                    ],
+                  ),
+                ),
               if (stop.time != null && stop.time!.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
@@ -1694,31 +1931,6 @@ class _LiveBusMapState extends State<_LiveBusMap> {
                 ),
               ),
               const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: Colors.grey.shade100,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Stop Information:',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Index: ${stop.index + 1}',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                    Text(
-                      'Name: ${stop.name}',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                  ],
-                ),
-              ),
             ],
           ),
           actions: [
@@ -1813,6 +2025,9 @@ class _LiveBusMapState extends State<_LiveBusMap> {
   Widget build(BuildContext context) {
     final firebaseService = context.read<FirebaseService>();
 
+    // Cache the stream — recreating it on every build causes rapid ConnectionState.waiting loops.
+    _busLocationStream ??= firebaseService.streamBusLocation(_streamBusId ?? widget.busId);
+
     return FutureBuilder<Map<String, dynamic>>(
       future: _trackingContextFuture,
       builder: (context, trackingContextSnapshot) {
@@ -1824,30 +2039,23 @@ class _LiveBusMapState extends State<_LiveBusMap> {
         final stopLat = _toDouble(trackingContext['stopLatitude']);
         final stopLng = _toDouble(trackingContext['stopLongitude']);
         final stopName = trackingContext['stopName']?.toString();
-        final scheduledTime = trackingContext['scheduledStopTime']?.toString();
         final stopLatLng = (stopLat != null && stopLng != null)
             ? latlng.LatLng(stopLat, stopLng)
             : null;
 
         return StreamBuilder<DataSnapshot>(
-          stream: firebaseService.streamBusLocation(_streamBusId ?? widget.busId),
+          stream: _busLocationStream,
           builder: (context, snapshot) {
-            print('DEBUG: Stream state=${snapshot.connectionState}, hasData=${snapshot.hasData}, hasError=${snapshot.hasError}, busId=${_streamBusId ?? widget.busId}');
-            
             if (snapshot.hasError) {
-              print('DEBUG: Stream error: ${snapshot.error}');
               return const Center(child: Text('Failed to load live bus location.'));
             }
             if (snapshot.connectionState == ConnectionState.waiting) {
-              if (_cachedBusLocationData != null) {
-                print('DEBUG: Using cached bus location while stream waits');
-              } else {
+              if (_cachedBusLocationData == null) {
                 return const Center(child: CircularProgressIndicator());
               }
             }
 
             final raw = snapshot.data?.value;
-            print('DEBUG: Raw snapshot value: $raw, type=${raw.runtimeType}');
 
             Map<String, dynamic> data;
             if (raw is Map) {
@@ -1861,28 +2069,22 @@ class _LiveBusMapState extends State<_LiveBusMap> {
                   ? double.infinity
                   : DateTime.now().difference(cachedAt).inMilliseconds / 1000.0;
               if (cacheAgeSec <= 120) {
-                print('DEBUG: Falling back to recent cached bus location');
                 data = cached;
               } else {
-                print('DEBUG: Cached bus location is stale (${cacheAgeSec.toStringAsFixed(1)}s old), ignoring');
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   _tryResolveStreamBusKeyFallback(firebaseService);
                 });
                 return const Center(child: Text('Waiting for fresh live location...'));
               }
             } else {
-              print('DEBUG: Raw is null/not Map and no cache exists');
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 _tryResolveStreamBusKeyFallback(firebaseService);
               });
               return const Center(child: Text('No live location data yet.'));
             }
 
-            print('DEBUG: Parsed data: $data');
-            
             final latitude = _toDouble(data['latitude']);
             final longitude = _toDouble(data['longitude']);
-            print('DEBUG: Lat=$latitude, Lng=$longitude');
             
             if (latitude == null || longitude == null) {
               return const Center(child: Text('Invalid bus location data.'));
@@ -1956,178 +2158,287 @@ class _LiveBusMapState extends State<_LiveBusMap> {
               }
             }
             final displayedBusLatLng = _displayBusLocation ?? alignedBusLatLng;
+            final upcomingStops = _upcomingStops(displayedBusLatLng);
+            final nextRouteStop = upcomingStops.isEmpty ? null : upcomingStops.first;
+            final assignedRouteStop = _assignedRouteStop(stopLatLng);
+            final arrivalStop = assignedRouteStop ?? nextRouteStop;
+            final arrivalLocation = arrivalStop?.location ?? stopLatLng;
+            final arrivalDistanceKm = arrivalLocation == null ? null : _distanceKm(
+              displayedBusLatLng.latitude, displayedBusLatLng.longitude,
+              arrivalLocation.latitude, arrivalLocation.longitude,
+            );
+            final busRouteProgress = _lastAlignedRouteProgressKm ?? _routeProgressForPoint(displayedBusLatLng);
+            final arrivalRouteProgress = arrivalLocation == null ? null : _routeProgressForPoint(arrivalLocation);
+            final arrivalRouteDistanceKm = busRouteProgress != null && arrivalRouteProgress != null &&
+                    arrivalRouteProgress > busRouteProgress + 0.01
+                ? arrivalRouteProgress - busRouteProgress
+                : null;
+            final isBoardNow = arrivalDistanceKm != null && arrivalDistanceKm <= 0.06 &&
+                (arrivalRouteDistanceKm == null || arrivalRouteDistanceKm <= 0.1);
+            final stopsAhead = arrivalStop == null || nextRouteStop == null
+                ? upcomingStops.length
+                : max(0, arrivalStop.index - nextRouteStop.index + 1);
             _evaluateStopAlerts(
               busLocation: displayedBusLatLng,
               routePoints: _routePolylines.expand((p) => p.points).toList(),
             );
             final etaResult = _buildEta(
-              now: DateTime.now(),
-              scheduledStopTimeRaw: scheduledTime,
               busLocation: displayedBusLatLng,
-              stopLocation: stopLatLng,
+              stopLocation: arrivalLocation,
               speedKmh: speed,
+              alongRouteDistanceKm: arrivalRouteDistanceKm,
             );
 
+            final targetStopAlreadyOnRoute = stopLatLng != null && _routeStops.any((stop) =>
+                _distanceKm(stop.location.latitude, stop.location.longitude, stopLatLng.latitude, stopLatLng.longitude) < 0.05);
+            final primaryRouteStop = _primaryRouteStop(displayedBusLatLng);
+
             final markers = <Marker>[
-              // Stop markers with names
-              ..._routeStops.map((stop) {
-                final isTarget = stop.stopId == widget.targetStopId;
+              // ── STOP MARKERS (Google Maps style dark roundels) ──────────────────────
+              ..._routeStops
+                  .where((stop) => _showAllStops || stop.stopId == primaryRouteStop?.stopId)
+                  .toList()
+                  .asMap()
+                  .entries
+                  .map((entry) {
+                final idx = entry.key;
+                final stop = entry.value;
+                final targetStopId = widget.targetStopId?.trim().toLowerCase();
+                final isTarget = targetStopId != null &&
+                    (stop.stopId.trim().toLowerCase() == targetStopId || stop.name.trim().toLowerCase() == targetStopId);
+                // Determine if this stop is already "passed" by the bus
+                final stopDistKm = _routePolylines.isEmpty
+                    ? null
+                    : _distanceKm(
+                        displayedBusLatLng.latitude,
+                        displayedBusLatLng.longitude,
+                        stop.location.latitude,
+                        stop.location.longitude,
+                      );
+                // A stop is considered "passed" if bus is within 80m of it or has gone past it
+                final isPassed = stopDistKm != null && stopDistKm < 0.08;
+
+                final showLabel = isTarget || stop.stopId == primaryRouteStop?.stopId || (widget.targetStopId == null && idx == 0);
                 return Marker(
                   point: stop.location,
-                  rotate: true,
-                  width: 140,
-                  height: 60,
-                  alignment: Alignment.topCenter,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: isTarget ? Colors.green.shade700 : Colors.black87,
-                          borderRadius: BorderRadius.circular(8),
-                          boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 2))],
+                  rotate: false,
+                  width: showLabel ? 132 : 44,
+                  height: showLabel ? 88 : 50,
+                  alignment: Alignment.bottomCenter,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onLongPress: () {
+                      HapticFeedback.selectionClick();
+                      _showStopDetails(stop);
+                    },
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                      if (showLabel)
+                        Container(
+                          constraints: const BoxConstraints(maxWidth: 126),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(20),
+                            boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 2))],
+                          ),
+                          child: Text(
+                            stop.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Color(0xFF1A1D1E), fontSize: 13, fontWeight: FontWeight.w700),
+                          ),
                         ),
-                        child: Text(
-                          stop.name,
-                          style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
-                          textAlign: TextAlign.center,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                      if (showLabel) const SizedBox(height: 5),
+                      Container(
+                        width: isTarget ? 42 : 30,
+                        height: isTarget ? 46 : 32,
+                        decoration: BoxDecoration(
+                          color: isPassed ? const Color(0xFF9AA0A6) : const Color(0xFF242426),
+                          borderRadius: BorderRadius.circular(isTarget ? 13 : 11),
+                          border: Border.all(color: Colors.white, width: 2),
+                          boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 7, offset: Offset(0, 3))],
+                        ),
+                        child: Icon(
+                          Icons.directions_bus_filled_rounded,
+                          color: isPassed ? Colors.white : const Color(0xFFFF7A33),
+                          size: isTarget ? 25 : 18,
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Container(
-                        width: isTarget ? 16 : 12,
-                        height: isTarget ? 16 : 12,
-                        decoration: BoxDecoration(
-                          color: isTarget ? Colors.green : Colors.white,
-                          border: Border.all(color: isTarget ? Colors.white : Colors.black87, width: 2),
-                          shape: BoxShape.circle,
-                          boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 2)],
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 );
               }),
               
-              
-              // Bus location marker with name label on top
+              // ── LIVE BUS MARKER (user supplied bus logo) ─────────────────────────
               Marker(
                 point: displayedBusLatLng,
-                rotate: true,
-                width: 120,
+                rotate: false,
+                width: 72,
                 height: 100,
                 alignment: Alignment.center,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Bus name label strictly on top
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF2563EB),
-                        borderRadius: BorderRadius.circular(10),
-                        boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 2))],
-                      ),
-                      child: Text(
-                        (widget.busNumber ?? widget.busId).toUpperCase(),
-                        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 0.5),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    // Navigation arrow
-                    Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        Container(
-                          width: 50,
-                          height: 50,
-                          decoration: const BoxDecoration(
-                            color: Color(0xAAFFFFFF),
-                            shape: BoxShape.circle,
-                          ),
+                child: Transform.rotate(
+                  angle: heading * (pi / 180),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Transform.rotate(
+                        angle: pi,
+                        child: const CustomPaint(
+                          size: Size(26, 18),
+                          painter: _BusDirectionArrowPainter(),
                         ),
-                        Transform.rotate(
-                          angle: heading * (pi / 180),
-                          child: Container(
-                            width: 40,
-                            height: 40,
-                            decoration: const BoxDecoration(
-                              color: Colors.white,
-                              shape: BoxShape.circle,
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Color(0x33000000),
-                                  blurRadius: 8,
-                                  offset: Offset(0, 2),
-                                ),
-                              ],
-                            ),
-                            child: const Icon(
-                              Icons.navigation,
-                              color: Color(0xFF2563EB),
-                              size: 26,
-                            ),
-                          ),
+                      ),
+                      RepaintBoundary(
+                        child: Image.asset(
+                          'assets/images/bus_marker_body.png',
+                          width: 68,
+                          height: 82,
+                          fit: BoxFit.cover,
+                          alignment: Alignment.center,
+                          filterQuality: FilterQuality.high,
                         ),
-                      ],
-                    ),
-                  ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              if (stopLatLng != null)
+              // ── TARGET STOP (selected school bus stop) ───────────────────────────
+              if (stopLatLng != null && !targetStopAlreadyOnRoute)
                 Marker(
                   point: stopLatLng,
-                  rotate: true,
+                  rotate: false,
                   width: 48,
-                  height: 48,
-                  child: Tooltip(
-                    message: (stopName == null || stopName.isEmpty)
-                        ? 'Your stop'
-                        : 'Stop: ' + stopName,
-                    child: const Icon(Icons.location_on, color: Colors.blue, size: 36),
+                  height: 56,
+                  alignment: Alignment.bottomCenter,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF242426),
+                          borderRadius: BorderRadius.circular(13),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFF242426).withOpacity(0.4),
+                              blurRadius: 10,
+                              spreadRadius: 2,
+                            ),
+                          ],
+                          border: Border.all(color: Colors.white, width: 2.5),
+                        ),
+                        child: const Icon(Icons.directions_bus_filled_rounded, color: Color(0xFFFF7A33), size: 23),
+                      ),
+                      Container(
+                        width: 3,
+                        height: 10,
+                      color: const Color(0xFF242426),
+                      ),
+                    ],
                   ),
                 ),
             ];
 
-            return Stack(
-              children: [
-                // Full-screen map
-                ClipRRect(
-                  borderRadius: BorderRadius.zero,
-                  child: FlutterMap(
+            if (widget.compactMapOnly) {
+              return FlutterMap(
+                mapController: _mapController ??= MapController(),
+                options: MapOptions(
+                  initialCenter: alignedBusLatLng,
+                  initialZoom: 15,
+                  maxZoom: 17,
+                  // Embedded in the scrolling home page: one-finger drags must
+                  // scroll the page, so only pinch / double-tap zoom here.
+                  interactionOptions: const InteractionOptions(
+                    flags: InteractiveFlag.pinchZoom | InteractiveFlag.doubleTapZoom,
+                  ),
+                  onMapReady: () {
+                    _isMapReady = true;
+                    if (_routeStops.isNotEmpty) {
+                      Future.delayed(const Duration(milliseconds: 300), () {
+                        _fitMapToShowAllStops(_routeStops.map((s) => s.location).toList());
+                      });
+                    }
+                  },
+                ),
+                children: [
+                  TileLayer(
+                    urlTemplate: 'https://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
+                    subdomains: const ['mt0', 'mt1', 'mt2', 'mt3'],
+                    userAgentPackageName: 'com.schoolgate.app',
+                    tileProvider: NetworkTileProvider(),
+                  ),
+                  PolylineLayer(polylines: routeDisplayPolylines),
+                  MarkerLayer(markers: [...markers, ...routeTurnMarkers]),
+                  const RichAttributionWidget(
+                    alignment: AttributionAlignment.bottomRight,
+                    showFlutterMapAttribution: false,
+                    attributions: [TextSourceAttribution('© Google')],
+                  ),
+                ],
+              );
+            }
+
+            return LayoutBuilder(
+              builder: (context, constraints) {
+                final fullHeight = constraints.maxHeight;
+                final collapsedSheetExtent =
+                    (400 / max(1.0, fullHeight)).clamp(0.32, 0.62).toDouble();
+                if (!_hasInitializedTrackingSheetExtent) {
+                  _trackingSheetExtent.value = collapsedSheetExtent;
+                  _hasInitializedTrackingSheetExtent = true;
+                }
+                return Stack(
+                  children: [
+                    // Keep all map layers inside the space above the sheet.
+                    AnimatedBuilder(
+                      animation: _trackingSheetExtent,
+                      builder: (context, child) {
+                        final extent = _trackingSheetExtent.value;
+                        return Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          height: fullHeight * (1 - extent),
+                          child: ClipRect(
+                            child: FlutterMap(
                     mapController: _mapController ??= MapController(),
                     options: MapOptions(
                       initialCenter: alignedBusLatLng,
                       initialZoom: 15,
+                      maxZoom: 17,
+                      interactionOptions: const InteractionOptions(
+                        flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+                      ),
                       onPositionChanged: (position, hasGesture) {
-                        if (hasGesture && mounted) {
-                          // User panned manually — disable auto-follow like Google Maps
-                          if (_isFollowMode) {
-                            setState(() => _isFollowMode = false);
-                          }
-                          // Track rotation for compass widget
-                          setState(() => _mapRotation = -(position.rotation ?? 0));
+                        // User panned manually — disable auto-follow like Google Maps.
+                        // Rotation is disabled on this map, so only rebuild when
+                        // follow mode actually changes (not on every pan frame).
+                        if (hasGesture && mounted && _isFollowMode) {
+                          setState(() => _isFollowMode = false);
                         }
                       },
                       onMapReady: () {
                         _isMapReady = true;
-                        if (_routeStops.isNotEmpty) {
-                          Future.delayed(const Duration(milliseconds: 300), () {
-                            _fitMapToShowAllStops(_routeStops.map((s) => s.location).toList());
-                          });
-                        }
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (!mounted || !_isMapReady || _mapController == null) return;
+                          final busLocation = _displayBusLocation ?? alignedBusLatLng;
+                          _mapController!.move(
+                            _mapCenterForVisibleLocation(busLocation),
+                            max(_mapController!.camera.zoom, 16),
+                          );
+                        });
                       },
                     ),
                     children: [
                       TileLayer(
-                        urlTemplate: 'https://a.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
-                        retinaMode: true,
+                        urlTemplate: 'https://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
+                        subdomains: const ['mt0', 'mt1', 'mt2', 'mt3'],
                         userAgentPackageName: 'com.schoolgate.app',
+                        tileProvider: NetworkTileProvider(),
                       ),
                       PolylineLayer(polylines: routeDisplayPolylines),
                       MarkerLayer(
@@ -2136,9 +2447,17 @@ class _LiveBusMapState extends State<_LiveBusMap> {
                           ...routeTurnMarkers,
                         ],
                       ),
+                      const RichAttributionWidget(
+                        alignment: AttributionAlignment.bottomRight,
+                        showFlutterMapAttribution: false,
+                        attributions: [TextSourceAttribution('© Google')],
+                      ),
                     ],
-                  ),
-                ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
 
                 // Loading indicator
                 if (_routePolylinesLoading)
@@ -2149,89 +2468,96 @@ class _LiveBusMapState extends State<_LiveBusMap> {
                     child: LinearProgressIndicator(minHeight: 3),
                   ),
 
-                // Compass (top-right) — tap to reset north, always visible
+                // Stops toggle (dark pill, matching the supplied reference).
                 Positioned(
-                  top: 16,
-                  right: 16,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      shape: BoxShape.circle,
-                      boxShadow: const [
-                        BoxShadow(color: Color(0x33000000), blurRadius: 8, offset: Offset(0, 2)),
-                      ],
-                    ),
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        onTap: () {
-                          if (_isMapReady) _mapController?.rotate(0);
-                          setState(() => _mapRotation = 0);
-                        },
-                        customBorder: const CircleBorder(),
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Transform.rotate(
-                            angle: (-_mapRotation) * (pi / 180),
-                            child: const Icon(Icons.navigation, color: Color(0xFF2563EB), size: 24),
+                  top: 52,
+                  left: 16,
+                  child: GestureDetector(
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      setState(() => _showAllStops = !_showAllStops);
+                    },
+                    child: Container(
+                      width: 116,
+                      height: 42,
+                      padding: const EdgeInsets.symmetric(horizontal: 13),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF343434),
+                        borderRadius: BorderRadius.circular(24),
+                        boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 8, offset: Offset(0, 3))],
+                      ),
+                      child: Row(
+                        children: [
+                          const Text('Stops', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)),
+                          const Spacer(),
+                          Container(
+                            width: 44,
+                            height: 26,
+                            padding: const EdgeInsets.all(2),
+                            decoration: BoxDecoration(
+                              color: _showAllStops ? p.accent : const Color(0xFF5A5A5A),
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: AnimatedAlign(
+                              duration: const Duration(milliseconds: 160),
+                              curve: Curves.easeOut,
+                              alignment: _showAllStops ? Alignment.centerRight : Alignment.centerLeft,
+                              child: Container(
+                                width: 22,
+                                height: 22,
+                                decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                              ),
+                            ),
                           ),
-                        ),
+                        ],
                       ),
                     ),
                   ),
                 ),
 
-                // Top-Left Back Button
+                // White close control in the upper-right corner.
                 if (Navigator.canPop(context))
                   Positioned(
                     top: 50,
-                    left: 20,
-                    child: GestureDetector(
-                      onTap: () {
-                        Navigator.pop(context);
-                      },
-                      child: Container(
-                        width: 44, height: 44,
-                        decoration: const BoxDecoration(
-                          color: Colors.white, 
-                          shape: BoxShape.circle, 
-                          boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 10, offset: Offset(0, 5))]
-                        ),
-                        alignment: Alignment.center,
-                        child: const Icon(Icons.arrow_back, color: Colors.black, size: 24),
-                      ),
-                    ),
-                  ),
-
-                // Top Center LIVE Badge
-                Positioned(
-                  top: 50,
-                  left: 0, right: 0,
-                  child: IgnorePointer(
-                    child: Center(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: Colors.white, 
-                          borderRadius: BorderRadius.circular(20), 
-                          boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 10, offset: Offset(0, 5))]
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(width: 8, height: 8, decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle)),
-                            const SizedBox(width: 8),
-                            const Text('LIVE TRACKING', style: TextStyle(color: Colors.red, fontWeight: FontWeight.w900, fontSize: 13, letterSpacing: 1)),
-                          ],
+                    right: 16,
+                    child: Material(
+                      color: p.surface,
+                      shape: const CircleBorder(),
+                      elevation: 5,
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () {
+                          HapticFeedback.lightImpact();
+                          Navigator.pop(context);
+                        },
+                        child: SizedBox(
+                          width: 46,
+                          height: 46,
+                          child: Icon(Icons.close_rounded, color: p.textPrimary, size: 25),
                         ),
                       ),
                     ),
                   ),
-                ),
 
                 // Draggable Bottom Sheet overlay
-                _buildTrackingSheet(displayedBusLatLng, etaResult, speed),
-              ],
+                Positioned.fill(
+                  child: _buildTrackingSheet(
+                    displayedBusLatLng,
+                    etaResult,
+                    speed,
+                    arrivalStop?.name ?? stopName,
+                    nextStop: nextRouteStop,
+                    upcomingStops: upcomingStops,
+                    stopsAhead: stopsAhead,
+                    isBoardNow: isBoardNow,
+                    arrivalDistanceKm: arrivalRouteDistanceKm ?? arrivalDistanceKm,
+                    viewportHeight: fullHeight,
+                    collapsedSheetExtent: collapsedSheetExtent,
+                  ),
+                ),
+                  ],
+                );
+              },
             );
           },
         );
@@ -2239,165 +2565,470 @@ class _LiveBusMapState extends State<_LiveBusMap> {
     );
   }
 
-  Widget _buildTrackingSheet(latlng.LatLng targetLocation, _EtaResult eta, double? speed) {
-    return Positioned(
-      bottom: 30,
-      left: 20,
-      right: 20,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.end,
+  Widget _buildTrackingSheet(
+    latlng.LatLng targetLocation,
+    _EtaResult eta,
+    double? speed,
+    String? stopName, {
+    required _RouteStopView? nextStop,
+    required List<_RouteStopView> upcomingStops,
+    required int stopsAhead,
+    required bool isBoardNow,
+    required double? arrivalDistanceKm,
+    required double viewportHeight,
+    required double collapsedSheetExtent,
+  }) {
+    final busLabel = (widget.busNumber ?? widget.busId).toUpperCase();
+    final routeText = _routeName.isNotEmpty ? _routeName : 'Route $busLabel';
+    final requestedExpandedExtent = min(0.86, max(0.63, 1 - 112 / viewportHeight));
+    if (_expandedSheetExtentCache == null ||
+        (_expandedSheetExtentCache! - requestedExpandedExtent).abs() > 0.01) {
+      _expandedSheetExtentCache = requestedExpandedExtent;
+    }
+    final expandedSheetExtent = _expandedSheetExtentCache!;
+    final timelineStopsCount = min(
+      upcomingStops.length,
+      min(5, max(1, ((viewportHeight * expandedSheetExtent - 420) / 48).floor())),
+    );
+    final isCloser = !isBoardNow && arrivalDistanceKm != null && arrivalDistanceKm <= 0.3;
+    final arrivalColor = isBoardNow
+        ? const Color(0xFF0E9F6E)
+        : isCloser ? const Color(0xFF1689E8) : p.accent;
+
+    return ValueListenableBuilder<double>(
+      valueListenable: _trackingSheetExtent,
+      builder: (context, extent, child) => Stack(
         children: [
-          // Recenter FAB
-          if (!_isFollowMode)
-            GestureDetector(
-              onTap: () {
-                _animateRecenterTo(targetLocation, zoom: 16, enableFollow: true, heading: _derivedHeading);
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: viewportHeight * extent,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onVerticalDragStart: (_) => _sheetResizeController?.stop(),
+              onVerticalDragUpdate: (details) {
+                final nextExtent = _trackingSheetExtent.value - details.delta.dy / viewportHeight;
+                _trackingSheetExtent.value = nextExtent.clamp(collapsedSheetExtent, expandedSheetExtent).toDouble();
+              },
+              onVerticalDragEnd: (details) {
+                final velocity = details.primaryVelocity ?? 0;
+                final currentExtent = _trackingSheetExtent.value;
+                final target = velocity < -80 || (velocity.abs() <= 80 && currentExtent >= 0.70)
+                    ? expandedSheetExtent
+                    : collapsedSheetExtent;
+                _animateSheetTo(target);
               },
               child: Container(
-                width: 50, height: 50,
-                margin: const EdgeInsets.only(bottom: 20),
-                decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 10, offset: Offset(0, 5))]),
-                child: const Icon(Icons.my_location, color: Color(0xFF2563EB), size: 24),
-              ),
-            ),
-          
-          // Modern Clean Tracking Card
-          Container(
-            padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(24),
+              color: p.background,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
               boxShadow: const [
-                BoxShadow(color: Colors.black26, blurRadius: 20, offset: Offset(0, 10)),
+                BoxShadow(color: Color(0x22000000), blurRadius: 20, offset: Offset(0, -4)),
               ],
             ),
             child: Column(
+              mainAxisSize: MainAxisSize.max,
               children: [
-                // Bus info header
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Bus ${(widget.busNumber ?? widget.busId).toUpperCase()}',
-                          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Colors.black87),
+                // Drag handle
+                InkWell(
+                  onTap: () => _animateSheetTo(extent > 0.7 ? collapsedSheetExtent : expandedSheetExtent),
+                  child: SizedBox(
+                    width: double.infinity,
+                    height: 40,
+                    child: Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: p.border,
+                          borderRadius: BorderRadius.circular(2),
                         ),
-                        const SizedBox(height: 4),
+                      ),
+                    ),
+                  ),
+                ),
+
+                Expanded(
+                  child: SingleChildScrollView(
+                    physics: const NeverScrollableScrollPhysics(),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // ── Top row: yellow bus icon + route marquee + action ─────────────
+                      Row(
+                        children: [
+                          ZestRingIcon(icon: Icons.directions_bus_filled_rounded, color: p.accent, size: 50),
+                          const SizedBox(width: 12),
+                          // Route info with marquee
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                // Bus number + style tag
+                                Row(
+                                  children: [
+                                    Text(
+                                      busLabel,
+                                      style: TextStyle(
+                                        fontSize: 20,
+                                        fontWeight: FontWeight.w700,
+                                        color: p.textPrimary,
+                                        letterSpacing: -0.5,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    ZestChip(label: 'LIVE', color: p.accent),
+                                  ],
+                                ),
+                                const SizedBox(height: 2),
+                                // Marquee scrolling route name
+                                SizedBox(
+                                  height: 18,
+                                  child: Marquee(
+                                    text: routeText,
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      color: p.textSecondary,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                    scrollAxis: Axis.horizontal,
+                                    blankSpace: 60,
+                                    velocity: 40,
+                                    pauseAfterRound: const Duration(seconds: 2),
+                                    startPadding: 0,
+                                    crossAxisAlignment: CrossAxisAlignment.center,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+
+                      const SizedBox(height: 14),
+                      Divider(height: 1, color: p.border),
+                      const SizedBox(height: 12),
+
+                      // ── Nearest stop row ─────────────────────────────────────────────
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                width: 20, height: 20,
+                                decoration: BoxDecoration(
+                                  color: p.textPrimary,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Icon(Icons.directions_bus_rounded, color: p.surface, size: 12),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                'Next Stop',
+                                style: TextStyle(fontSize: 14, color: p.textSecondary, fontWeight: FontWeight.w500),
+                              ),
+                            ],
+                          ),
+                          Text(
+                            'Vehicle No: $busLabel',
+                            style: TextStyle(fontSize: 13, color: p.textSecondary, fontWeight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+
+                      // Stop name (bold + underlined like Google Maps)
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              (nextStop?.name ?? stopName) != null && (nextStop?.name ?? stopName)!.isNotEmpty
+                                  ? (nextStop?.name ?? stopName)!
+                                  : 'No upcoming stops',
+                              style: TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w700,
+                                color: p.textPrimary,
+                              ),
+                            ),
+                          ),
+                          // Google Maps icon
+                          Container(
+                            padding: const EdgeInsets.all(6),
+                            child: Icon(Icons.map_outlined, color: p.accent, size: 22),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+
+                      // ── ETA bubbles (stops passed + stops ahead) ──────────────────────
+                      Row(
+                        children: [
+                          // Remaining stops on the route
+                          Expanded(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              decoration: BoxDecoration(
+                                color: p.surface,
+                                borderRadius: BorderRadius.circular(18),
+                              ),
+                              child: Column(
+                                children: [
+                                  Text(
+                                    stopsAhead.toString().padLeft(2, '0'),
+                                    style: TextStyle(
+                                      fontSize: 30,
+                                      fontWeight: FontWeight.w900,
+                                      color: p.textPrimary,
+                                      letterSpacing: -1,
+                                    ),
+                                  ),
+                                  Text(
+                                    'STOPS',
+                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: p.textSecondary, letterSpacing: 0.5),
+                                  ),
+                                  Text(
+                                    'AHEAD',
+                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: p.textSecondary, letterSpacing: 0.5),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          // Arrival estimate to the selected stop
+                          Expanded(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              decoration: BoxDecoration(
+                                color: arrivalColor,
+                                borderRadius: BorderRadius.circular(18),
+                              ),
+                              child: Column(
+                                children: [
+                                  Text(
+                                    isBoardNow ? 'Board Now' : isCloser ? 'Closer to your stop' : eta.etaLabel,
+                                    style: TextStyle(
+                                      fontSize: isBoardNow ? 20 : isCloser ? 15 : 26,
+                                      fontWeight: FontWeight.w900,
+                                      color: Colors.white,
+                                      letterSpacing: -0.5,
+                                    ),
+                                    textAlign: TextAlign.center,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  Text(
+                                    isBoardNow ? 'AT YOUR STOP' : isCloser ? 'ARRIVING SOON' : 'UNTIL YOUR STOP',
+                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white70, letterSpacing: 0.5),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+
+                      // ── Bus arrival info ──────────────────────────────────────────────
+                      if (_routeStops.isNotEmpty)
                         Row(
                           children: [
-                            Container(width: 8, height: 8, decoration: const BoxDecoration(color: Colors.green, shape: BoxShape.circle)),
-                            const SizedBox(width: 6),
-                            const Text('On Route', style: TextStyle(color: Colors.green, fontWeight: FontWeight.w700)),
+                            // Small bus thumbnail
+                            Container(
+                              width: 32, height: 40,
+                              decoration: BoxDecoration(
+                                color: p.surfaceAlt,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: p.border),
+                              ),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.directions_bus_filled, color: p.textSecondary, size: 18),
+                                  Container(
+                                    width: 10, height: 6,
+                                    decoration: BoxDecoration(
+                                      color: p.info,
+                                      borderRadius: const BorderRadius.vertical(bottom: Radius.circular(3)),
+                                    ),
+                                    child: CustomPaint(
+                                      painter: _DownArrowPainter(color: p.info, small: true),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    isBoardNow
+                                        ? 'Bus has reached ${stopName ?? "your stop"}. Board now.'
+                                        : 'Bus arrives at ${stopName != null && stopName.isNotEmpty ? stopName : "your stop"} in ${eta.etaLabel}',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      color: p.textPrimary,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  InkWell(
+                                  onTap: () => _animateSheetTo(
+                                    extent > 0.7 ? collapsedSheetExtent : expandedSheetExtent,
+                                  ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(top: 3, right: 8, bottom: 3),
+                                      child: Row(
+                                        children: [
+                                          Icon(Icons.location_on_outlined, size: 13, color: p.textTertiary),
+                                          const SizedBox(width: 3),
+                                          Text(
+                                            extent > 0.7
+                                                ? 'Hide upcoming stops & timings'
+                                                : 'View upcoming stops & timings',
+                                            style: TextStyle(fontSize: 14, color: p.accent, fontWeight: FontWeight.w600),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ],
                         ),
-                      ],
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE8F5E9),
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Column(
-                        children: [
-                          Text(
-                            eta.etaLabel,
-                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Color(0xFF00C853)),
+
+                      if (extent > 0.68 && timelineStopsCount > 0)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 10, left: 42, right: 4),
+                          child: Column(
+                            children: List.generate(timelineStopsCount, (index) {
+                                final stop = upcomingStops[index];
+                                final busProgress = _lastAlignedRouteProgressKm ?? _routeProgressForPoint(targetLocation);
+                                final stopProgress = _routeProgressForStop(stop);
+                                final distanceAhead = busProgress != null && stopProgress != null
+                                    ? max(0.0, stopProgress - busProgress)
+                                    : _distanceKm(targetLocation.latitude, targetLocation.longitude, stop.location.latitude, stop.location.longitude);
+                                final estimatedMinutes = (distanceAhead / ((speed != null && speed > 3 ? speed : 18) / 60)).ceil();
+                                final isFirst = index == 0;
+                                return InkWell(
+                                  onLongPress: () => _showStopDetails(stop),
+                                  child: SizedBox(
+                                    height: 48,
+                                    child: Row(
+                                      children: [
+                                        SizedBox(
+                                          width: 24,
+                                          child: Column(
+                                            children: [
+                                              Container(
+                                                width: 11,
+                                                height: 11,
+                                                margin: const EdgeInsets.only(top: 5),
+                                                decoration: BoxDecoration(
+                                                  color: isFirst ? p.accent : p.border,
+                                                  shape: BoxShape.circle,
+                                                ),
+                                              ),
+                                              if (index < timelineStopsCount - 1)
+                                                Expanded(child: Container(width: 2, color: p.border)),
+                                            ],
+                                          ),
+                                        ),
+                                        Expanded(
+                                          child: Text(
+                                            stop.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(fontSize: 15, fontWeight: isFirst ? FontWeight.w700 : FontWeight.w500, color: p.textPrimary),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Column(
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          crossAxisAlignment: CrossAxisAlignment.end,
+                                          children: [
+                                            Text(
+                                              isFirst ? 'Next' : '${estimatedMinutes}m',
+                                              style: TextStyle(fontSize: 13, color: isFirst ? p.accent : p.textSecondary, fontWeight: FontWeight.w600),
+                                            ),
+                                            if (stop.time != null && stop.time!.isNotEmpty)
+                                              Text(stop.time!, style: TextStyle(fontSize: 11, color: p.textTertiary)),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              }),
                           ),
-                          const Text('to your stop', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Colors.grey)),
-                        ],
+                        ),
+
+                      const SizedBox(height: 20),
+                    ],
                       ),
                     ),
-                  ],
-                ),
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 15),
-                  child: Divider(color: Color(0xFFEEEEEE), thickness: 1),
-                ),
-                // Driver info footer
-                Row(
-                  children: [
-                    Container(
-                      width: 45, height: 45,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF0F0F0),
-                        borderRadius: BorderRadius.circular(12),
-                        image: const DecorationImage(image: AssetImage('assets/profile_placeholder.png'), fit: BoxFit.cover),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(widget.driverName ?? 'Unknown Driver', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                          const SizedBox(height: 2),
-                          Text('Driver ${widget.driverPhone != null && widget.driverPhone!.isNotEmpty ? "• " + widget.driverPhone! : ""}', style: const TextStyle(fontSize: 12, color: Colors.grey, fontWeight: FontWeight.w600)),
-                        ],
-                      ),
-                    ),
-                    /*
-                    GestureDetector(
-                      onTap: () {},
-                      child: Container(
-                        width: 40, height: 40,
-                        decoration: const BoxDecoration(color: Color(0xFFF0F9FF), shape: BoxShape.circle),
-                        child: const Icon(Icons.phone, color: Color(0xFF0284C7), size: 18),
-                      ),
-                    ),
-                    */
-                  ],
+                  ),
                 ),
               ],
             ),
+            ),
           ),
+        ),
+          if (extent <= 0.74)
+            Positioned(
+              right: 16,
+              bottom: viewportHeight * extent + 12,
+              child: GestureDetector(
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  _animateRecenterTo(targetLocation, zoom: 16, enableFollow: true);
+                },
+                child: Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: p.surface,
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(color: p.shadow, blurRadius: 8, offset: const Offset(0, 3)),
+                    ],
+                  ),
+                  child: Icon(Icons.my_location_rounded, color: p.textPrimary, size: 23),
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
 
   _EtaResult _buildEta({
-    required DateTime now,
-    required String? scheduledStopTimeRaw,
     required latlng.LatLng busLocation,
     required latlng.LatLng? stopLocation,
     required double? speedKmh,
+    double? alongRouteDistanceKm,
   }) {
-    if (scheduledStopTimeRaw == null) {
-      return _speedBasedEta(stopLocation: stopLocation, busLocation: busLocation, speedKmh: speedKmh)
-          .copyWith(modeLabel: 'Live speed (no schedule)');
-    }
-    final scheduledTime = _parseScheduledTime(now, scheduledStopTimeRaw);
-    if (scheduledTime == null) {
-      return _speedBasedEta(stopLocation: stopLocation, busLocation: busLocation, speedKmh: speedKmh)
-          .copyWith(modeLabel: 'Live speed (no schedule)');
-    }
-    final scheduledMinutesLeft = scheduledTime.difference(now).inMinutes;
-    final delayMinutes = now.isAfter(scheduledTime) ? now.difference(scheduledTime).inMinutes : 0;
-    const delayThresholdMinutes = 2;
-    if (delayMinutes >= delayThresholdMinutes) {
-      final liveEta = _speedBasedEta(
-        stopLocation: stopLocation,
-        busLocation: busLocation,
-        speedKmh: speedKmh,
-      );
-      return liveEta.copyWith(
-        modeLabel: 'Live speed (delayed by ${delayMinutes}m)',
-      );
-    }
-    final safeMinutes = scheduledMinutesLeft < 0 ? 0 : scheduledMinutesLeft;
-    return _EtaResult(
-      etaLabel: safeMinutes == 0 ? 'Arriving now' : '$safeMinutes min',
-      modeLabel: 'Scheduled stop time',
-    );
+    return _speedBasedEta(
+      stopLocation: stopLocation,
+      busLocation: busLocation,
+      speedKmh: speedKmh,
+      alongRouteDistanceKm: alongRouteDistanceKm,
+    ).copyWith(modeLabel: alongRouteDistanceKm != null ? 'Live route estimate' : 'Live distance estimate');
   }
 
   _EtaResult _speedBasedEta({
     required latlng.LatLng? stopLocation,
     required latlng.LatLng busLocation,
     required double? speedKmh,
+    double? alongRouteDistanceKm,
   }) {
     if (stopLocation == null) {
       return const _EtaResult(
@@ -2406,45 +3037,26 @@ class _LiveBusMapState extends State<_LiveBusMap> {
       );
     }
 
-    final distanceKm = _distanceKm(busLocation.latitude, busLocation.longitude, stopLocation.latitude, stopLocation.longitude);
-    final usableSpeed = (speedKmh != null && speedKmh > 3) ? speedKmh : 20.0;
+    final distanceKm = alongRouteDistanceKm ?? _distanceKm(busLocation.latitude, busLocation.longitude, stopLocation.latitude, stopLocation.longitude);
+    if (distanceKm <= 0.06) {
+      return const _EtaResult(etaLabel: 'Board Now', modeLabel: 'At stop');
+    }
+    final usableSpeed = (speedKmh != null && speedKmh > 3) ? speedKmh : 18.0;
     final etaMinutes = ((distanceKm / usableSpeed) * 60).ceil();
 
     if (etaMinutes <= 0) {
       return const _EtaResult(
-        etaLabel: 'Arriving now',
+        etaLabel: 'Board Now',
         modeLabel: 'Live speed',
       );
     }
 
     return _EtaResult(
-      etaLabel: '$etaMinutes min',
+      etaLabel: '${max(1, etaMinutes)}m',
       modeLabel: speedKmh != null && speedKmh > 3
           ? 'Live speed'
           : 'Live speed (fallback avg)',
     );
-  }
-
-  DateTime? _parseScheduledTime(DateTime now, String? raw) {
-    if (raw == null || raw.trim().isEmpty) {
-      return null;
-    }
-
-    final value = raw.trim();
-    final asDateTime = DateTime.tryParse(value);
-    if (asDateTime != null) {
-      return DateTime(now.year, now.month, now.day, asDateTime.hour, asDateTime.minute);
-    }
-
-    for (final pattern in const ['HH:mm', 'H:mm', 'hh:mm a', 'h:mm a']) {
-      try {
-        final parsed = DateFormat(pattern).parseStrict(value);
-        return DateTime(now.year, now.month, now.day, parsed.hour, parsed.minute);
-      } catch (_) {
-        // Keep trying alternate patterns.
-      }
-    }
-    return null;
   }
 
   double _distanceKm(double lat1, double lon1, double lat2, double lon2) {
@@ -2527,5 +3139,57 @@ class _EtaResult {
       modeLabel: modeLabel ?? this.modeLabel,
     );
   }
+}
+
+class _DownArrowPainter extends CustomPainter {
+  final Color color;
+  final bool small;
+
+  const _DownArrowPainter({required this.color, this.small = false});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+
+    final path = Path();
+    path.moveTo(0, 0);
+    path.lineTo(size.width, 0);
+    path.lineTo(size.width / 2, size.height);
+    path.close();
+
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _DownArrowPainter oldDelegate) {
+    return oldDelegate.color != color || oldDelegate.small != small;
+  }
+}
+
+class _BusDirectionArrowPainter extends CustomPainter {
+  const _BusDirectionArrowPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(0, 0)
+      ..lineTo(size.width, 0)
+      ..lineTo(size.width / 2, size.height)
+      ..close();
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4
+        ..strokeJoin = StrokeJoin.round,
+    );
+    canvas.drawPath(path, Paint()..color = const Color(0xFF1689E8));
+  }
+
+  @override
+  bool shouldRepaint(covariant _BusDirectionArrowPainter oldDelegate) => false;
 }
 
