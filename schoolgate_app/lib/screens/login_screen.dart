@@ -36,7 +36,11 @@ class _LoginScreenState extends State<LoginScreen> {
     final pin = _pinController.text.trim();
 
     if (userId.isEmpty || pin.isEmpty) {
-      _showErrorDialog("Missing Info", "Please enter your ID and Password to continue.");
+      _showErrorDialog("Missing Info", "Please enter your ID and PIN to continue.");
+      return;
+    }
+    if (!RegExp(r'^\d{6}$').hasMatch(pin)) {
+      _showErrorDialog("Check your PIN", "Your PIN is 6 digits.");
       return;
     }
 
@@ -55,6 +59,21 @@ class _LoginScreenState extends State<LoginScreen> {
         pin: pin,
         role: _role,
       );
+      // First sign-in with no PIN yet: the server also wants a child's date of birth.
+      if (!success && authService.needsChildDob && mounted) {
+        final dob = await _askChildDob();
+        if (dob != null) {
+          success = await authService.loginWithPIN(
+            userId: userId,
+            pin: pin,
+            role: _role,
+            childDob: dob,
+          );
+        } else {
+          if (mounted) setState(() => _loading = false);
+          return;
+        }
+      }
     } catch (e) {
       debugPrint("Login error: $e");
     }
@@ -84,6 +103,53 @@ class _LoginScreenState extends State<LoginScreen> {
       );
       return;
     }
+  }
+
+  /// Returns yyyy-MM-dd, or null if cancelled.
+  Future<String?> _askChildDob() async {
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('First-time sign in', style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: -0.3)),
+        content: const Text(
+          "To make sure it's really you, choose your child's date of birth.",
+          style: TextStyle(fontSize: 14, height: 1.4),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Choose date', style: TextStyle(fontWeight: FontWeight.w600)),
+          ),
+        ],
+      ),
+    );
+    if (go != true || !mounted) return null;
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: DateTime(now.year - 8, 6, 1),
+      firstDate: DateTime(now.year - 25),
+      lastDate: now,
+      initialEntryMode: DatePickerEntryMode.calendarOnly,
+      helpText: "CHILD'S DATE OF BIRTH",
+    );
+    if (picked == null) return null;
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${picked.year}-${two(picked.month)}-${two(picked.day)}';
+  }
+
+  void _showHelp() {
+    HapticFeedback.lightImpact();
+    _showErrorDialog(
+      'Trouble signing in?',
+      _role == 'parent'
+          ? "First time? Use your phone number as the Parent ID and the last 6 digits of that number as the PIN. "
+              "We'll also ask your child's date of birth, then you choose your own PIN.\n\n"
+              "Forgot your PIN? Call the school office. They'll give you a one-time code to use as your PIN, then you choose a new one."
+          : "First time or forgot your PIN? Ask the school office for a one-time code. Use it as your PIN, then choose your own PIN.",
+    );
   }
 
   void _showErrorDialog(String title, String message) {
@@ -174,29 +240,37 @@ class _LoginScreenState extends State<LoginScreen> {
                               ),
                               const SizedBox(height: 8),
                               Text(
-                                'Enter your credentials to access the portal.',
+                                'Enter your ID and 6-digit PIN to continue.',
                                 style: TextStyle(
                                   fontSize: 14,
                                   color: p.textSecondary,
                                   height: 1.4,
                                 ),
                               ),
+                              if (context.watch<AuthService>().notice != null) ...[
+                                const SizedBox(height: 12),
+                                Text(
+                                  context.watch<AuthService>().notice!,
+                                  style: TextStyle(fontSize: 13, color: p.accent, fontWeight: FontWeight.w600, height: 1.4),
+                                ),
+                              ],
                               const SizedBox(height: 30),
 
                               // INPUTS
                               _buildInputField(
-                                label: _role == 'parent' ? 'PARENT ID' : 'USERNAME / ID',
-                                hint: _role == 'parent' ? 'P12345' : 'staff_01',
+                                label: _role == 'parent' ? 'PARENT ID (PHONE NUMBER)' : 'STAFF ID',
+                                hint: _role == 'parent' ? '98XXXXXXXX' : 'SVVF01',
                                 controller: _userIdController,
                                 keyboardType: TextInputType.text,
                                 textInputAction: TextInputAction.next,
                               ),
                               const SizedBox(height: 20),
                               _buildInputField(
-                                label: 'PASSWORD',
-                                hint: '••••••••',
+                                label: 'PIN',
+                                hint: '••••••',
                                 controller: _pinController,
                                 isPassword: true,
+                                digitsOnly: true,
                                 textInputAction: TextInputAction.done,
                                 onSubmitted: (_) {
                                   if (!_loading) _handleLogin();
@@ -230,6 +304,9 @@ class _LoginScreenState extends State<LoginScreen> {
                               Padding(
                                 padding: const EdgeInsets.only(top: 25.0, bottom: 20),
                                 child: Center(
+                                  child: GestureDetector(
+                                  onTap: _showHelp,
+                                  behavior: HitTestBehavior.opaque,
                                   child: RichText(
                                     text: TextSpan(
                                       text: 'Trouble signing in? ',
@@ -249,6 +326,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                         ),
                                       ],
                                     ),
+                                  ),
                                   ),
                                 ),
                               ),
@@ -273,6 +351,7 @@ class _LoginScreenState extends State<LoginScreen> {
     required String hint,
     required TextEditingController controller,
     bool isPassword = false,
+    bool digitsOnly = false,
     TextInputType keyboardType = TextInputType.text,
     TextInputAction? textInputAction,
     ValueChanged<String>? onSubmitted,
@@ -305,7 +384,10 @@ class _LoginScreenState extends State<LoginScreen> {
           TextField(
             controller: controller,
             obscureText: isPassword,
-            keyboardType: keyboardType,
+            keyboardType: digitsOnly ? TextInputType.number : keyboardType,
+            inputFormatters: digitsOnly
+                ? [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)]
+                : null,
             textInputAction: textInputAction,
             onSubmitted: onSubmitted,
             autocorrect: false,

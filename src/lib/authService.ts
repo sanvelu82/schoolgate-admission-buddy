@@ -7,12 +7,13 @@ import {
   updateDeviceIdentity,
 } from "./deviceService";
 
-// Simple authentication service with hardcoded credentials
-const VALID_CREDENTIALS = {
-  usernames: ["33050409003", "svvhitech2014@gmail.com"],
-  password: "SvvHitech2014@",
-};
-const ADMIN_LOGIN_PIN = "252364";
+// The username and password are checked by the `adminLogin` Cloud Function; the
+// password lives only in Secret Manager. On success the website signs in to
+// Firebase Auth with a custom token carrying role "admin", which the database
+// rules and Cloud Functions check.
+import { httpsCallable } from "firebase/functions";
+import { signInWithCustomToken, signOut } from "firebase/auth";
+import { auth, cloudFunctions } from "./firebase";
 
 const DEVICE_ID_KEY = "schoolgate_deviceId";
 const TOKEN_KEY = "authToken";
@@ -36,20 +37,12 @@ function getOrCreateDeviceId() {
 
 export const authService = {
   login: async (username: string, password: string) => {
-    // Simulate API call delay
-    await new Promise((resolve) => setTimeout(resolve, 500));
-
-    const isValidUsername = VALID_CREDENTIALS.usernames.some(
-      (cred) => cred.toLowerCase() === username.toLowerCase()
+    const call = httpsCallable<{ username: string; password: string }, { token: string; username: string }>(
+      cloudFunctions,
+      "adminLogin",
     );
-
-    if (!isValidUsername) {
-      throw new Error("Invalid username or email");
-    }
-
-    if (password !== VALID_CREDENTIALS.password) {
-      throw new Error("Invalid password");
-    }
+    const { data } = await call({ username: username.trim(), password });
+    await signInWithCustomToken(auth, data.token);
 
     const deviceId = getOrCreateDeviceId();
 
@@ -59,6 +52,7 @@ export const authService = {
     // Enforce device blocking before mutating session data
     const existingSession = await getDeviceSession(username.toLowerCase(), deviceId);
     if (existingSession?.isBlocked) {
+      await signOut(auth).catch(() => {});
       throw new Error("This device is blocked. Contact the administrator.");
     }
 
@@ -70,7 +64,8 @@ export const authService = {
     const needsEnrollment = !hasIdentity;
 
     // Return user object
-    const token = btoa(`${username}:${password}:${Date.now()}`);
+    // Only a "signed in" marker; the real session is the Firebase Auth user.
+    const token = crypto.randomUUID();
     localStorage.setItem(TOKEN_KEY, token);
     localStorage.setItem(USER_KEY, username.toLowerCase());
     if (hasIdentity) {
@@ -90,6 +85,7 @@ export const authService = {
   },
 
   logout: () => {
+    signOut(auth).catch(() => {});
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
     localStorage.removeItem(USER_NAME_KEY);
@@ -133,6 +129,13 @@ export const authService = {
       return null;
     }
 
+    // Sessions from before server sign-in (or signed out of Firebase) must log in again.
+    await auth.authStateReady();
+    if (auth.currentUser == null) {
+      authService.logout();
+      return null;
+    }
+
     const session = await getDeviceSession(email, deviceId);
 
     // If the device was removed or blocked from another device, force logout immediately.
@@ -157,9 +160,10 @@ export const authService = {
 
   enrollUser: async (email: string, name: string, role: string, adminPin?: string) => {
     if (role.toLowerCase() === "admin") {
-      if (!adminPin || adminPin.trim() !== ADMIN_LOGIN_PIN) {
-        throw new Error("Invalid Admin PIN");
-      }
+      if (!adminPin?.trim()) throw new Error("Invalid Admin PIN");
+      // Checked on the server (ADMIN_ENROLL_PIN secret), with a wrong-PIN limit.
+      const verify = httpsCallable<{ pin: string }, { ok: boolean }>(cloudFunctions, "verifyAdminPin");
+      await verify({ pin: adminPin.trim() });
     }
 
     const lowercaseEmail = email.toLowerCase();

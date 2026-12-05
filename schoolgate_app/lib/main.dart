@@ -6,6 +6,7 @@ import 'services/firebase_service.dart';
 import 'services/auth_service.dart';
 import 'services/notification_service.dart';
 import 'screens/login_screen.dart';
+import 'screens/set_pin_screen.dart';
 import 'screens/parent_home_screen.dart';
 import 'screens/driver_home_screen.dart';
 import 'screens/teacher_home_screen.dart';
@@ -145,6 +146,11 @@ class _AppRootState extends State<AppRoot> {
 
                 if (!authService.isAuthenticated) {
                   return const LoginScreen(key: ValueKey('screen_login'));
+                }
+
+                // Signed in with an old, office-reset or phone-number PIN: choose a new one first.
+                if (authService.mustSetPin) {
+                  return const SetPinScreen(key: ValueKey('screen_set_pin'));
                 }
 
                 // A notification started the app: show the list once logged in.

@@ -77,10 +77,8 @@ export async function addStaff(member: Omit<StaffMember, "id" | "staffId" | "pin
 
   await setDoc(counterRef, { [prefix]: nextNum }, { merge: true });
   
-  let pin = "123456";
-  if (normalizedPhone.length >= 6) {
-    pin = normalizedPhone.slice(-6);
-  }
+  // No PIN is stored. The office gives a one-time first-login code from
+  // "App Access → Reset App PIN", and the staff member sets their own PIN.
 
   let photoUrl = member.photo;
   if (photoUrl && photoUrl.startsWith("data:")) {
@@ -94,7 +92,6 @@ export async function addStaff(member: Omit<StaffMember, "id" | "staffId" | "pin
     ...member, 
     photo: photoUrl || null,
     staffId,
-    pin,
     phone: normalizedPhone, 
     createdAt: serverTimestamp() 
   }, { merge: true });

@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
@@ -9,19 +11,16 @@ import 'dart:convert';
 import '../models/index.dart';
 
 class AuthService extends ChangeNotifier {
-  static const String _parentsCollection = 'parents';
-  static const String _driversCollection = 'drivers';
   static const String _staffCollection = 'staff';
-  static const String _devParentId = 'PARENT001';
-  static const String _devParentPin = '123456';
-  static const String _devDriverId = 'DRIVER001';
-  static const String _devDriverPin = '654321';
   static const String _deviceIdPreferenceKey = 'schoolgate_device_id';
   static const String _sessionUserPreferenceKey = 'schoolgate_session_user';
   static const String _sessionDocPathPreferenceKey = 'schoolgate_session_doc_path';
   static const String _sessionNoncePreferenceKey = 'schoolgate_session_nonce';
   static const String _sessionDeviceIdPreferenceKey = 'schoolgate_session_device_id';
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  final FirebaseAuth _auth = FirebaseAuth.instance;
+  final FirebaseFunctions _functions = FirebaseFunctions.instanceFor(region: 'asia-southeast1');
+  StreamSubscription<User?>? _firebaseAuthSubscription;
   final Uuid _uuid = const Uuid();
 
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _sessionGuardSubscription;
@@ -34,8 +33,17 @@ class AuthService extends ChangeNotifier {
   AuthUser? _currentUser;
   String? _errorMessage;
   bool _isLoggingOut = false;
+  bool _mustSetPin = false;
+  bool _needsChildDob = false;
+  String? _notice;
 
   bool get isAuthenticated => _isAuthenticated;
+  /// Signed in with an old, office-reset or phone-number PIN: must choose a new PIN first.
+  bool get mustSetPin => _mustSetPin;
+  /// First sign-in of a parent with no PIN yet: the server also needs a child's date of birth.
+  bool get needsChildDob => _needsChildDob;
+  /// One-time message for the login screen (for example after being signed out).
+  String? get notice => _notice;
   bool get isInitializing => _isInitializing;
   bool get isLoggingOut => _isLoggingOut;
   AuthUser? get currentUser => _currentUser;
@@ -45,13 +53,18 @@ class AuthService extends ChangeNotifier {
     unawaited(_restoreSession());
   }
 
+  /// Checks the ID and PIN on the server (Cloud Function `appLogin`), then signs in
+  /// to Firebase with the returned token. The PIN is never compared on the phone.
   Future<bool> loginWithPIN({
     required String userId,
     required String pin,
     required String role, // 'parent' or 'staff'
+    String? childDob, // yyyy-MM-dd, only for a parent's first sign-in
   }) async {
     try {
       _errorMessage = null;
+      _needsChildDob = false;
+      _notice = null;
 
       final normalizedRole = role.trim().toLowerCase();
       if (normalizedRole != 'parent' && normalizedRole != 'staff') {
@@ -66,48 +79,44 @@ class AuthService extends ChangeNotifier {
         return false;
       }
 
-      final localFallbackSuccess = _tryLocalDevLogin(
-        userId: userId,
-        pin: pin,
-        role: normalizedRole,
-      );
-      if (localFallbackSuccess) {
-        notifyListeners();
-        return true;
-      }
-
-      final userDoc = await _findUserDocument(
-        role: normalizedRole,
-        userId: userId,
-      );
-
-      if (userDoc == null) {
-        _errorMessage =
-            normalizedRole == 'parent' ? 'Parent not found.' : 'Staff not found.';
+      final Map<String, dynamic> result;
+      try {
+        final response = await _functions.httpsCallable('appLogin').call<Map<String, dynamic>>({
+          'role': normalizedRole,
+          'loginId': userId.trim(),
+          'pin': pin.trim(),
+          if (childDob != null) 'childDob': childDob,
+        });
+        result = Map<String, dynamic>.from(response.data);
+      } on FirebaseFunctionsException catch (e) {
+        if (e.code == 'failed-precondition' && e.message == 'needs-child-dob') {
+          _needsChildDob = true;
+          _errorMessage = null;
+        } else {
+          _errorMessage = _friendlyError(e);
+        }
         notifyListeners();
         return false;
       }
 
-      final data = userDoc.data() as Map<String, dynamic>;
-      final isValid = _validateRolePin(
-        role: normalizedRole,
-        data: data,
-        inputPin: pin,
-      );
+      await _auth.signInWithCustomToken(result['token'] as String);
 
-      if (!isValid) {
-        _errorMessage = 'Invalid ID or PIN.';
+      final userDoc = await _firestore.doc(result['docPath'] as String).get();
+      if (!userDoc.exists) {
+        await _auth.signOut();
+        _errorMessage = 'Account not found.';
         notifyListeners();
         return false;
       }
-
-      final actualRole = normalizedRole == 'staff' ? (data['role']?.toString().toLowerCase() ?? 'driver') : normalizedRole;
+      final data = userDoc.data() ?? <String, dynamic>{};
+      final actualRole = (result['role'] ?? normalizedRole).toString().toLowerCase();
 
       final sessionClaim = await _claimSingleDeviceSession(
         userReference: userDoc.reference,
         role: actualRole,
       );
       if (!sessionClaim.allowed) {
+        await _auth.signOut();
         _errorMessage = sessionClaim.errorMessage;
         notifyListeners();
         return false;
@@ -119,6 +128,7 @@ class AuthService extends ChangeNotifier {
               .trim();
       final emailValue = (data['email'] ?? '').toString().trim();
 
+      _mustSetPin = result['mustSetPin'] == true;
       _isAuthenticated = true;
       _currentUser = AuthUser(
         id: userDoc.id,
@@ -138,21 +148,63 @@ class AuthService extends ChangeNotifier {
             : (data['photo'] ?? data['photoUrl'] ?? data['profilePhoto'])?.toString(),
       );
 
-      // Non-blocking best-effort last login update.
-      _updateLastLogin(
-        role: actualRole,
-        docId: userDoc.id,
-      );
-
       await _persistSession();
+      _watchFirebaseSignOut();
 
       notifyListeners();
       return true;
     } catch (e) {
-      _errorMessage = 'Login failed: $e';
+      _errorMessage = 'Could not sign in. Please check your internet connection and try again.';
+      debugPrint('Login failed: $e');
       notifyListeners();
       return false;
     }
+  }
+
+  /// Saves a new PIN (Cloud Function `setAppPin`, stored hashed on the server).
+  /// Returns null on success, or a message to show.
+  Future<String?> setNewPin(String newPin) async {
+    try {
+      final response = await _functions.httpsCallable('setAppPin').call<Map<String, dynamic>>({'newPin': newPin});
+      final token = response.data['token'] as String?;
+      if (token != null) {
+        await _auth.signInWithCustomToken(token);
+      }
+      _mustSetPin = false;
+      notifyListeners();
+      return null;
+    } on FirebaseFunctionsException catch (e) {
+      return _friendlyError(e);
+    } catch (e) {
+      debugPrint('setNewPin failed: $e');
+      return 'Could not save the PIN. Please check your internet connection and try again.';
+    }
+  }
+
+  String _friendlyError(FirebaseFunctionsException e) {
+    switch (e.code) {
+      case 'unauthenticated':
+      case 'resource-exhausted':
+      case 'invalid-argument':
+      case 'failed-precondition':
+      case 'permission-denied':
+      case 'not-found':
+        return e.message ?? 'Invalid ID or PIN.';
+      default:
+        return 'Could not reach the school server. Please check your internet connection and try again.';
+    }
+  }
+
+  /// If Firebase signs the user out (for example the office reset their PIN),
+  /// sign out of the app too.
+  void _watchFirebaseSignOut() {
+    _firebaseAuthSubscription?.cancel();
+    _firebaseAuthSubscription = _auth.authStateChanges().listen((user) {
+      if (user == null && _isAuthenticated && !_isLoggingOut) {
+        _notice = 'You were signed out. Please sign in again.';
+        unawaited(logout());
+      }
+    });
   }
 
   Future<void> logout() async {
@@ -170,7 +222,13 @@ class AuthService extends ChangeNotifier {
     } catch (e) {
       debugPrint('Logout: clearing persisted session failed: $e');
     }
+    _firebaseAuthSubscription?.cancel();
+    _firebaseAuthSubscription = null;
+    try {
+      await _auth.signOut();
+    } catch (_) {}
     _isAuthenticated = false;
+    _mustSetPin = false;
     _currentUser = null;
     _errorMessage = null;
     
@@ -181,6 +239,7 @@ class AuthService extends ChangeNotifier {
   @override
   void dispose() {
     _sessionGuardSubscription?.cancel();
+    _firebaseAuthSubscription?.cancel();
     super.dispose();
   }
 
@@ -188,168 +247,9 @@ class AuthService extends ChangeNotifier {
     return _isSixDigitPin(pin);
   }
 
-  Future<DocumentSnapshot?> _findUserDocument({
-    required String role,
-    required String userId,
-  }) async {
-    final collection = _firestore.collection(
-      role == 'parent' ? _parentsCollection : _staffCollection,
-    );
-
-    // 1) Fast path: direct doc id lookup.
-    final byDocId = await collection.doc(userId).get();
-    if (byDocId.exists) {
-      return byDocId;
-    }
-
-    // 2) Fallback: query common identifier fields.
-    final idFields = role == 'parent'
-      ? <String>['id', 'parentId', 'parentID', 'parentIdNumber', 'userId', 'phone']
-      : <String>['id', 'staffId', 'driverId', 'driverID', 'driverIdNumber', 'userId', 'phone'];
-
-    for (final field in idFields) {
-      final snapshot = await collection.where(field, isEqualTo: userId).limit(1).get();
-      if (snapshot.docs.isNotEmpty) {
-        return snapshot.docs.first;
-      }
-    }
-
-    if (role == 'staff') {
-      final drivers = _firestore.collection(_driversCollection);
-
-      final byDocIdInDrivers = await drivers.doc(userId).get();
-      if (byDocIdInDrivers.exists) {
-        return byDocIdInDrivers;
-      }
-
-      for (final field in const ['id', 'driverId', 'driverID', 'driverIdNumber', 'userId', 'phone']) {
-        final snapshot = await drivers
-            .where(field, isEqualTo: userId)
-            .limit(1)
-            .get();
-        if (snapshot.docs.isNotEmpty) {
-          return snapshot.docs.first;
-        }
-      }
-    }
-
-    return null;
-  }
-
-  bool _validateRolePin({
-    required String role,
-    required Map<String, dynamic> data,
-    required String inputPin,
-  }) {
-    if (role == 'parent') {
-      return _validateParentPin(data, inputPin);
-    }
-    return _validateStaffPin(data, inputPin);
-  }
-
-  bool _validateParentPin(Map<String, dynamic> data, String inputPin) {
-    // Preferred: explicit parent PIN fields.
-    final explicitPin = _firstNonEmptyString(data, <String>[
-      'pin',
-      'parentPin',
-      'mpin',
-      'parentPIN',
-    ]);
-    if (explicitPin != null && _isSixDigitPin(explicitPin)) {
-      return explicitPin == inputPin;
-    }
-
-    // Fallback: last 6 digits of phone value.
-    final phone = _firstNonEmptyString(data, <String>[
-      'phone',
-      'phoneNumber',
-      'mobile',
-      'contactNumber',
-      'parentPhone',
-    ]);
-    if (phone == null) {
-      return false;
-    }
-
-    final digits = phone.replaceAll(RegExp(r'\D'), '');
-    if (digits.length < 6) {
-      return false;
-    }
-    final derivedPin = digits.substring(digits.length - 6);
-    return derivedPin == inputPin;
-  }
-
-  bool _validateStaffPin(Map<String, dynamic> data, String inputPin) {
-    final storedPin = _firstNonEmptyString(data, <String>[
-      'pin',
-      'staffPin',
-      'teacherPin',
-      'driverPin',
-      'mpin',
-      'driverPIN',
-      'password',
-    ]);
-    if (storedPin != null) {
-      return storedPin == inputPin;
-    }
-
-    final phone = _firstNonEmptyString(data, <String>['phone', 'phoneNumber', 'mobile', 'contactNumber']);
-    if (phone == null) {
-      return false;
-    }
-
-    final digits = phone.replaceAll(RegExp(r'\D'), '');
-    if (digits.length < 6) {
-      return false;
-    }
-    return digits.substring(digits.length - 6) == inputPin;
-  }
-
-  String? _firstNonEmptyString(Map<String, dynamic> data, List<String> keys) {
-    for (final key in keys) {
-      final value = data[key];
-      if (value == null) {
-        continue;
-      }
-      final normalized = value.toString().trim();
-      if (normalized.isNotEmpty) {
-        return normalized;
-      }
-    }
-    return null;
-  }
-
   bool _isSixDigitPin(String pin) {
     final normalized = pin.trim();
     return RegExp(r'^\d{6}$').hasMatch(normalized);
-  }
-
-  Future<void> _updateLastLogin({
-    required String role,
-    required String docId,
-  }) async {
-    try {
-      if (role == 'parent') {
-        await _firestore.collection(_parentsCollection).doc(docId).update(<String, dynamic>{
-          'lastLogin': FieldValue.serverTimestamp(),
-        });
-        return;
-      }
-
-      // Staff records may live in either staff or drivers collection.
-      try {
-        await _firestore.collection(_staffCollection).doc(docId).update(<String, dynamic>{
-          'lastLogin': FieldValue.serverTimestamp(),
-        });
-        return;
-      } catch (_) {
-        await _firestore.collection(_driversCollection).doc(docId).update(<String, dynamic>{
-          'lastLogin': FieldValue.serverTimestamp(),
-        });
-      }
-    } catch (_) {
-      // Ignore write failures to keep login flow resilient.
-    }
   }
 
   Future<_SessionClaimResult> _claimSingleDeviceSession({
@@ -545,6 +445,21 @@ class AuthService extends ChangeNotifier {
         return;
       }
 
+      // Sessions from app versions before server sign-in have no Firebase user:
+      // they must sign in again so the server can check the PIN.
+      final firebaseUser = _auth.currentUser ?? await _auth.authStateChanges().first;
+      if (firebaseUser == null) {
+        await _clearPersistedSession();
+        _notice = 'For your security, please sign in again.';
+        return;
+      }
+      try {
+        final claims = (await firebaseUser.getIdTokenResult()).claims ?? const <String, dynamic>{};
+        _mustSetPin = claims['mustSetPin'] == true;
+      } catch (_) {
+        // Offline: keep the session; the server still enforces everything.
+      }
+
       final restoredUser = AuthUser.fromJson(decoded);
       final docPath = prefs.getString(_sessionDocPathPreferenceKey);
       final nonce = prefs.getString(_sessionNoncePreferenceKey);
@@ -574,6 +489,7 @@ class AuthService extends ChangeNotifier {
       _isAuthenticated = true;
       _currentUser = restoredUser;
       _errorMessage = null;
+      _watchFirebaseSignOut();
     } catch (_) {
       await _clearPersistedSession();
     } finally {
@@ -680,41 +596,6 @@ class AuthService extends ChangeNotifier {
     } catch (_) {
       return null;
     }
-  }
-
-  bool _tryLocalDevLogin({
-    required String userId,
-    required String pin,
-    required String role,
-  }) {
-    final normalizedId = userId.trim();
-    if (role == 'parent' && normalizedId == _devParentId && pin == _devParentPin) {
-      _isAuthenticated = true;
-      _currentUser = AuthUser(
-        id: _devParentId,
-        name: 'Demo Parent',
-        email: 'parent.demo@schoolgate.local',
-        role: 'parent',
-        lastLogin: DateTime.now(),
-      );
-      unawaited(_persistSession());
-      return true;
-    }
-
-    if (role == 'driver' && normalizedId == _devDriverId && pin == _devDriverPin) {
-      _isAuthenticated = true;
-      _currentUser = AuthUser(
-        id: _devDriverId,
-        name: 'Demo Driver',
-        email: 'driver.demo@schoolgate.local',
-        role: 'driver',
-        lastLogin: DateTime.now(),
-      );
-      unawaited(_persistSession());
-      return true;
-    }
-
-    return false;
   }
 }
 

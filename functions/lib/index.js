@@ -14,6 +14,9 @@ export { notifyParentOnFeePayment } from "./feeNotifications.js";
 export { postHomework, purgeOldHomework } from "./homework.js";
 export { notifyCalendarEvent, calendarReminders } from "./calendar.js";
 export { sendAnnouncement } from "./announcements.js";
+// Server-side sign-in (app PIN + website office login) and office PIN reset.
+export { appLogin, setAppPin, adminFindAppUser, adminResetPin } from "./appAuth.js";
+export { adminLogin, verifyAdminPin } from "./adminAuth.js";
 import { isSamePositionAsMainCopy, mainCopyKeyFor } from "./busLocationDedupe.js";
 import { recordDailyAttendance } from "./dailyAttendance.js";
 initializeApp();

@@ -25,6 +25,7 @@ import NotFound from "./pages/NotFound";
 import Pickup from "./pages/Pickup";
 import Notifications from "./pages/Notifications";
 import AcademicCalendar from "./pages/AcademicCalendar";
+import AppPinReset from "./pages/AppPinReset";
 
 const queryClient = new QueryClient();
 
@@ -71,6 +72,7 @@ const App = () => (
               <Route path="/staff/edit/:id" element={<StaffOnboarding />} />
               <Route path="/academic/calendar" element={<AcademicCalendar />} />
               <Route path="/notifications" element={<Notifications />} />
+              <Route path="/app-pin" element={<AppPinReset />} />
               <Route path="/settings" element={<Settings />} />
             </Route>
 

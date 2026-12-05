@@ -7,7 +7,7 @@ service cloud.firestore {
     match /{collectionName}/{document=**} {
       allow read, write: if !(collectionName in
         ['feeBills', 'feeBillNumbers', 'feeBillOtps', 'feeBillOtpRate', 'feeBillAudit', 'feeBillNotices',
-         'dailyAttendance']);
+         'dailyAttendance', 'appCredentials', 'appLoginGuard', 'loginIpGuard', 'pinResetAudit']);
     }
 
     // Daily student attendance summary: written only by the notifyParentOnScan
@@ -32,6 +32,14 @@ service cloud.firestore {
     match /feeBillAudit/{entryId} {
       allow read: if true;
     }
+
+    // Who reset which app PIN and when: readable by the signed-in school office only.
+    match /pinResetAudit/{entryId} {
+      allow read: if request.auth != null && request.auth.token.role == 'admin';
+    }
+
+    // appCredentials (hashed PINs), appLoginGuard and loginIpGuard (wrong-PIN lockouts):
+    // server only, no client access at all.
 
     // feeBillOtps, feeBillOtpRate and feeBillNotices (fee push log): server only (no client access).
   }

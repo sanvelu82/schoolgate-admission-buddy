@@ -2,7 +2,7 @@ import {
   UserPlus, Users, IndianRupee, Bus, Boxes, PackagePlus, ScanLine, Send, GraduationCap,
   HeartHandshake, LayoutDashboard, ShieldCheck, CheckCircle2, ClipboardCheck,
   Wallet, History, FileSpreadsheet, UserPen, Settings2, UserCog, MapPin, Route, Navigation,
-  Bell, BookOpen, Megaphone, MessageSquareHeart, School, CalendarDays,
+  Bell, BookOpen, Megaphone, MessageSquareHeart, School, CalendarDays, KeyRound,
   type LucideIcon,
 } from "lucide-react";
 
@@ -97,6 +97,15 @@ export const navGroups: NavGroup[] = [
       { title: "Homework", url: "/notifications?tab=homework", icon: BookOpen },
       { title: "Announcements", url: "/notifications?tab=announcements", icon: Megaphone },
       { title: "Parent Messages", url: "/notifications?tab=feedback", icon: MessageSquareHeart },
+    ],
+  },
+  {
+    key: "app-access",
+    title: "App Access",
+    icon: KeyRound,
+    dot: "bg-slate-500",
+    items: [
+      { title: "Reset App PIN", url: "/app-pin", icon: KeyRound },
     ],
   },
 ];
