@@ -8,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/auth_service.dart';
 import '../services/firebase_service.dart';
 import '../services/notification_service.dart';
+import '../models/calendar_event.dart';
+import 'academic_calendar_screen.dart';
 import 'bus_intro_screen.dart';
 import 'bus_tracking_screen.dart';
 import 'student_detail_screen.dart';
@@ -121,6 +123,10 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
 
   _ParentData? _parentData;
   bool _loadingData = true;
+
+  /// Academic calendar of the current year: one document, one read (+ changes).
+  late final Stream<List<CalendarEvent>> _calendarStream =
+      watchAcademicCalendar(academicYearFor(DateTime.now()));
 
   StreamSubscription<DocumentSnapshot>? _parentSub;
   StreamSubscription<QuerySnapshot>? _studentsSub;
@@ -559,6 +565,8 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
             const SizedBox(height: 12),
           ],
           _buildCurrentTrackingCard(activeStudent),
+          const SizedBox(height: 16),
+          _buildCalendarCard(students),
           const SizedBox(height: 24),
 
           // ── 4. STUDENT ATTENDANCE SECTION ──────────────────────────────────
@@ -627,6 +635,101 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  // ── School calendar card: next events for this family's classes ─────────
+
+  Widget _buildCalendarCard(List<_StudentData> students) {
+    final classes = students.map((s) => s.className.trim()).where((c) => c.isNotEmpty).toSet().toList();
+    return StreamBuilder<List<CalendarEvent>>(
+      stream: _calendarStream,
+      builder: (context, snap) {
+        final all = (snap.data ?? []).where((e) => e.isForAny(classes)).toList();
+        if (all.isEmpty) return const SizedBox.shrink(); // nothing published yet
+        final today = dayKey(DateTime.now());
+        final upcoming = all.where((e) => e.end.compareTo(today) >= 0).take(2).toList();
+
+        void open() {
+          HapticFeedback.selectionClick();
+          Navigator.push(context, MaterialPageRoute(builder: (_) => AcademicCalendarScreen(childClasses: classes)));
+        }
+
+        return ZestCard(
+          padding: const EdgeInsets.fromLTRB(16, 14, 12, 12),
+          radius: 24,
+          onTap: open,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.calendar_month_rounded, size: 20, color: p.accent),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text('School Calendar',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: p.textPrimary, letterSpacing: -0.2)),
+                  ),
+                  Text('View all', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: p.accent)),
+                  Icon(Icons.chevron_right_rounded, size: 20, color: p.accent),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (upcoming.isEmpty)
+                Text('No upcoming events this year.', style: TextStyle(fontSize: 13, color: p.textSecondary))
+              else
+                ...upcoming.map((e) => _calendarRow(e, today)),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _calendarRow(CalendarEvent e, String today) {
+    final days = parseDay(e.start).difference(parseDay(today)).inDays;
+    final when = e.occursOn(today)
+        ? 'Today'
+        : days == 1
+            ? 'Tomorrow'
+            : '${days}d';
+    final date = parseDay(e.start);
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    final label = '${weekdays[date.weekday - 1]}, ${date.day} ${months[date.month - 1]}'
+        '${e.isMultiDay ? ' · ${e.days} days' : ''}${e.time != null ? ' · ${e.time12}' : ''}';
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: e.info.color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(12)),
+            child: Text(e.info.emoji, style: const TextStyle(fontSize: 18)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(e.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: p.textPrimary)),
+                Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: p.textSecondary)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(color: e.info.color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(20)),
+            child: Text(when, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: e.info.color)),
+          ),
+        ],
+      ),
     );
   }
 

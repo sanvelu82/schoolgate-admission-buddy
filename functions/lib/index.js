@@ -12,6 +12,7 @@ import { logger } from "firebase-functions";
 export { requestFeeBillOtp, confirmFeeBillChange } from "./feeBills.js";
 export { notifyParentOnFeePayment } from "./feeNotifications.js";
 export { postHomework, purgeOldHomework } from "./homework.js";
+export { notifyCalendarEvent, calendarReminders } from "./calendar.js";
 import { isSamePositionAsMainCopy, mainCopyKeyFor } from "./busLocationDedupe.js";
 import { recordDailyAttendance } from "./dailyAttendance.js";
 initializeApp();

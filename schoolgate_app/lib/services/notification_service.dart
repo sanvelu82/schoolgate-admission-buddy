@@ -68,6 +68,9 @@ class NotificationService {
   // Homework pushes: normal sound. Must match HOMEWORK_NOTIFICATION_CHANNEL_ID
   // in functions/src/homeworkLogic.ts.
   static const String _homeworkChannelId = 'homework_updates';
+  // Academic calendar (events, holidays, reminders): normal sound. Must match
+  // CALENDAR_NOTIFICATION_CHANNEL_ID in functions/src/calendarLogic.ts.
+  static const String _calendarChannelId = 'calendar_updates';
 
   /// Returns a stable integer notification ID from a string key so that
   /// Android *replaces* the existing notification instead of stacking a new one.
@@ -120,6 +123,15 @@ class NotificationService {
     playSound: true, // default notification sound
   );
 
+  static const AndroidNotificationChannel _calendarChannel =
+      AndroidNotificationChannel(
+    _calendarChannelId,
+    'School Calendar',
+    description: 'Holidays, exams, PTMs and school events.',
+    importance: Importance.high,
+    playSound: true, // default notification sound
+  );
+
   Future<void> initialize() async {
     const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
     const settings = InitializationSettings(android: androidInit);
@@ -138,6 +150,7 @@ class NotificationService {
     await androidPlugin?.createNotificationChannel(_parentAlertChannel);
     await androidPlugin?.createNotificationChannel(_feeChannel);
     await androidPlugin?.createNotificationChannel(_homeworkChannel);
+    await androidPlugin?.createNotificationChannel(_calendarChannel);
 
     // Request permission for Android 13+ (POST_NOTIFICATIONS)
     await androidPlugin?.requestNotificationsPermission();
@@ -221,6 +234,21 @@ class NotificationService {
         title: title,
         body: body,
         stableKey: 'hw_${message.data['className']}_${message.data['section']}_${now.year}-${now.month}-${now.day}',
+      );
+      return;
+    }
+
+    // ── ACADEMIC CALENDAR ────────────────────────────────────────────────────
+    // Own channel and normal sound; one notification per event (a re-send of
+    // the same event replaces it).
+    if (message.data['type'] == 'calendar') {
+      await _showChannelNotification(
+        channelId: _calendarChannelId,
+        channelName: 'School Calendar',
+        channelDescription: 'Holidays, exams, PTMs and school events.',
+        title: title,
+        body: body,
+        stableKey: 'cal_${message.data['eventId'] ?? title}',
       );
       return;
     }
@@ -312,6 +340,31 @@ class NotificationService {
       playSound: true, // default sound, not the bus-stop sound
       styleInformation: BigTextStyleInformation(body), // show every line of the receipt
       ticker: 'schoolgate-fee',
+    );
+    await _localNotifications.show(
+      _stableId(stableKey),
+      title,
+      body,
+      NotificationDetails(android: androidDetails),
+    );
+  }
+
+  Future<void> _showChannelNotification({
+    required String channelId,
+    required String channelName,
+    required String channelDescription,
+    required String title,
+    required String body,
+    required String stableKey,
+  }) async {
+    final androidDetails = AndroidNotificationDetails(
+      channelId,
+      channelName,
+      channelDescription: channelDescription,
+      importance: Importance.high,
+      priority: Priority.high,
+      playSound: true, // default sound, not the bus-stop sound
+      styleInformation: BigTextStyleInformation(body),
     );
     await _localNotifications.show(
       _stableId(stableKey),
