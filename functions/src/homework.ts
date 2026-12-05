@@ -22,6 +22,7 @@ import {
   parsePostHomework,
 } from "./homeworkLogic.js";
 import { pushToTokens, sectionParentTokens } from "./parentPush.js";
+import { ANNOUNCEMENT_COLLECTION, ANNOUNCEMENT_KEEP_DAYS } from "./announcementLogic.js";
 
 const REGION = "asia-southeast1";
 
@@ -91,7 +92,11 @@ export const postHomework = onCall({ region: REGION, maxInstances: 5 }, async (r
   };
 });
 
-/** Every night: delete homework dated before the 7-day window (teacher and admin posts alike). */
+/**
+ * Every night: delete homework dated before the 7-day window (teacher and admin
+ * posts alike) and announcements older than ANNOUNCEMENT_KEEP_DAYS. One job for
+ * both keeps the project within Cloud Scheduler's 3 free jobs.
+ */
 export const purgeOldHomework = onSchedule(
   { schedule: "0 1 * * *", timeZone: "Asia/Kolkata", region: REGION },
   async () => {
@@ -108,6 +113,30 @@ export const purgeOldHomework = onSchedule(
       deleted += snap.size;
       if (snap.size < 400) break;
     }
-    logger.info("purgeOldHomework: done", { cutoff, deleted });
+    // Announcements: older than ANNOUNCEMENT_KEEP_DAYS by createdAt.
+    const annCutoff = Timestamp.fromMillis(Date.now() - ANNOUNCEMENT_KEEP_DAYS * 86_400_000);
+    let announcementsDeleted = 0;
+    for (;;) {
+      const snap = await db.collection(ANNOUNCEMENT_COLLECTION).where("createdAt", "<", annCutoff).limit(400).get();
+      if (snap.empty) break;
+      const batch = db.batch();
+      snap.docs.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+      announcementsDeleted += snap.size;
+      if (snap.size < 400) break;
+    }
+    // Admin bus alerts (wrong-bus boarding): the app only shows 7 days; keep 14.
+    const alertCutoff = Timestamp.fromMillis(Date.now() - 14 * 86_400_000);
+    let adminAlertsDeleted = 0;
+    for (;;) {
+      const snap = await db.collection("adminAlerts").where("timestamp", "<", alertCutoff).limit(400).get();
+      if (snap.empty) break;
+      const batch = db.batch();
+      snap.docs.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+      adminAlertsDeleted += snap.size;
+      if (snap.size < 400) break;
+    }
+    logger.info("purgeOldHomework: done", { cutoff, deleted, announcementsDeleted, adminAlertsDeleted });
   },
 );

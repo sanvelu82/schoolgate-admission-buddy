@@ -132,6 +132,10 @@ class AuthService extends ChangeNotifier {
         assignedBusId: data['assignedBusId']?.toString(),
         assignedBusNumber: data['assignedBusNumber']?.toString(),
         needsTransport: data['needsTransport'] as bool?,
+        // Staff photo only; parents' photos are not shown in the app.
+        photoUrl: normalizedRole == 'parent'
+            ? null
+            : (data['photo'] ?? data['photoUrl'] ?? data['profilePhoto'])?.toString(),
       );
 
       // Non-blocking best-effort last login update.
@@ -435,7 +439,8 @@ class AuthService extends ChangeNotifier {
       final token = await FirebaseMessaging.instance.getToken();
       if (token == null || token.isEmpty) return;
 
-      final collectionName = user.role == 'parent' ? 'parents' : (user.role == 'staff' ? 'staff' : 'users');
+      // Every non-parent role logs in from the staff collection.
+      final collectionName = user.role == 'parent' ? 'parents' : 'staff';
       final collection = _firestore.collection(collectionName);
       
       final direct = await collection.doc(user.id).get();
@@ -595,6 +600,23 @@ class AuthService extends ChangeNotifier {
     } catch (_) {
       return false;
     }
+  }
+
+  /// Staff logged in before photos were saved in the session: read the photo
+  /// once and remember it (an empty value means "no photo"), so it costs one
+  /// read per staff member, not one per app start.
+  Future<void> ensureStaffPhoto() async {
+    final u = _currentUser;
+    if (u == null || u.role == 'parent' || u.photoUrl != null) return;
+    try {
+      final doc = await _firestore.collection(_staffCollection).doc(u.id).get();
+      final d = doc.data();
+      final url = (d?['photo'] ?? d?['photoUrl'] ?? d?['profilePhoto'])?.toString() ?? '';
+      if (_currentUser?.id != u.id) return;
+      _currentUser = AuthUser.fromJson({...u.toJson(), 'photoUrl': url});
+      await _persistSession();
+      notifyListeners();
+    } catch (_) {}
   }
 
   Future<void> _persistSession() async {

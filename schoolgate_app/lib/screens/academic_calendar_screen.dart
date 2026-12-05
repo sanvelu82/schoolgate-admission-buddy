@@ -68,7 +68,7 @@ class _AcademicCalendarScreenState extends State<AcademicCalendarScreen> {
         stream: _stream,
         builder: (context, snap) {
           if (snap.connectionState == ConnectionState.waiting && !snap.hasData) {
-            return Center(child: CircularProgressIndicator(color: p.accent, strokeWidth: 2.5));
+            return const ZestSkeletonList(count: 3, padding: EdgeInsets.fromLTRB(16, 16, 16, 0));
           }
           if (snap.hasError) {
             return _empty(Icons.cloud_off_rounded, 'Could not load the calendar.\nPlease try again later.');
@@ -132,7 +132,7 @@ class _AcademicCalendarScreenState extends State<AcademicCalendarScreen> {
               _selectedDay == null ? 'Nothing planned this month.' : 'Nothing planned on this day.',
               compact: true)
         else
-          ...shown.map(_eventCard),
+          for (final e in shown.asMap().entries) ZestFadeIn(index: e.key, child: _eventCard(e.value)),
       ],
     );
   }

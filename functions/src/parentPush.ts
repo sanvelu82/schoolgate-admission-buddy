@@ -31,7 +31,7 @@ function addTokens(doc: DocumentSnapshot, into: TokenMap) {
   if (typeof single === "string" && single.trim()) into.set(single.trim(), doc.ref);
 }
 
-async function tokensForParentIds(parentIds: Set<string>): Promise<TokenMap> {
+export async function tokensForParentIds(parentIds: Set<string>): Promise<TokenMap> {
   const db = getFirestore();
   const tokens: TokenMap = new Map();
   if (parentIds.size === 0) return tokens;
@@ -49,7 +49,7 @@ async function tokensForParentIds(parentIds: Set<string>): Promise<TokenMap> {
   return tokens;
 }
 
-function parentIdsOf(students: DocumentSnapshot[], into = new Set<string>()) {
+export function parentIdsOf(students: DocumentSnapshot[], into = new Set<string>()) {
   students.forEach((s) => {
     const id = str(s.get("parentId") || s.get("parentID"));
     if (id) into.add(id);
@@ -75,6 +75,15 @@ export async function classesParentTokens(classes: string[]): Promise<TokenMap> 
     parentIdsOf(snap.docs, ids);
   }
   return tokensForParentIds(ids);
+}
+
+/** Staff devices (teachers, principal) by role. Returns their ids and tokens. */
+export async function staffTokens(roles: string[]): Promise<{ ids: string[]; tokens: TokenMap }> {
+  const snap = await getFirestore().collection("staff").where("role", "in", roles.slice(0, IN_QUERY_LIMIT)).get();
+  const active = snap.docs.filter((d) => d.get("isActive") !== false);
+  const tokens: TokenMap = new Map();
+  active.forEach((d) => addTokens(d, tokens));
+  return { ids: active.map((d) => d.id), tokens };
 }
 
 /** Every parent with the app. */

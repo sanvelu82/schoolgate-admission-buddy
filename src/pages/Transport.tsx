@@ -32,7 +32,7 @@ import {
   type Bus as BusType, type BusStop, type Route, type BusStopAssignment, type RouteCheckpoint, type RouteLegMetric,
 } from "@/lib/transportService";
 import { subscribeStaff, type StaffMember } from "@/lib/facultyService";
-import { describeBusRename, findBusUsingNumber } from "@/lib/busRename";
+import { describeBusRename, describeBusSync, findBusUsingNumber } from "@/lib/busRename";
 import { LeafletMap } from "@/components/transport/LeafletMap";
 import { RouteMap, type RouteStop } from "@/components/transport/RouteMap";
 import { LiveTracking } from "@/components/transport/LiveTracking";
@@ -284,8 +284,16 @@ const Transport = () => {
         await applyBusRename(editingBusId, form, plan);
         toast.success(`Bus renamed and ${plan.updates.length} related records updated`);
       } else if (editingBusId) {
-        await updateBus(editingBusId, form);
-        toast.success("Bus updated");
+        // Same number: also repair records still showing an older number for
+        // this bus (e.g. renamed before renames updated students).
+        const plan = await previewBusRename(editingBusId, form.busNumber);
+        if (plan.updates.length > 0 && window.confirm(describeBusSync(form.busNumber, plan))) {
+          await applyBusRename(editingBusId, form, plan);
+          toast.success(`Bus updated and ${plan.updates.length} records moved to ${form.busNumber}`);
+        } else {
+          await updateBus(editingBusId, form);
+          toast.success("Bus updated");
+        }
       } else {
         await addBus(form);
         toast.success("Bus added");

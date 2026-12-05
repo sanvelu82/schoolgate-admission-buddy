@@ -5,8 +5,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Semantic colours for the app. Screens read these through `context.palette`
 /// so every widget follows the active light / dark theme.
 ///
-/// Monochrome "analytics dashboard" look in both themes: grey tiles, ink
-/// actions, purple for charts / highlights.
+/// Matches the school website: violet accent (#6E5DEF light / #8171F4 dark),
+/// soft lavender page with white cards in light mode, charcoal with raised
+/// grey cards in dark mode.
 @immutable
 class AppPalette extends ThemeExtension<AppPalette> {
   final Color background; // page background
@@ -16,7 +17,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
   final Color textPrimary;
   final Color textSecondary;
   final Color textTertiary;
-  final Color accent; // primary action colour (yellow / orange)
+  final Color accent; // primary action colour (violet, same as the website)
   final Color onAccent; // text & icons on accent
   final Color accentSoft; // tinted accent background
   final Color success;
@@ -53,75 +54,76 @@ class AppPalette extends ThemeExtension<AppPalette> {
     required this.shadow,
   });
 
-  // Monochrome analytics look: near-black / soft-grey surfaces, ink as the
-  // action colour, purple only for charts and highlights, green / red deltas.
+  // Website dark theme: charcoal page (#0E0E11), raised cards (#1C1C21),
+  // soft violet accent. Not pure black.
   static const dark = AppPalette(
-    background: Color(0xFF18191C),
-    surface: Color(0xFF232428),
-    surfaceAlt: Color(0xFF2E2F34),
-    border: Color(0xFF383A40),
-    textPrimary: Color(0xFFFFFFFF),
-    textSecondary: Color(0xFFACADB4),
-    textTertiary: Color(0xFF7B7D85),
-    accent: Color(0xFFFF5F0F),
+    background: Color(0xFF0E0E11),
+    surface: Color(0xFF1C1C21),
+    surfaceAlt: Color(0xFF26262B),
+    border: Color(0xFF303036),
+    textPrimary: Color(0xFFF4F4F6),
+    textSecondary: Color(0xFF9E9EA9),
+    textTertiary: Color(0xFF6F6F7B),
+    accent: Color(0xFF8171F4),
     onAccent: Color(0xFFFFFFFF),
-    accentSoft: Color(0xFF3A261C),
+    accentSoft: Color(0xFF28263B),
     success: Color(0xFF3DD68C),
-    successSoft: Color(0xFF1B3529),
-    danger: Color(0xFFFF6464),
-    dangerSoft: Color(0xFF3D2325),
+    successSoft: Color(0xFF16322A),
+    danger: Color(0xFFF26B6B),
+    dangerSoft: Color(0xFF3A2125),
     warning: Color(0xFFFFB02E),
-    warningSoft: Color(0xFF3B2F1B),
+    warningSoft: Color(0xFF392E1A),
     info: Color(0xFF6FA8FF),
-    infoSoft: Color(0xFF1F2D45),
-    navBar: Color(0xFF232428),
+    infoSoft: Color(0xFF1F2B44),
+    navBar: Color(0xFF1C1C21),
     shadow: Color(0x66000000),
   );
 
+  // Website light theme: lavender page (#F4F3FC) with white cards.
   static const light = AppPalette(
-    background: Color(0xFFFFFFFF),
-    surface: Color(0xFFF5F5F6),
-    surfaceAlt: Color(0xFFECECEF),
-    border: Color(0xFFE2E2E6),
-    textPrimary: Color(0xFF17171A),
-    textSecondary: Color(0xFF66666E),
-    textTertiary: Color(0xFF9A9AA2),
-    accent: Color(0xFFFA5A05),
+    background: Color(0xFFF4F3FC),
+    surface: Color(0xFFFFFFFF),
+    surfaceAlt: Color(0xFFF1F1F6),
+    border: Color(0xFFE4E4EC),
+    textPrimary: Color(0xFF16161D),
+    textSecondary: Color(0xFF6E6E7C),
+    textTertiary: Color(0xFF9A9AA8),
+    accent: Color(0xFF6E5DEF),
     onAccent: Color(0xFFFFFFFF),
-    accentSoft: Color(0xFFFFEDE2),
+    accentSoft: Color(0xFFF0EEFC),
     success: Color(0xFF1F9D5B),
     successSoft: Color(0xFFE3F5EB),
-    danger: Color(0xFFDC3B32),
-    dangerSoft: Color(0xFFFDEAE8),
+    danger: Color(0xFFE94949),
+    dangerSoft: Color(0xFFFDEAEA),
     warning: Color(0xFFD98200),
     warningSoft: Color(0xFFFFF3DD),
     info: Color(0xFF2B6BD9),
     infoSoft: Color(0xFFE8F0FD),
-    navBar: Color(0xFF242426),
-    shadow: Color(0x14000000),
+    navBar: Color(0xFF1C1B26),
+    shadow: Color(0x14301E96),
   );
 
-  /// Colours for content on the charcoal header (both themes).
+  /// Colours for content on the deep-indigo header (both themes).
   static const header = AppPalette(
-    background: Color(0xFF242426),
-    surface: Color(0xFF37373A),
-    surfaceAlt: Color(0xFF414145),
-    border: Color(0xFF47474B),
+    background: Color(0xFF15141C),
+    surface: Color(0xFF222030),
+    surfaceAlt: Color(0xFF2B2940),
+    border: Color(0xFF383652),
     textPrimary: Color(0xFFFFFFFF),
-    textSecondary: Color(0xFFB9B9BF),
-    textTertiary: Color(0xFF8C8C93),
-    accent: Color(0xFFFF6414),
+    textSecondary: Color(0xFFB9B8CC),
+    textTertiary: Color(0xFF8D8CA6),
+    accent: Color(0xFF9387F7),
     onAccent: Color(0xFFFFFFFF),
-    accentSoft: Color(0xFF4A3025),
+    accentSoft: Color(0xFF2F2B55),
     success: Color(0xFF3DD68C),
-    successSoft: Color(0xFF1B3529),
-    danger: Color(0xFFFF6464),
-    dangerSoft: Color(0xFF3D2325),
+    successSoft: Color(0xFF16322A),
+    danger: Color(0xFFF26B6B),
+    dangerSoft: Color(0xFF3A2125),
     warning: Color(0xFFFFB02E),
-    warningSoft: Color(0xFF3B2F1B),
+    warningSoft: Color(0xFF392E1A),
     info: Color(0xFF6FA8FF),
-    infoSoft: Color(0xFF1F2D45),
-    navBar: Color(0xFF242426),
+    infoSoft: Color(0xFF1F2B44),
+    navBar: Color(0xFF15141C),
     shadow: Color(0x66000000),
   );
 
@@ -237,6 +239,10 @@ class AppTheme {
       dividerColor: p.border,
       extensions: [p],
       splashFactory: InkSparkle.splashFactory,
+      // Smooth, quick fade-and-slide between screens (same feel on every page).
+      pageTransitionsTheme: const PageTransitionsTheme(builders: {
+        TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
+      }),
       scrollbarTheme: const ScrollbarThemeData(thickness: WidgetStatePropertyAll(3)),
       appBarTheme: AppBarTheme(
         backgroundColor: AppPalette.header.background,

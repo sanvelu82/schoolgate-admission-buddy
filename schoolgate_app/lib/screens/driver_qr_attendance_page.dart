@@ -207,7 +207,8 @@ class _DriverQrAttendancePageState extends State<DriverQrAttendancePage> {
         studentName: studentName,
         gradeSection: gradeSection == '-' ? 'Unknown Grade' : gradeSection,
         assignedBus: assignedBus,
-        currentBus: widget.busId ?? 'Unknown',
+        currentBus: _busNumber ?? widget.busId ?? 'Unknown',
+        studentId: studentId,
       );
 
       _audioPlayer.play(AssetSource('admin_warning.mp3'));

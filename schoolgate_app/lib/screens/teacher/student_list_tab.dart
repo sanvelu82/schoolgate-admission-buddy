@@ -7,6 +7,7 @@ import '../../models/auth_user.dart';
 import '../../services/auth_service.dart';
 import '../../services/firebase_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/photo_avatar.dart';
 
 class StudentListTab extends StatefulWidget {
   const StudentListTab({super.key});
@@ -105,12 +106,10 @@ class _StudentListTabState extends State<StudentListTab> {
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
           child: ListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            leading: CircleAvatar(
-              backgroundColor: p.accentSoft,
-              child: Text(
-                studentName.isNotEmpty ? studentName[0].toUpperCase() : 'S',
-                style: TextStyle(color: p.accent, fontWeight: FontWeight.w600),
-              ),
+            leading: PhotoAvatar(
+              name: studentName.toString(),
+              photoUrl: data['studentPhoto']?.toString(),
+              size: 44,
             ),
             title: Text(studentName, style: const TextStyle(fontWeight: FontWeight.w600)),
             subtitle: Text('Class $className - $section'),

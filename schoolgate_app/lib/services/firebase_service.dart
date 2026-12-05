@@ -196,17 +196,26 @@ class FirebaseService {
 
   // ========== PARENT APP QUERIES ==========
 
+  /// One alert per student, bus and day: scanning the same card again (or
+  /// several drivers' phones) must not raise the alarm again.
   Future<void> sendAdminWrongBusAlert({
     required String studentName,
     required String gradeSection,
     required String assignedBus,
     required String currentBus,
+    String? studentId,
   }) async {
     try {
-      await _firestore.collection('adminAlerts').add({
+      final now = DateTime.now();
+      final day = '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+      final key = '${studentId ?? studentName}_${currentBus}_$day'.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '');
+      final ref = _firestore.collection('adminAlerts').doc('wb_$key');
+      if ((await ref.get()).exists) return;
+      await ref.set({
         'type': 'wrong_bus_boarding',
         'title': 'Wrong Bus Boarding Alert',
         'message': '$studentName $gradeSection from $assignedBus trying to board in different bus $currentBus',
+        'studentId': studentId,
         'studentName': studentName,
         'gradeSection': gradeSection,
         'assignedBus': assignedBus,
@@ -1278,6 +1287,24 @@ class FirebaseService {
         'fcmTokenUpdatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
     }
+  }
+
+  /// Saves this device's token on the staff document (teachers / principal) so
+  /// the server can push school announcements. Only updates an existing doc.
+  Future<void> registerStaffFcmToken({
+    required String staffDocId,
+    required String token,
+  }) async {
+    final normalizedToken = token.trim();
+    if (normalizedToken.isEmpty || staffDocId.isEmpty) return;
+    final ref = _firestore.collection('staff').doc(staffDocId);
+    final snap = await ref.get();
+    if (!snap.exists) return;
+    await ref.set({
+      'fcmToken': normalizedToken,
+      'fcmTokens': <String>[normalizedToken], // single-device login: one active token
+      'fcmTokenUpdatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
   }
 
   Future<void> unregisterParentFcmToken({

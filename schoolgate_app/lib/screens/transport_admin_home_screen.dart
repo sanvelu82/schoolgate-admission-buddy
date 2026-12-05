@@ -11,6 +11,10 @@ import 'bus_dashboard_screen.dart';
 import '../theme/app_theme.dart';
 import '../widgets/theme_mode_switch.dart';
 import '../widgets/zest.dart';
+import '../widgets/notices_bell.dart';
+import '../widgets/notification_bell.dart';
+import '../services/notification_center.dart';
+import 'wrong_bus_screen.dart';
 
 class TransportAdminHomeScreen extends StatefulWidget {
   const TransportAdminHomeScreen({Key? key}) : super(key: key);
@@ -28,6 +32,7 @@ class _TransportAdminHomeScreenState extends State<TransportAdminHomeScreen> {
   final DateTime _initTime = DateTime.now();
 
   bool _isInitialAlertLoad = true;
+  final Set<String> _seenAlerts = {};
 
   @override
   void initState() {
@@ -39,31 +44,51 @@ class _TransportAdminHomeScreenState extends State<TransportAdminHomeScreen> {
       print('Failed to subscribe to admin alerts: $e');
     }
 
+    // Only alerts from the last day, so the first snapshot is small. Each
+    // alert is handled once (by document id): saved in the local notification
+    // list and shown as ONE banner that replaces the previous one.
+    final since = Timestamp.fromDate(DateTime.now().subtract(const Duration(days: 1)));
     _alertSubscription = FirebaseFirestore.instance
         .collection('adminAlerts')
-        .where('isRead', isEqualTo: false)
+        .where('timestamp', isGreaterThan: since)
         .snapshots()
         .listen((snapshot) {
-      if (_isInitialAlertLoad) {
-        _isInitialAlertLoad = false;
-        return; // Skip playing sound for existing alerts on initial load
-      }
-
-      for (var change in snapshot.docChanges) {
-        if (change.type == DocumentChangeType.added) {
-          final data = change.doc.data();
-          if (data != null) {
-            _audioPlayer.play(AssetSource('admin_warning.mp3'));
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(data['message'] ?? 'Wrong Bus Alert', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                backgroundColor: p.danger,
-                duration: const Duration(seconds: 10),
-              ),
-            );
-          }
+      final fresh = <Map<String, dynamic>>[];
+      for (final change in snapshot.docChanges) {
+        if (change.type != DocumentChangeType.added) continue;
+        final data = change.doc.data();
+        if (data == null || data['type'] != 'wrong_bus_boarding') continue;
+        if (!_seenAlerts.add(change.doc.id)) continue;
+        final ts = (data['timestamp'] as Timestamp?)?.toDate();
+        NotificationCenter.add(
+          id: 'alert_${change.doc.id}',
+          title: (data['title'] ?? 'Wrong Bus Boarding Alert').toString(),
+          body: (data['message'] ?? 'Wrong Bus Alert').toString(),
+          type: 'bus_alert',
+          at: ts,
+        );
+        if (!_isInitialAlertLoad && ts != null && ts.isAfter(_initTime.subtract(const Duration(seconds: 5)))) {
+          fresh.add(data);
         }
       }
+      _isInitialAlertLoad = false;
+      if (fresh.isEmpty || !mounted) return;
+      _audioPlayer.play(AssetSource('admin_warning.mp3'));
+      final text = fresh.length == 1
+          ? (fresh.first['message'] ?? 'Wrong Bus Alert').toString()
+          : '${fresh.length} students boarded a different bus. Tap View to see them.';
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(SnackBar(
+        content: Text(text, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        backgroundColor: p.danger,
+        duration: const Duration(seconds: 8),
+        action: SnackBarAction(
+          label: 'View',
+          textColor: Colors.white,
+          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const WrongBusScreen())),
+        ),
+      ));
     });
 
     _loadDriverNames();
@@ -196,9 +221,12 @@ class _TransportAdminHomeScreenState extends State<TransportAdminHomeScreen> {
       children: [
         ZestHeader(
           child: ZestGreetingHeader(
+                photoUrl: context.read<AuthService>().currentUser?.photoUrl,
                 name: adminName,
                 subtitle: 'Transport Admin · Sri Vinayaga Vidyalaya',
                 actions: [
+                  const NotificationBell(),
+                  const NoticesBell(),
                   ZestCircleButton(icon: Icons.person_outline_rounded, onTap: () => setState(() => _selectedIndex = 1)),
                 ],
               ),
@@ -236,6 +264,8 @@ class _TransportAdminHomeScreenState extends State<TransportAdminHomeScreen> {
                   );
                 },
               ),
+              const SizedBox(height: 14),
+              const _WrongBusTile(),
               const SizedBox(height: 24),
               const ZestSectionTitle('Buses', action: 'Tap a bus for details'),
             ],
@@ -416,6 +446,7 @@ class _TransportAdminHomeScreenState extends State<TransportAdminHomeScreen> {
     final adminEmail = context.read<AuthService>().currentUser?.email ?? 'admin@school.com';
 
     return ZestProfileView(
+      photoUrl: context.read<AuthService>().currentUser?.photoUrl,
       name: adminName,
       role: 'Transport Admin',
       rows: [
@@ -442,6 +473,46 @@ class _TransportAdminHomeScreenState extends State<TransportAdminHomeScreen> {
           ZestNavItem(icon: Icons.person_outline_rounded, activeIcon: Icons.person_rounded, label: 'Profile'),
         ],
       ),
+    );
+  }
+}
+
+
+/// Home shortcut: how many students boarded another bus in the last 7 days.
+class _WrongBusTile extends StatelessWidget {
+  const _WrongBusTile();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return StreamBuilder<List<WrongBusEntry>>(
+      stream: watchWrongBus(),
+      builder: (context, snap) {
+        final n = snap.data?.length ?? 0;
+        return ZestCard(
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const WrongBusScreen())),
+          padding: const EdgeInsets.all(14),
+          child: Row(children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(color: p.danger.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(14)),
+              child: Icon(Icons.swap_horiz_rounded, color: p.danger),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Boarded a different bus',
+                    style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: p.textPrimary)),
+                const SizedBox(height: 2),
+                Text(n == 0 ? 'None in the last 7 days' : '$n in the last 7 days',
+                    style: TextStyle(fontSize: 13, color: p.textSecondary)),
+              ]),
+            ),
+            Icon(Icons.chevron_right_rounded, color: p.textTertiary),
+          ]),
+        );
+      },
     );
   }
 }

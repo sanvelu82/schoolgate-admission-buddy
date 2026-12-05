@@ -4,6 +4,8 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
 import '../widgets/zest.dart';
+import '../utils/format.dart';
+import '../widgets/photo_avatar.dart';
 
 class StudentDetailScreen extends StatefulWidget {
   final String studentId;
@@ -12,6 +14,7 @@ class StudentDetailScreen extends StatefulWidget {
   final String section;
   final String rollNumber;
   final String attendanceStatus;
+  final String? photoUrl;
 
   const StudentDetailScreen({
     Key? key,
@@ -21,6 +24,7 @@ class StudentDetailScreen extends StatefulWidget {
     required this.section,
     required this.rollNumber,
     required this.attendanceStatus,
+    this.photoUrl,
   }) : super(key: key);
 
   @override
@@ -91,8 +95,17 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
         headerSliverBuilder: (context, innerBoxIsScrolled) {
           return [
             SliverAppBar(
-              expandedHeight: 284,
+              expandedHeight: 252,
               pinned: true,
+              centerTitle: true,
+              title: AnimatedOpacity(
+                opacity: innerBoxIsScrolled ? 1 : 0,
+                duration: const Duration(milliseconds: 200),
+                child: Text(widget.studentName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: Colors.white)),
+              ),
               backgroundColor: AppPalette.header.background,
               foregroundColor: Colors.white,
               iconTheme: const IconThemeData(color: Colors.white),
@@ -105,21 +118,15 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const SizedBox(height: 20),
+                          const SizedBox(height: 8),
                         Hero(
                           tag: 'avatar_${widget.studentId}',
-                          child: Container(
-                            width: 80,
-                            height: 80,
-                            decoration: BoxDecoration(
-                              color: AppPalette.header.accentSoft,
-                              shape: BoxShape.circle,
-                            ),
-                            alignment: Alignment.center,
-                            child: Text(
-                              widget.studentName.isNotEmpty ? widget.studentName[0].toUpperCase() : 'S',
-                              style: TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: p.accent),
-                            ),
+                          child: PhotoAvatar(
+                            name: widget.studentName,
+                            photoUrl: widget.photoUrl,
+                            size: 68,
+                            background: AppPalette.header.accentSoft,
+                            foreground: AppPalette.header.accent,
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -202,15 +209,15 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
       stream: _marksStream,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
+          return const ZestSkeletonList();
         }
         if (snapshot.hasError) {
-          return _buildEmptyState('Could not load data. Please try again later.');
+          return _buildEmptyState('Could not load', message: 'Check your internet connection and try again.', icon: Icons.cloud_off_rounded);
         }
 
         final docs = snapshot.data?.docs ?? [];
         if (docs.isEmpty) {
-          return _buildEmptyState('No exam marks available yet.');
+          return _buildEmptyState('No exam marks yet', message: 'Marks appear here as soon as the class teacher enters them.', icon: Icons.insights_rounded);
         }
 
         // Parse and sort by date descending
@@ -235,24 +242,50 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
         // Sort ascending for the graph (left to right)
         chartMarks.sort((a, b) => a['date'].compareTo(b['date']));
 
+        // Chart sizing: fit the card; scroll sideways only when there are many exams,
+        // opening on the newest. Date labels thin out so they never overlap.
+        final chartAvail = MediaQuery.sizeOf(context).width - 40;
+        final chartWidth = chartMarks.length * 44.0 > chartAvail ? chartMarks.length * 44.0 : chartAvail;
+        final labelStep = ((58 * chartMarks.length) / chartWidth).ceil().clamp(1, 1000);
+        final chartPan = TransformationController(
+            Matrix4.translationValues(chartWidth > chartAvail ? -(chartWidth - chartAvail) : 0, 0, 0));
+
+        final pcts = marks.map((m) => (m['score'] / m['maxScore']) as double).toList();
+        final avg = pcts.reduce((a, b) => a + b) / pcts.length;
+        final best = pcts.reduce((a, b) => a > b ? a : b);
+        final latest = pcts.first;
+
         return ListView(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
           children: [
-            Text('Performance Trend (All Exams)',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: p.textPrimary, letterSpacing: -0.3)),
-            const SizedBox(height: 20),
+            ZestFadeIn(
+              child: Row(
+                children: [
+                  Expanded(child: _statTile('Average', formatPercent(avg), _scoreColor(avg))),
+                  const SizedBox(width: 10),
+                  Expanded(child: _statTile('Best', formatPercent(best), _scoreColor(best))),
+                  const SizedBox(width: 10),
+                  Expanded(child: _statTile('Latest', formatPercent(latest), _scoreColor(latest))),
+                ],
+              ),
+            ),
+            const SizedBox(height: 22),
+            Text('Performance trend',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: p.textPrimary, letterSpacing: -0.3)),
+            const SizedBox(height: 12),
             
             // GRAPH CONTAINER
             Container(
-              height: 280,
-              padding: const EdgeInsets.only(top: 24, bottom: 12), // Remove horizontal padding for edge-to-edge scroll
+              height: 260,
+              padding: const EdgeInsets.only(top: 20, bottom: 12),
               decoration: BoxDecoration(
                 color: p.surface, // Deep dark background like the stock app
                 borderRadius: BorderRadius.circular(22),
               ),
-              child: ClipRRect(
+              child: LayoutBuilder(builder: (context, box) => ClipRRect(
                 borderRadius: BorderRadius.circular(22),
                 child: InteractiveViewer(
+                  transformationController: chartPan,
                   panEnabled: true,
                   scaleEnabled: true,
                   constrained: false, // This is CRITICAL. It allows the graph to be wider than the screen!
@@ -260,16 +293,18 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                   maxScale: 3.0,
                   boundaryMargin: const EdgeInsets.symmetric(horizontal: 20),
                   child: Container(
-                    height: 244, // 280 - top(24) - bottom(12) padding = 244
+                    height: 228, // 260 - top(20) - bottom(12) padding
                     // Give each point roughly 60px of width, so it's horizontally scrollable if there are many
-                    width: chartMarks.length * 60.0 < MediaQuery.of(context).size.width - 40 
-                        ? MediaQuery.of(context).size.width - 40 
-                        : chartMarks.length * 60.0,
+                    // Fits the card; only grows (and pans sideways) when there are many exams.
+                    width: chartWidth < box.maxWidth ? box.maxWidth : chartWidth,
                     padding: const EdgeInsets.only(right: 20, left: 10),
                     child: LineChart(
                 LineChartData(
                   minY: 0,
                   maxY: 120, // Increased to provide headroom for the tooltips
+                  // Breathing room so the first / last point and label stay inside the card.
+                  minX: -0.4,
+                  maxX: chartMarks.length - 0.6,
                   gridData: FlGridData(
                     show: true,
                     drawVerticalLine: false, // No vertical lines in the reference
@@ -285,7 +320,9 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                         interval: 1,
                         getTitlesWidget: (value, meta) {
                           final index = value.toInt();
-                          if (index < 0 || index >= chartMarks.length) return const SizedBox.shrink();
+                          if (index < 0 || index >= chartMarks.length || value != index.toDouble()) return const SizedBox.shrink();
+                          // Always label the newest point; thin the rest so labels don't collide.
+                          if ((chartMarks.length - 1 - index) % labelStep != 0) return const SizedBox.shrink();
                           
                           final date = chartMarks[index]['date'] as DateTime;
                           final month = DateFormat('MMM').format(date);
@@ -319,12 +356,16 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                         final percentage = (e.value['score'] / e.value['maxScore']) * 100;
                         return FlSpot(e.key.toDouble(), percentage.toDouble());
                       }).toList(),
-                      isCurved: false, // Angular, jagged line like a stock chart
+                      isCurved: true,
+                      preventCurveOverShooting: true,
+                      curveSmoothness: 0.25,
                       color: p.accent,
-                      barWidth: 2.5,
+                      barWidth: 3,
                       isStrokeCapRound: true,
-                      dotData: const FlDotData(
-                        show: false, // Hide dots to make it look like a pure trend line
+                      dotData: FlDotData(
+                        show: true,
+                        getDotPainter: (spot, percent, bar, index) =>
+                            FlDotCirclePainter(radius: 3.5, color: p.accent, strokeWidth: 2, strokeColor: p.surface),
                       ),
                       belowBarData: BarAreaData(
                         show: true,
@@ -377,40 +418,14 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                 ),
               ),
             ),
-          ),
+          )),
         ),
             
-            const SizedBox(height: 30),
-            Text('Recent Marks', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: p.textPrimary, letterSpacing: -0.3)),
-            const SizedBox(height: 10),
-            
-            ...marks.map((mark) {
-              final percentage = (mark['score'] / mark['maxScore']) * 100;
-              return Card(
-                margin: const EdgeInsets.only(bottom: 12),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-                elevation: 0,
-                child: ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                  title: Text(mark['title'], style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: Text(DateFormat('dd MMM yyyy').format(mark['date'])),
-                  trailing: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: percentage >= 80 ? p.successSoft : (percentage >= 50 ? p.warningSoft : p.dangerSoft),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      '${_fmtScore(mark['score'])} / ${_fmtScore(mark['maxScore'])}',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: percentage >= 80 ? p.success : (percentage >= 50 ? p.warning : p.danger),
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            }).toList(),
+            const SizedBox(height: 26),
+            Text('Recent marks', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: p.textPrimary, letterSpacing: -0.3)),
+            const SizedBox(height: 12),
+            for (final entry in marks.asMap().entries)
+              ZestFadeIn(index: entry.key, child: _markRow(entry.value)),
           ],
         );
       },
@@ -424,22 +439,30 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
       stream: _homeworkStream,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
+          return const ZestSkeletonList();
         }
         if (snapshot.hasError) {
-          return _buildEmptyState('Could not load data. Please try again later.');
+          return _buildEmptyState('Could not load', message: 'Check your internet connection and try again.', icon: Icons.cloud_off_rounded);
         }
 
         // Only the last 7 days (today + 6 before), same window the server keeps.
         final nowLocal = DateTime.now();
         final cutoff = DateTime(nowLocal.year, nowLocal.month, nowLocal.day)
             .subtract(const Duration(days: _homeworkKeepDays - 1));
+        // Same subject + text + day appears once, even if it was posted twice
+        // (a repeated post, or one copy per section when the section is blank).
+        final seen = <String>{};
         final docs = (snapshot.data?.docs ?? []).where((d) {
           final data = d.data() as Map<String, dynamic>;
-          return !_parseDate(data['date'] ?? data['createdAt']).isBefore(cutoff);
+          final date = _parseDate(data['date'] ?? data['createdAt']);
+          if (date.isBefore(cutoff)) return false;
+          final key = '${DateTime(date.year, date.month, date.day)}|'
+              '${(data['subject'] ?? '').toString().trim().toLowerCase()}|'
+              '${(data['description'] ?? '').toString().trim().toLowerCase()}';
+          return seen.add(key);
         }).toList();
         if (docs.isEmpty) {
-          return _buildEmptyState('No homework in the last $_homeworkKeepDays days.');
+          return _buildEmptyState('No homework this week', message: 'Homework from the last $_homeworkKeepDays days shows here. You also get a notification when new homework is posted.', icon: Icons.menu_book_rounded);
         }
 
         // Group by Date
@@ -548,10 +571,10 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
       stream: _studentStream,
       builder: (context, studentSnapshot) {
         if (studentSnapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
+          return const ZestSkeletonList();
         }
         if (studentSnapshot.hasError) {
-          return _buildEmptyState('Could not load fee details.');
+          return _buildEmptyState('Could not load fee details', message: 'Check your internet connection and try again.', icon: Icons.cloud_off_rounded);
         }
 
         final studentData = (studentSnapshot.data?.data() as Map<String, dynamic>?) ?? {};
@@ -573,10 +596,10 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
           stream: _feeBillsStream,
           builder: (context, feeSnapshot) {
             if (feeSnapshot.connectionState == ConnectionState.waiting) {
-              return const Center(child: CircularProgressIndicator());
+              return const ZestSkeletonList();
             }
             if (feeSnapshot.hasError) {
-              return _buildEmptyState('Could not load payment history.');
+              return _buildEmptyState('Could not load payments', message: 'Check your internet connection and try again.', icon: Icons.cloud_off_rounded);
             }
 
             final docs = feeSnapshot.data?.docs ?? [];
@@ -606,23 +629,50 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
               padding: const EdgeInsets.all(20),
               children: [
                 // Fee summary
-                ZestCard(
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    children: [
-                      _buildFeeBreakdownLine('Total Billed', '₹${totalAmount.toStringAsFixed(0)}'),
-                      const SizedBox(height: 10),
-                      _buildFeeBreakdownLine('Amount Paid', '₹${totalPaid.toStringAsFixed(0)}'),
-                      const SizedBox(height: 14),
-                      const ZestDashedDivider(),
-                      const SizedBox(height: 14),
-                      Row(
-                        children: [
-                          Expanded(child: Text('Outstanding Balance', style: TextStyle(color: p.textPrimary, fontSize: 16, fontWeight: FontWeight.w600))),
-                          Text('₹${totalBalance.toStringAsFixed(0)}', style: TextStyle(color: p.accent, fontSize: 30, fontWeight: FontWeight.w700, letterSpacing: -0.8)),
-                        ],
-                      ),
-                    ],
+                ZestFadeIn(
+                  child: ZestCard(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(totalBalance > 0 ? 'Balance to pay' : 'Fees status',
+                            style: TextStyle(color: p.textSecondary, fontSize: 13, fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 4),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Expanded(
+                              child: Text(totalBalance > 0 ? formatRupees(totalBalance) : 'Fully paid',
+                                  style: TextStyle(
+                                      color: totalBalance > 0 ? p.textPrimary : p.success,
+                                      fontSize: 30,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: -0.8)),
+                            ),
+                            if (totalAmount > 0)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 6),
+                                child: Text('${formatPercent(totalPaid / totalAmount)} paid',
+                                    style: TextStyle(color: p.accent, fontSize: 13, fontWeight: FontWeight.w700)),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: LinearProgressIndicator(
+                            value: totalAmount > 0 ? (totalPaid / totalAmount).clamp(0.0, 1.0) : 1,
+                            minHeight: 8,
+                            color: totalBalance > 0 ? p.accent : p.success,
+                            backgroundColor: p.surfaceAlt,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        _buildFeeBreakdownLine('Total fee', formatRupees(totalAmount)),
+                        const SizedBox(height: 8),
+                        _buildFeeBreakdownLine('Paid so far', formatRupees(totalPaid)),
+                      ],
+                    ),
                   ),
                 ),
 
@@ -631,17 +681,18 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                 // Detailed Breakdown Cards
                 Row(
                   children: [
-                    Expanded(child: _buildBalanceCard('Academic Balance', academicBalance, totalAcademicFee, totalAcademicPaid, Icons.school)),
+                    Expanded(child: _buildBalanceCard('School fee due', academicBalance, totalAcademicFee, totalAcademicPaid, Icons.school)),
                     const SizedBox(width: 16),
-                    Expanded(child: _buildBalanceCard('Transport Balance', busBalance, totalBusFee, totalBusPaid, Icons.directions_bus)),
+                    Expanded(child: _buildBalanceCard('Bus fee due', busBalance, totalBusFee, totalBusPaid, Icons.directions_bus)),
                   ],
                 ),
                 
-                const SizedBox(height: 30),
-                Text('Payment History', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: p.textPrimary)),
-                const SizedBox(height: 16),
-                
-                if (docs.isEmpty) _buildEmptyState('No payment records found.'),
+                const SizedBox(height: 26),
+                Text('Payment history', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: p.textPrimary, letterSpacing: -0.3)),
+                const SizedBox(height: 12),
+
+                if (docs.isEmpty)
+                  const ZestEmptyState(compact: true, icon: Icons.receipt_long_rounded, title: 'No payments yet', message: 'Receipts appear here after each payment at the school office.'),
                 
                 ...(() {
                   double runningBalance = totalBalance;
@@ -661,46 +712,47 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
 
                     transactionCards.add(
                       Container(
-                        margin: const EdgeInsets.only(bottom: 20),
+                        margin: const EdgeInsets.only(bottom: 12),
                         decoration: BoxDecoration(
                           color: p.surface,
-                          borderRadius: BorderRadius.circular(20),
-                                                  ),
+                          borderRadius: BorderRadius.circular(18),
+                        ),
                         child: Column(
                           children: [
                             ListTile(
-                              contentPadding: const EdgeInsets.only(left: 20, right: 20, top: 12, bottom: 4),
+                              contentPadding: const EdgeInsets.only(left: 16, right: 16, top: 8, bottom: 0),
                               leading: Container(
-                                padding: const EdgeInsets.all(12),
+                                width: 44,
+                                height: 44,
                                 decoration: BoxDecoration(
                                   color: p.successSoft,
-                                  shape: BoxShape.circle,
+                                  borderRadius: BorderRadius.circular(14),
                                 ),
-                                child: Icon(Icons.check_circle_rounded, color: p.success, size: 24),
+                                child: Icon(Icons.receipt_long_rounded, color: p.success, size: 22),
                               ),
-                              title: Text(billNo.isNotEmpty ? 'Receipt #$billNo' : 'Payment Receipt', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: p.textPrimary)),
+                              title: Text(billNo.isNotEmpty ? 'Receipt #$billNo' : 'Payment receipt', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: p.textPrimary)),
                               subtitle: Padding(
                                 padding: const EdgeInsets.only(top: 4.0),
-                                child: Text(DateFormat('dd MMMM yyyy').format(date), style: TextStyle(color: p.textTertiary, fontSize: 13, fontWeight: FontWeight.w500)),
+                                child: Text(DateFormat('d MMM yyyy').format(date), style: TextStyle(color: p.textTertiary, fontSize: 12.5, fontWeight: FontWeight.w500)),
                               ),
                               trailing: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 crossAxisAlignment: CrossAxisAlignment.end,
                                 children: [
-                                  Text('+ ₹${totPaid.toStringAsFixed(0)}', style: TextStyle(color: p.success, fontWeight: FontWeight.w900, fontSize: 16)),
-                                  Text('Bal: ₹${displayBalance.toStringAsFixed(0)}', style: TextStyle(color: p.warning, fontWeight: FontWeight.bold, fontSize: 12)),
+                                  Text(formatRupees(totPaid), style: TextStyle(color: p.success, fontWeight: FontWeight.w700, fontSize: 16)),
+                                  Text('Balance ${formatRupees(displayBalance)}', style: TextStyle(color: p.textTertiary, fontWeight: FontWeight.w600, fontSize: 12)),
                                 ],
                               ),
                             ),
-                            Divider(height: 24, color: p.border, thickness: 1),
+                            Divider(height: 16, indent: 16, endIndent: 16, color: p.border, thickness: 1),
                             Padding(
-                              padding: const EdgeInsets.only(left: 24, right: 24, bottom: 20),
+                              padding: const EdgeInsets.only(left: 16, right: 16, bottom: 14),
                               child: Column(
                                 children: [
                                   if (acadPaid > 0)
-                                    _buildFeeBreakdownRow('Academic Fee Paid', acadPaid.toDouble()),
+                                    _buildFeeBreakdownRow('School fee', acadPaid.toDouble()),
                                   if (bPaid > 0)
-                                    _buildFeeBreakdownRow('Transport Fee Paid', bPaid.toDouble()),
+                                    _buildFeeBreakdownRow('Bus fee', bPaid.toDouble()),
                                 ],
                               ),
                             )
@@ -719,6 +771,72 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
     );
   }
 
+  Color _scoreColor(double fraction) => fraction >= 0.8 ? p.success : (fraction >= 0.5 ? p.warning : p.danger);
+
+  Widget _statTile(String label, String value, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+      decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(18)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.textSecondary)),
+          const SizedBox(height: 4),
+          Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: color, letterSpacing: -0.5)),
+        ],
+      ),
+    );
+  }
+
+  /// One exam: score badge, title + date, and a thin score bar.
+  Widget _markRow(Map<String, dynamic> mark) {
+    final fraction = ((mark['score'] / mark['maxScore']) as double).clamp(0.0, 1.0);
+    final c = _scoreColor(fraction);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(18)),
+      child: Row(
+        children: [
+          Container(
+            width: 52,
+            height: 52,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: c.withValues(alpha: 0.13), borderRadius: BorderRadius.circular(15)),
+            child: Text(formatPercent(fraction), style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: c)),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(mark['title'],
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.textPrimary)),
+                    ),
+                    Text('${_fmtScore(mark['score'])}/${_fmtScore(mark['maxScore'])}',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.textSecondary)),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(DateFormat('d MMM yyyy').format(mark['date']), style: TextStyle(fontSize: 12.5, color: p.textTertiary)),
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(value: fraction, minHeight: 5, color: c, backgroundColor: p.surfaceAlt),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// Shows 85 instead of 85.0 while keeping real decimals like 42.5.
   String _fmtScore(dynamic v) {
     final d = _toDouble(v);
@@ -730,18 +848,28 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: p.surface,
-        borderRadius: BorderRadius.circular(16),
-              ),
+        borderRadius: BorderRadius.circular(18),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: p.accent, size: 24),
-          const SizedBox(height: 12),
+          Icon(icon, color: p.accent, size: 22),
+          const SizedBox(height: 10),
           Text(title, style: TextStyle(color: p.textSecondary, fontSize: 12, fontWeight: FontWeight.w600)),
           const SizedBox(height: 4),
-          Text('₹${balance.toStringAsFixed(0)}', style: TextStyle(color: balance > 0 ? p.danger : p.success, fontSize: 22, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          Text('Total: ₹${total.toStringAsFixed(0)}', style: TextStyle(color: p.textTertiary, fontSize: 10)),
+          Text(balance > 0 ? formatRupees(balance) : 'Paid', style: TextStyle(color: balance > 0 ? p.textPrimary : p.success, fontSize: 21, fontWeight: FontWeight.w700, letterSpacing: -0.4)),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: total > 0 ? (paid / total).clamp(0.0, 1.0) : 1,
+              minHeight: 5,
+              color: balance > 0 ? p.warning : p.success,
+              backgroundColor: p.surfaceAlt,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text('of ${formatRupees(total)}', style: TextStyle(color: p.textTertiary, fontSize: 11.5)),
         ],
       ),
     );
@@ -762,21 +890,16 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         Text(label, style: TextStyle(color: p.textSecondary, fontSize: 14)),
-        Text('₹${amount.toStringAsFixed(0)}', style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600, fontSize: 14)),
+        Text(formatRupees(amount), style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600, fontSize: 14)),
       ],
     );
   }
 
-  Widget _buildEmptyState(String message) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.inbox, size: 64, color: p.textTertiary),
-          const SizedBox(height: 16),
-          Text(message, style: TextStyle(color: p.textSecondary, fontSize: 16)),
-        ],
-      ),
+  /// Scrollable (so the header still collapses), top-aligned empty / error state.
+  Widget _buildEmptyState(String title, {String? message, IconData icon = Icons.inbox_rounded}) {
+    return ListView(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      children: [ZestEmptyState(compact: true, icon: icon, title: title, message: message)],
     );
   }
 }

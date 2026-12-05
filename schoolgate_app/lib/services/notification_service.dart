@@ -6,10 +6,13 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import 'firebase_service.dart';
+import 'notification_center.dart';
 
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   // Message delivery in background/terminated state is handled by the OS tray.
+  // Keep a copy in this phone's notification list.
+  await NotificationCenter.record(message);
 
   if (message.data['type'] == 'admin_voice_alert') {
     final prefs = await SharedPreferences.getInstance();
@@ -53,6 +56,22 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 }
 
 class NotificationService {
+  /// Set by main.dart: opens the notification list (when a notification is tapped).
+  static void Function()? onOpenCenter;
+
+  /// A notification started the app before anyone was logged in / the UI was
+  /// ready; the list opens as soon as the home screen is showing.
+  static bool pendingOpenCenter = false;
+
+  static void _requestOpenCenter() {
+    final open = onOpenCenter;
+    if (open == null) {
+      pendingOpenCenter = true;
+      return;
+    }
+    open();
+  }
+
   final FirebaseMessaging _messaging = FirebaseMessaging.instance;
   final FlutterLocalNotificationsPlugin _localNotifications =
       FlutterLocalNotificationsPlugin();
@@ -71,6 +90,9 @@ class NotificationService {
   // Academic calendar (events, holidays, reminders): normal sound. Must match
   // CALENDAR_NOTIFICATION_CHANNEL_ID in functions/src/calendarLogic.ts.
   static const String _calendarChannelId = 'calendar_updates';
+  // School announcements: normal sound. Must match
+  // ANNOUNCEMENT_NOTIFICATION_CHANNEL_ID in functions/src/announcementLogic.ts.
+  static const String _announcementChannelId = 'school_announcements';
 
   /// Returns a stable integer notification ID from a string key so that
   /// Android *replaces* the existing notification instead of stacking a new one.
@@ -132,10 +154,23 @@ class NotificationService {
     playSound: true, // default notification sound
   );
 
+  static const AndroidNotificationChannel _announcementChannel =
+      AndroidNotificationChannel(
+    _announcementChannelId,
+    'School Announcements',
+    description: 'Messages from the school: fees, transport, closures and more.',
+    importance: Importance.high,
+    playSound: true, // default notification sound
+  );
+
   Future<void> initialize() async {
     const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
     const settings = InitializationSettings(android: androidInit);
-    await _localNotifications.initialize(settings);
+    await _localNotifications.initialize(
+      settings,
+      // Tapping a notification the app showed itself opens the notification list.
+      onDidReceiveNotificationResponse: (_) => _requestOpenCenter(),
+    );
 
     final androidPlugin = _localNotifications
         .resolvePlatformSpecificImplementation<
@@ -151,6 +186,7 @@ class NotificationService {
     await androidPlugin?.createNotificationChannel(_feeChannel);
     await androidPlugin?.createNotificationChannel(_homeworkChannel);
     await androidPlugin?.createNotificationChannel(_calendarChannel);
+    await androidPlugin?.createNotificationChannel(_announcementChannel);
 
     // Request permission for Android 13+ (POST_NOTIFICATIONS)
     await androidPlugin?.requestNotificationsPermission();
@@ -166,9 +202,23 @@ class NotificationService {
     await _foregroundMessageSubscription?.cancel();
     _foregroundMessageSubscription =
         FirebaseMessaging.onMessage.listen(_handleForegroundMessage);
+
+    // Tapping a push from the system tray (app in background) → save + open the list.
+    FirebaseMessaging.onMessageOpenedApp.listen((message) async {
+      await NotificationCenter.record(message);
+      _requestOpenCenter();
+    });
+    // App was closed and a tapped push started it.
+    final initial = await _messaging.getInitialMessage();
+    if (initial != null) {
+      await NotificationCenter.record(initial);
+      pendingOpenCenter = true;
+    }
   }
 
   Future<void> _handleForegroundMessage(RemoteMessage message) async {
+    // Keep a copy in this phone's notification list (local only).
+    unawaited(NotificationCenter.record(message));
     final notification = message.notification;
     final title = notification?.title ??
         (message.data['title']?.toString() ?? 'Bus Alert');
@@ -234,6 +284,19 @@ class NotificationService {
         title: title,
         body: body,
         stableKey: 'hw_${message.data['className']}_${message.data['section']}_${now.year}-${now.month}-${now.day}',
+      );
+      return;
+    }
+
+    // ── SCHOOL ANNOUNCEMENT ──────────────────────────────────────────────────
+    if (message.data['type'] == 'announcement') {
+      await _showChannelNotification(
+        channelId: _announcementChannelId,
+        channelName: 'School Announcements',
+        channelDescription: 'Messages from the school: fees, transport, closures and more.',
+        title: title,
+        body: body,
+        stableKey: 'ann_${message.data['announcementId'] ?? title}',
       );
       return;
     }
@@ -434,6 +497,22 @@ class NotificationService {
       body,
       details,
     );
+  }
+
+  /// Teachers / principal: keep this device's token on their staff document.
+  Future<void> syncStaffToken({
+    required String staffDocId,
+    required FirebaseService firebaseService,
+  }) async {
+    final token = await _messaging.getToken();
+    if (token == null || token.trim().isEmpty) return;
+    _lastKnownToken = token;
+    await firebaseService.registerStaffFcmToken(staffDocId: staffDocId, token: token);
+    await _tokenRefreshSubscription?.cancel();
+    _tokenRefreshSubscription = _messaging.onTokenRefresh.listen((newToken) async {
+      _lastKnownToken = newToken;
+      await firebaseService.registerStaffFcmToken(staffDocId: staffDocId, token: newToken);
+    });
   }
 
   Future<void> syncParentToken({

@@ -135,3 +135,23 @@ export function describeBusRename(oldNumber: string, newNumber: string, plan: Bu
     "Older versions will show a false Wrong Bus Alert for updated students.",
   ].join("\n");
 }
+
+/**
+ * Confirmation text when a bus is saved without a number change but some
+ * records still carry an older number for it (e.g. a rename made before
+ * related records were updated automatically).
+ */
+export function describeBusSync(busNumber: string, plan: BusRenamePlan): string {
+  const c = plan.counts;
+  const lines = [
+    `${plan.updates.length} record(s) still show an older number for bus ${busNumber}.`,
+    "Update them to " + busNumber + "?",
+    "",
+  ];
+  if (c.students) lines.push(`• Students: ${c.students}`);
+  if (c.busStopAssignments) lines.push(`• Stop assignments: ${c.busStopAssignments}`);
+  if (c.routes) lines.push(`• Routes: ${c.routes}`);
+  if (c.busStops) lines.push(`• Bus stops: ${c.busStops}`);
+  if (c.staff) lines.push(`• Staff: ${c.staff}`);
+  return lines.join("\n");
+}

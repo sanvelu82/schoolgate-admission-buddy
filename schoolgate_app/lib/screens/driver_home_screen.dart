@@ -20,6 +20,7 @@ import 'driver_students_page.dart';
 import '../theme/app_theme.dart';
 import '../widgets/theme_mode_switch.dart';
 import '../widgets/zest.dart';
+import '../widgets/notices_bell.dart';
 
 class DriverHomeScreen extends StatefulWidget {
   const DriverHomeScreen({Key? key}) : super(key: key);
@@ -606,9 +607,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   Widget _buildPremiumHeader(String driverName) {
     return ZestHeader(
       child: ZestGreetingHeader(
+        photoUrl: context.read<AuthService>().currentUser?.photoUrl,
         name: driverName,
         subtitle: 'Driver · Sri Vinayaga Vidyalaya',
         actions: [
+          const NoticesBell(),
           ZestCircleButton(
             icon: _isGpsActive ? Icons.sensors_rounded : Icons.sensors_off_rounded,
             color: _isGpsActive ? AppPalette.header.success : AppPalette.header.textSecondary,
@@ -1331,6 +1334,7 @@ class DriverProfilePage extends StatelessWidget {
     final email = user?.email ?? '';
 
     return ZestProfileView(
+      photoUrl: context.read<AuthService>().currentUser?.photoUrl,
       name: name,
       role: 'Bus Driver',
       rows: [

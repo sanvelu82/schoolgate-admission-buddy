@@ -11,9 +11,25 @@ import 'screens/driver_home_screen.dart';
 import 'screens/teacher_home_screen.dart';
 import 'screens/transport_admin_home_screen.dart';
 import 'screens/splash_screen.dart';
+import 'screens/notification_center_screen.dart';
 import 'theme/app_theme.dart';
+import 'services/update_gate.dart';
 
 bool globalHasPlayedAppSplash = false;
+
+final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
+
+/// Opens the notification list (called when a notification is tapped).
+void openNotificationCenter() {
+  final context = appNavigatorKey.currentContext;
+  final loggedIn = context != null && Provider.of<AuthService>(context, listen: false).isAuthenticated;
+  if (!loggedIn) {
+    // Not logged in / UI not ready yet: AppRoot opens it once the home screen shows.
+    NotificationService.pendingOpenCenter = true;
+    return;
+  }
+  appNavigatorKey.currentState!.push(MaterialPageRoute(builder: (_) => const NotificationCenterScreen()));
+}
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -39,6 +55,7 @@ void main() async {
   await firebaseService.initializeLocalStorage();
 
   final notificationService = NotificationService();
+  NotificationService.onOpenCenter = openNotificationCenter;
   await notificationService.initialize();
 
   final themeController = await ThemeController.load();
@@ -69,6 +86,7 @@ class MyApp extends StatelessWidget {
       child: Consumer<ThemeController>(
         builder: (context, themeController, _) => MaterialApp(
         title: 'SVV eCampus',
+        navigatorKey: appNavigatorKey,
         scrollBehavior: const MaterialScrollBehavior().copyWith(
           physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
         ),
@@ -106,6 +124,11 @@ class _AppRootState extends State<AppRoot> {
                 setState(() {
                   _showSplash = false;
                 });
+                // Ask Google Play once whether a newer version is out (see update_gate.dart).
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  final ctx = appNavigatorKey.currentContext;
+                  if (ctx != null) UpdateGate.check(ctx);
+                });
               },
             )
           : Consumer<AuthService>(
@@ -124,12 +147,19 @@ class _AppRootState extends State<AppRoot> {
                   return const LoginScreen(key: ValueKey('screen_login'));
                 }
 
+                // A notification started the app: show the list once logged in.
+                if (NotificationService.pendingOpenCenter) {
+                  NotificationService.pendingOpenCenter = false;
+                  WidgetsBinding.instance.addPostFrameCallback((_) => openNotificationCenter());
+                }
+
                 // Route based on user role
                 if (authService.currentUser?.role == 'parent') {
                   return const ParentHomeScreen(key: ValueKey('screen_parent'));
                 } else if (authService.currentUser?.role == 'driver') {
                   return const DriverHomeScreen(key: ValueKey('screen_driver'));
-                } else if (authService.currentUser?.role == 'teacher') {
+                } else if (authService.currentUser?.role == 'teacher' ||
+                    authService.currentUser?.role == 'principal') {
                   return const TeacherHomeScreen(key: ValueKey('screen_teacher'));
                 } else if (authService.currentUser?.role == 'transport_admin') {
                   return const TransportAdminHomeScreen(key: ValueKey('screen_admin'));

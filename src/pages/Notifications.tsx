@@ -1,8 +1,8 @@
 import { useSearchParams } from "react-router-dom";
 import { Bell, BookOpen, Megaphone } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import HomeworkTab from "@/components/notifications/HomeworkTab";
+import AnnouncementsTab from "@/components/notifications/AnnouncementsTab";
 
 const TABS = ["homework", "announcements"] as const;
 type NotificationTab = (typeof TABS)[number];
@@ -25,7 +25,7 @@ const Notifications = () => {
         <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl flex items-center gap-2">
           <Bell className="h-7 w-7 text-primary" /> Notifications
         </h1>
-        <p className="mt-1 text-sm text-muted-foreground">Send homework and announcements to parents</p>
+        <p className="mt-1 text-sm text-muted-foreground">Send homework and announcements to parents and staff</p>
       </div>
 
       <Tabs value={tab} onValueChange={handleTabChange}>
@@ -41,26 +41,12 @@ const Notifications = () => {
         <TabsContent value="homework" className="mt-4">
           <HomeworkTab />
         </TabsContent>
-        <TabsContent value="announcements">
-          <Placeholder icon={Megaphone} title="Announcements" />
+        <TabsContent value="announcements" className="mt-4">
+          <AnnouncementsTab />
         </TabsContent>
       </Tabs>
     </div>
   );
 };
-
-function Placeholder({ icon: Icon, title }: { icon: typeof Bell; title: string }) {
-  return (
-    <Card>
-      <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
-        <div className="rounded-full bg-primary/10 p-4">
-          <Icon className="h-8 w-8 text-primary" />
-        </div>
-        <h2 className="text-lg font-semibold text-foreground">{title}</h2>
-        <p className="max-w-sm text-sm text-muted-foreground">Coming soon.</p>
-      </CardContent>
-    </Card>
-  );
-}
 
 export default Notifications;

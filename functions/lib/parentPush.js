@@ -26,7 +26,7 @@ function addTokens(doc, into) {
     if (typeof single === "string" && single.trim())
         into.set(single.trim(), doc.ref);
 }
-async function tokensForParentIds(parentIds) {
+export async function tokensForParentIds(parentIds) {
     const db = getFirestore();
     const tokens = new Map();
     if (parentIds.size === 0)
@@ -42,7 +42,7 @@ async function tokensForParentIds(parentIds) {
     }
     return tokens;
 }
-function parentIdsOf(students, into = new Set()) {
+export function parentIdsOf(students, into = new Set()) {
     students.forEach((s) => {
         const id = str(s.get("parentId") || s.get("parentID"));
         if (id)
@@ -67,6 +67,14 @@ export async function classesParentTokens(classes) {
         parentIdsOf(snap.docs, ids);
     }
     return tokensForParentIds(ids);
+}
+/** Staff devices (teachers, principal) by role. Returns their ids and tokens. */
+export async function staffTokens(roles) {
+    const snap = await getFirestore().collection("staff").where("role", "in", roles.slice(0, IN_QUERY_LIMIT)).get();
+    const active = snap.docs.filter((d) => d.get("isActive") !== false);
+    const tokens = new Map();
+    active.forEach((d) => addTokens(d, tokens));
+    return { ids: active.map((d) => d.id), tokens };
 }
 /** Every parent with the app. */
 export async function allParentTokens() {

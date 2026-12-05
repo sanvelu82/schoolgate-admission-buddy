@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../services/auth_service.dart';
+import '../services/firebase_service.dart';
+import '../services/notification_service.dart';
+import 'announcements_screen.dart';
+import '../widgets/notification_bell.dart';
 import 'bus_tracking_screen.dart';
 import 'teacher/homework_tab.dart';
 import 'teacher/announcements_tab.dart';
@@ -25,6 +29,22 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
   // To handle sub-navigation inside Home tab
   Widget? _currentHomeView;
   String _currentHomeTitle = '';
+
+  @override
+  void initState() {
+    super.initState();
+    // Teachers and the principal receive school announcements on this device.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      context.read<AuthService>().ensureStaffPhoto();
+      final staffId = context.read<AuthService>().currentUser?.id;
+      if (staffId == null || staffId.isEmpty) return;
+      context
+          .read<NotificationService>()
+          .syncStaffToken(staffDocId: staffId, firebaseService: context.read<FirebaseService>())
+          .catchError((e) => debugPrint('TeacherHome: staff token sync failed: $e'));
+    });
+  }
 
   void _openHomeView(String title, Widget view) {
     setState(() {
@@ -104,6 +124,16 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
   Widget _buildHome(String name, List<String> classes) {
     final tiles = <Widget>[
       _buildDashboardCard(
+        title: 'School Notices',
+        caption: 'From the office',
+        icon: Icons.notifications_active_rounded,
+        color: p.accent,
+        onTap: () => _openHomeView(
+          'School Notices',
+          AnnouncementsScreen(staffId: context.read<AuthService>().currentUser?.id, embedded: true),
+        ),
+      ),
+      _buildDashboardCard(
         title: 'Homework',
         caption: 'Post for your class',
         icon: Icons.menu_book_rounded,
@@ -137,9 +167,11 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
       children: [
         ZestHeader(
           child: ZestGreetingHeader(
+          photoUrl: context.read<AuthService>().currentUser?.photoUrl,
           name: name,
           subtitle: 'Teacher · Sri Vinayaga Vidyalaya',
           actions: [
+            const NotificationBell(),
             ZestCircleButton(icon: Icons.person_outline_rounded, onTap: () => setState(() => _currentIndex = 2)),
           ],
         ),
@@ -205,6 +237,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
 
   Widget _buildProfile(String? name, String? phone, AuthService authService) {
     return ZestProfileView(
+      photoUrl: context.read<AuthService>().currentUser?.photoUrl,
       name: name ?? 'Teacher',
       role: 'Teacher',
       rows: [

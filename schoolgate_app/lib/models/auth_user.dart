@@ -10,6 +10,7 @@ class AuthUser {
   final String? assignedBusNumber;
   final bool? needsTransport;
   final String? phoneNumber;
+  final String? photoUrl; // staff profile photo (Cloudinary)
 
   AuthUser({
     required this.id,
@@ -23,6 +24,7 @@ class AuthUser {
     this.assignedBusNumber,
     this.needsTransport,
     this.phoneNumber,
+    this.photoUrl,
   });
 
   factory AuthUser.fromJson(Map<String, dynamic> json) {
@@ -38,6 +40,7 @@ class AuthUser {
       assignedBusNumber: json['assignedBusNumber'] as String?,
       needsTransport: json['needsTransport'] as bool?,
       phoneNumber: json['phoneNumber'] as String?,
+      photoUrl: json['photoUrl'] as String?,
     );
   }
 
@@ -54,6 +57,7 @@ class AuthUser {
       if (assignedBusNumber != null) 'assignedBusNumber': assignedBusNumber,
       if (needsTransport != null) 'needsTransport': needsTransport,
       if (phoneNumber != null) 'phoneNumber': phoneNumber,
+      if (photoUrl != null) 'photoUrl': photoUrl,
     };
   }
 }

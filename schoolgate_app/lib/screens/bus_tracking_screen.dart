@@ -1169,8 +1169,8 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
   }
 
   static const List<Color> _routeColors = [
-    Color(0xFFFA5A05), // Brand orange
-    Color(0xFF7251B5), // Violet
+    Color(0xFF6E5DEF), // Brand violet
+    Color(0xFF2B7BE0), // Blue
     Color(0xFF159D91), // Teal
     Color(0xFFE07A43), // Warm orange
     Color(0xFFD95768), // Rose
@@ -1215,7 +1215,7 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
     if (routePoints.length < 2) {
       return <Polyline>[];
     }
-    return _buildRouteLineLayers(routePoints, const Color(0xFFFA5A05));
+    return _buildRouteLineLayers(routePoints, const Color(0xFF6E5DEF));
   }
 
   List<List<latlng.LatLng>> _buildTurnHighlightSegments(List<latlng.LatLng> points) {
@@ -1881,7 +1881,7 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Row(
                     children: [
-                      const Icon(Icons.route_rounded, size: 16, color: Color(0xFFFA5A05)),
+                      const Icon(Icons.route_rounded, size: 16, color: Color(0xFF6E5DEF)),
                       const SizedBox(width: 8),
                       Expanded(child: Text(_routeName, maxLines: 2, overflow: TextOverflow.ellipsis)),
                     ],
@@ -1892,7 +1892,7 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Row(
                     children: [
-                      const Icon(Icons.directions_bus_rounded, size: 16, color: Color(0xFFFA5A05)),
+                      const Icon(Icons.directions_bus_rounded, size: 16, color: Color(0xFF6E5DEF)),
                       const SizedBox(width: 8),
                       Text('Bus arrival: ${stopEta.etaLabel}'),
                     ],

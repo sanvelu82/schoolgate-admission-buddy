@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/app_theme.dart';
+import 'photo_avatar.dart';
 
 /// Shared building blocks for the "Zest" look used across every role:
 /// soft rounded surfaces (no borders in dark), ring icons, yellow / orange
@@ -61,6 +62,7 @@ class ZestGreetingHeader extends StatelessWidget {
   final String? subtitle;
   final List<Widget> actions;
   final Widget? avatar;
+  final String? photoUrl;
 
   const ZestGreetingHeader({
     super.key,
@@ -69,6 +71,7 @@ class ZestGreetingHeader extends StatelessWidget {
     this.subtitle,
     this.actions = const [],
     this.avatar,
+    this.photoUrl,
   });
 
   @override
@@ -76,7 +79,7 @@ class ZestGreetingHeader extends StatelessWidget {
     final p = context.palette;
     return Row(
       children: [
-        avatar ?? ZestAvatar(name: name, size: 46),
+        avatar ?? ZestAvatar(name: name, size: 46, photoUrl: photoUrl),
         const SizedBox(width: 12),
         Expanded(
           child: Column(
@@ -101,14 +104,18 @@ class ZestGreetingHeader extends StatelessWidget {
   }
 }
 
-/// Initial-letter avatar on a tinted disc.
+/// Photo (cached thumbnail) or initial-letter avatar on a tinted disc.
 class ZestAvatar extends StatelessWidget {
   final String name;
   final double size;
-  const ZestAvatar({super.key, required this.name, this.size = 46});
+  final String? photoUrl;
+  const ZestAvatar({super.key, required this.name, this.size = 46, this.photoUrl});
 
   @override
   Widget build(BuildContext context) {
+    if (photoUrl != null && photoUrl!.trim().isNotEmpty) {
+      return PhotoAvatar(name: name, photoUrl: photoUrl, size: size);
+    }
     final p = context.palette;
     final initial = name.trim().isNotEmpty ? name.trim()[0].toUpperCase() : '?';
     return Container(
@@ -402,12 +409,13 @@ class ZestCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final card = Material(
+    Widget card = Material(
       color: color ?? context.palette.surface,
       borderRadius: BorderRadius.circular(radius),
       clipBehavior: Clip.antiAlias,
       child: InkWell(onTap: onTap, child: Padding(padding: padding, child: child)),
     );
+    if (onTap != null) card = ZestPressable(child: card);
     return margin == null ? card : Padding(padding: margin!, child: card);
   }
 }
@@ -934,11 +942,35 @@ class ZestEmptyState extends StatelessWidget {
   final String? message;
   final Color? color;
   final Widget? action;
-  const ZestEmptyState({super.key, required this.icon, required this.title, this.message, this.color, this.action});
+  /// Sits near the top (inside a scrolling tab) instead of the middle of the screen.
+  final bool compact;
+  const ZestEmptyState({super.key, required this.icon, required this.title, this.message, this.color, this.action, this.compact = false});
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    if (compact) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(24, 48, 24, 24),
+        child: Column(
+          children: [
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(color: (color ?? p.accent).withValues(alpha: 0.12), shape: BoxShape.circle),
+              child: Icon(icon, size: 30, color: color ?? p.accent),
+            ),
+            const SizedBox(height: 16),
+            Text(title, textAlign: TextAlign.center, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: p.textPrimary, letterSpacing: -0.3)),
+            if (message != null) ...[
+              const SizedBox(height: 6),
+              Text(message!, textAlign: TextAlign.center, style: TextStyle(fontSize: 13.5, color: p.textSecondary, height: 1.45)),
+            ],
+            if (action != null) ...[const SizedBox(height: 18), action!],
+          ],
+        ),
+      );
+    }
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
@@ -1063,8 +1095,10 @@ class ZestProfileView extends StatelessWidget {
   final List<Widget> extra;
   final EdgeInsetsGeometry padding;
 
+  final String? photoUrl;
   const ZestProfileView({
     super.key,
+    this.photoUrl,
     required this.name,
     required this.role,
     this.rows = const [],
@@ -1085,7 +1119,7 @@ class ZestProfileView extends StatelessWidget {
               final p = context.palette;
               return Column(
                 children: [
-                  ZestAvatar(name: name, size: 84),
+                  ZestAvatar(name: name, size: 84, photoUrl: photoUrl),
                   const SizedBox(height: 12),
                   Text(name, textAlign: TextAlign.center, style: TextStyle(fontSize: 23, fontWeight: FontWeight.w600, color: p.textPrimary, letterSpacing: -0.5)),
                   const SizedBox(height: 8),
@@ -1254,6 +1288,161 @@ class ZestSegmented<T> extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+// ── Motion helpers ─────────────────────────────────────────────────────────
+// Small, quick and subtle. All of them switch off when Android's
+// "Remove animations" accessibility setting is on.
+
+bool _reduceMotion(BuildContext context) => MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+/// Gently shrinks its child while pressed (tap feedback for cards and rows).
+/// Does not handle the tap itself, so it can wrap an InkWell / GestureDetector.
+class ZestPressable extends StatefulWidget {
+  final Widget child;
+  final double pressedScale;
+  const ZestPressable({super.key, required this.child, this.pressedScale = 0.975});
+
+  @override
+  State<ZestPressable> createState() => _ZestPressableState();
+}
+
+class _ZestPressableState extends State<ZestPressable> {
+  bool _down = false;
+
+  void _set(bool v) {
+    if (_down != v && mounted) setState(() => _down = v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_reduceMotion(context)) return widget.child;
+    return Listener(
+      onPointerDown: (_) => _set(true),
+      onPointerUp: (_) => _set(false),
+      onPointerCancel: (_) => _set(false),
+      child: AnimatedScale(
+        scale: _down ? widget.pressedScale : 1,
+        duration: Duration(milliseconds: _down ? 90 : 160),
+        curve: Curves.easeOutCubic,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+/// Fades and lifts its child in once, the first time it is built. [index]
+/// staggers items in a list (capped, so long lists don't wait).
+class ZestFadeIn extends StatefulWidget {
+  final Widget child;
+  final int index;
+  const ZestFadeIn({super.key, required this.child, this.index = 0});
+
+  @override
+  State<ZestFadeIn> createState() => _ZestFadeInState();
+}
+
+class _ZestFadeInState extends State<ZestFadeIn> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 260));
+  late final Animation<double> _t = CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
+
+  @override
+  void initState() {
+    super.initState();
+    final delay = Duration(milliseconds: 35 * widget.index.clamp(0, 6));
+    Future.delayed(delay, () {
+      if (mounted) _c.forward();
+    });
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_reduceMotion(context)) return widget.child;
+    return AnimatedBuilder(
+      animation: _t,
+      child: widget.child,
+      builder: (context, child) => Opacity(
+        opacity: _t.value,
+        child: Transform.translate(offset: Offset(0, 10 * (1 - _t.value)), child: child),
+      ),
+    );
+  }
+}
+
+/// Soft shimmering placeholder block shown while data loads.
+class ZestSkeleton extends StatefulWidget {
+  final double height;
+  final double? width;
+  final double radius;
+  const ZestSkeleton({super.key, required this.height, this.width, this.radius = 14});
+
+  @override
+  State<ZestSkeleton> createState() => _ZestSkeletonState();
+}
+
+class _ZestSkeletonState extends State<ZestSkeleton> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1300))..repeat();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final base = p.surfaceAlt;
+    final glow = Color.lerp(p.surfaceAlt, p.surface, 0.6)!;
+    final box = BorderRadius.circular(widget.radius);
+    if (_reduceMotion(context)) {
+      return Container(height: widget.height, width: widget.width, decoration: BoxDecoration(color: base, borderRadius: box));
+    }
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (context, _) {
+        final x = -1.5 + 3 * _c.value;
+        return Container(
+          height: widget.height,
+          width: widget.width,
+          decoration: BoxDecoration(
+            borderRadius: box,
+            gradient: LinearGradient(
+              begin: Alignment(x - 1, 0),
+              end: Alignment(x + 1, 0),
+              colors: [base, glow, base],
+              stops: const [0.25, 0.5, 0.75],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// A few card-shaped placeholders for a loading list.
+class ZestSkeletonList extends StatelessWidget {
+  final int count;
+  final double itemHeight;
+  final EdgeInsetsGeometry padding;
+  const ZestSkeletonList({super.key, this.count = 4, this.itemHeight = 76, this.padding = const EdgeInsets.all(20)});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView.separated(
+      padding: padding,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: count,
+      separatorBuilder: (_, __) => const SizedBox(height: 12),
+      itemBuilder: (_, i) => ZestSkeleton(height: i == 0 ? itemHeight * 1.6 : itemHeight, radius: 20),
     );
   }
 }

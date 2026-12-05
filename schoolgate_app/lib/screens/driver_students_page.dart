@@ -13,6 +13,7 @@ import '../services/local_storage_service.dart';
 import 'driver_qr_attendance_page.dart';
 import '../theme/app_theme.dart';
 import '../widgets/zest.dart';
+import '../utils/photo.dart';
 import '../utils/attendance_status.dart';
 
 class DriverStudentsPage extends StatefulWidget {
@@ -302,7 +303,8 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
         
         // Download and cache
         try {
-          final request = await HttpClient().getUrl(Uri.parse(photoUrl));
+          // Small face-cropped thumbnail (a few KB) instead of the full upload.
+          final request = await HttpClient().getUrl(Uri.parse(thumbUrl(photoUrl, 192)));
           final response = await request.close();
           if (response.statusCode == 200) {
             final bytes = await consolidateHttpClientResponseBytes(response);

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { planBusRename, findBusUsingNumber, type BusRenameData } from "@/lib/busRename";
+import { planBusRename, findBusUsingNumber, describeBusSync, type BusRenameData } from "@/lib/busRename";
 
 const data = (): BusRenameData => ({
   buses: [
@@ -72,5 +72,25 @@ describe("planBusRename", () => {
   it("rejects an empty number and an unknown bus", () => {
     expect(() => planBusRename("tn29as5047", "  ", data())).toThrow(/required/);
     expect(() => planBusRename("nope", "TN1", data())).toThrow(/not found/);
+  });
+
+  it("saving a bus with its current number repairs records left on the old number", () => {
+    // tn42f4277 was renamed to TN42F4377 before renames updated students.
+    const plan = planBusRename("tn42f4277", "TN42F4377", data());
+    expect(plan.updates).toEqual([
+      { collection: "students", id: "s3", field: "vanNumber", value: "TN42F4377" },
+      { collection: "busStopAssignments", id: "a2", field: "busNumber", value: "TN42F4377" },
+      // Linked to this bus by ID, so its wrong number text is corrected too.
+      { collection: "staff", id: "d2", field: "assignedBusNumber", value: "TN42F4377" },
+    ]);
+    expect(describeBusSync("TN42F4377", plan)).toContain("Students: 1");
+  });
+
+  it("finds nothing to repair when every record is current", () => {
+    const d = data();
+    d.students = [{ id: "s1", vanNumber: "TN42F4377" }];
+    d.assignments = [{ id: "a2", busId: "tn42f4277", busNumber: "TN42F4377" }];
+    d.staff = [{ id: "d2", assignedBusId: "tn42f4277", assignedBusNumber: "TN42F4377" }];
+    expect(planBusRename("tn42f4277", "TN42F4377", d).updates).toEqual([]);
   });
 });

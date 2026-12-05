@@ -9,6 +9,10 @@ import '../services/auth_service.dart';
 import '../services/firebase_service.dart';
 import '../services/notification_service.dart';
 import '../models/calendar_event.dart';
+import '../models/school_announcement.dart';
+import 'announcements_screen.dart';
+import '../widgets/notification_bell.dart';
+import '../widgets/photo_avatar.dart';
 import 'academic_calendar_screen.dart';
 import 'bus_intro_screen.dart';
 import 'bus_tracking_screen.dart';
@@ -29,6 +33,7 @@ class _StudentData {
   final String? busId;
   final String? busNumber;
   final String? stopName;
+  final String? photoUrl;
 
   const _StudentData({
     required this.id,
@@ -40,6 +45,7 @@ class _StudentData {
     this.busId,
     this.busNumber,
     this.stopName,
+    this.photoUrl,
   });
 
   Map<String, dynamic> toJson() => {
@@ -52,6 +58,7 @@ class _StudentData {
         'busId': busId,
         'busNumber': busNumber,
         'stopName': stopName,
+        'photoUrl': photoUrl,
       };
 
   factory _StudentData.fromJson(Map<String, dynamic> j) => _StudentData(
@@ -64,6 +71,7 @@ class _StudentData {
         busId: j['busId']?.toString(),
         busNumber: j['busNumber']?.toString(),
         stopName: j['stopName']?.toString(),
+        photoUrl: j['photoUrl']?.toString(),
       );
 }
 
@@ -124,6 +132,30 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
   _ParentData? _parentData;
   bool _loadingData = true;
 
+  /// Announcements for this parent (own + whole school), newest first.
+  Stream<List<SchoolAnnouncement>>? _announcementStream;
+  String? _announcementParentId;
+  DateTime? _announcementsSeen;
+
+  void _refreshAnnouncementsSeen() {
+    final id = _announcementParentId;
+    if (id == null) return;
+    announcementsLastSeen(id).then((t) {
+      if (mounted) setState(() => _announcementsSeen = t);
+    });
+  }
+
+  Stream<List<SchoolAnnouncement>> _announcementsFor(String parentId) {
+    if (_announcementStream == null || _announcementParentId != parentId) {
+      _announcementParentId = parentId;
+      _announcementStream = watchAnnouncements(parentId: parentId);
+      announcementsLastSeen(parentId).then((t) {
+        if (mounted) setState(() => _announcementsSeen = t ?? DateTime.fromMillisecondsSinceEpoch(0));
+      });
+    }
+    return _announcementStream!;
+  }
+
   /// Academic calendar of the current year: one document, one read (+ changes).
   late final Stream<List<CalendarEvent>> _calendarStream =
       watchAcademicCalendar(academicYearFor(DateTime.now()));
@@ -144,6 +176,7 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
   @override
   void initState() {
     super.initState();
+    announcementsSeenChanged.addListener(_refreshAnnouncementsSeen);
     _scrollController = ScrollController();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadParentData();
@@ -187,6 +220,7 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
 
   @override
   void dispose() {
+    announcementsSeenChanged.removeListener(_refreshAnnouncementsSeen);
     _scrollController.dispose();
     _searchController.dispose();
     _refreshDebounce?.cancel();
@@ -295,6 +329,7 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
           busId: _firstStr(d, ['busId', 'assignedBusId', 'bus_id', 'busNumber']),
           busNumber: _firstStr(d, ['busNumber', 'assignedBusNumber', 'bus_number']),
           stopName: _firstStr(d, ['pickupLocation', 'stopName', 'busStop', 'assignedStop', 'location']),
+          photoUrl: _firstStr(d, ['studentPhoto', 'photoUrl', 'photo']),
         );
       }
 
@@ -332,6 +367,7 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
                   busId: _firstStr(d, ['busId', 'assignedBusId', 'bus_id', 'busNumber']),
                   busNumber: _firstStr(d, ['busNumber', 'assignedBusNumber', 'bus_number']),
                   stopName: _firstStr(d, ['pickupLocation', 'stopName', 'busStop', 'assignedStop', 'location']),
+                  photoUrl: _firstStr(d, ['studentPhoto', 'photoUrl', 'photo']),
                 );
               }
             } catch (_) {}
@@ -442,53 +478,6 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
     }
   }
 
-  void _showNotificationsDialog() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Row(
-          children: [
-            Icon(Icons.notifications_active_rounded, color: p.accent),
-            const SizedBox(width: 10),
-            const Text('Notifications', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: p.surfaceAlt,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: p.border),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.directions_bus_rounded, color: p.textPrimary, size: 20),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Bus tracking active. Live GPS updates are broadcasting for your route.',
-                      style: TextStyle(fontSize: 13, color: p.textPrimary),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Close', style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.bold)),
-          ),
-        ],
-      ),
-    );
-  }
 
   // ── Build ────────────────────────────────────────────────────────────────────
 
@@ -566,6 +555,7 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
           ],
           _buildCurrentTrackingCard(activeStudent),
           const SizedBox(height: 16),
+          _buildAnnouncementsCard(),
           _buildCalendarCard(students),
           const SizedBox(height: 24),
 
@@ -599,14 +589,7 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
 
           // List of Student Attendance Cards
           if (_loadingData && _parentData == null)
-            Container(
-              height: 120,
-              decoration: BoxDecoration(
-                color: p.surface,
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Center(child: CircularProgressIndicator(strokeWidth: 2.5, color: p.accent)),
-            )
+            const ZestSkeleton(height: 150, radius: 24)
           else if (filteredStudents.isEmpty)
             Container(
               padding: const EdgeInsets.all(28),
@@ -629,12 +612,113 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
               ),
             )
           else
-            ...filteredStudents.map(_buildStudentAttendanceCard),
+            for (final e in filteredStudents.asMap().entries)
+              ZestFadeIn(index: e.key, child: ZestPressable(child: _buildStudentAttendanceCard(e.value))),
         ],
       ),
           ),
         ),
       ],
+    );
+  }
+
+  // ── Announcements card: latest messages from the school ─────────────────
+
+  Widget _buildAnnouncementsCard() {
+    final parentId = context.read<AuthService>().currentUser?.id;
+    if (parentId == null || parentId.isEmpty) return const SizedBox.shrink();
+    return StreamBuilder<List<SchoolAnnouncement>>(
+      stream: _announcementsFor(parentId),
+      builder: (context, snap) {
+        final list = snap.data ?? const <SchoolAnnouncement>[];
+        if (list.isEmpty) return const SizedBox.shrink(); // nothing sent yet
+        final seen = _announcementsSeen;
+        final unread = seen == null ? 0 : list.where((a) => a.createdAt.isAfter(seen)).length;
+
+        Future<void> open() async {
+          HapticFeedback.selectionClick();
+          await Navigator.push(context, MaterialPageRoute(builder: (_) => AnnouncementsScreen(parentId: parentId)));
+          final t = await announcementsLastSeen(parentId);
+          if (mounted) setState(() => _announcementsSeen = t);
+        }
+
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: ZestCard(
+            padding: const EdgeInsets.fromLTRB(16, 14, 12, 12),
+            radius: 24,
+            onTap: open,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.campaign_rounded, size: 21, color: p.accent),
+                    const SizedBox(width: 8),
+                    Text('Announcements',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: p.textPrimary, letterSpacing: -0.2)),
+                    if (unread > 0) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(12)),
+                        child: Text('$unread new',
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: p.onAccent)),
+                      ),
+                    ],
+                    const Spacer(),
+                    Text('View all', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: p.accent)),
+                    Icon(Icons.chevron_right_rounded, size: 20, color: p.accent),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                ...list.take(2).map((a) {
+                  final isNew = seen != null && a.createdAt.isAfter(seen);
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 38,
+                          height: 38,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(color: a.info.color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(12)),
+                          child: Text(a.info.emoji, style: const TextStyle(fontSize: 18)),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(a.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      fontSize: 14.5,
+                                      fontWeight: isNew ? FontWeight.w800 : FontWeight.w600,
+                                      color: p.textPrimary)),
+                              Text(a.message,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 12.5, color: p.textSecondary, height: 1.3)),
+                            ],
+                          ),
+                        ),
+                        if (isNew)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 6, top: 4),
+                            child: Container(width: 8, height: 8, decoration: BoxDecoration(color: p.accent, shape: BoxShape.circle)),
+                          ),
+                      ],
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -789,7 +873,7 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
       name: parentName,
       subtitle: 'Sri Vinayaga Vidyalaya',
       actions: [
-        ZestCircleButton(icon: Icons.notifications_none_rounded, dot: true, onTap: _showNotificationsDialog),
+        const NotificationBell(),
       ],
     );
   }
@@ -930,6 +1014,7 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
               section: student.section,
               rollNumber: student.rollNumber,
               attendanceStatus: student.attendanceStatus,
+              photoUrl: student.photoUrl,
             ),
           ),
         );
@@ -942,16 +1027,7 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
           children: [
             Row(
               children: [
-                Container(
-                  width: 64,
-                  height: 64,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(color: p.accentSoft, borderRadius: BorderRadius.circular(20)),
-                  child: Text(
-                    student.name.isNotEmpty ? student.name[0].toUpperCase() : 'S',
-                    style: TextStyle(fontSize: 26, fontWeight: FontWeight.w600, color: p.accent),
-                  ),
-                ),
+                PhotoAvatar(name: student.name, photoUrl: student.photoUrl, size: 64, radius: 20),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
