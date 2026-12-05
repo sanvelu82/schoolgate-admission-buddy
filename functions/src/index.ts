@@ -12,6 +12,7 @@ import { logger } from "firebase-functions";
 // Fee bill edit/delete with emailed OTP (see feeBills.ts).
 export { requestFeeBillOtp, confirmFeeBillChange } from "./feeBills.js";
 export { notifyParentOnFeePayment } from "./feeNotifications.js";
+export { postHomework, purgeOldHomework } from "./homework.js";
 import { isSamePositionAsMainCopy, mainCopyKeyFor } from "./busLocationDedupe.js";
 import { recordDailyAttendance } from "./dailyAttendance.js";
 
@@ -2258,6 +2259,9 @@ export const notifyParentOnNewHomework = onDocumentCreated("homeworks/{docId}", 
 
   const { className, section, subject, title, description } = data;
   if (!className || !section) return;
+  // Homework posted from the admin website is pushed by postHomework (one
+  // message per section); skip it here so parents don't get a second one per subject.
+  if (data.source === "admin") return;
 
   try {
     const studentsSnapshot = await firestore
@@ -2290,7 +2294,7 @@ export const notifyParentOnNewHomework = onDocumentCreated("homeworks/{docId}", 
 
     if (allTokens.length === 0) return;
 
-    const notificationTitle = `New Homework: ${subject} (${title})`;
+    const notificationTitle = title ? `New Homework: ${subject} (${title})` : `New Homework: ${subject}`;
     const notificationBody = description;
 
     await messaging.sendEachForMulticast({

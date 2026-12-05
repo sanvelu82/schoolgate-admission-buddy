@@ -23,6 +23,7 @@ import Settings from "./pages/Settings";
 import NotFound from "./pages/NotFound";
 
 import Pickup from "./pages/Pickup";
+import Notifications from "./pages/Notifications";
 
 const queryClient = new QueryClient();
 
@@ -67,6 +68,7 @@ const App = () => (
               <Route path="/faculty/staff" element={<Faculty role="support" />} />
               <Route path="/staff/new" element={<StaffOnboarding />} />
               <Route path="/staff/edit/:id" element={<StaffOnboarding />} />
+              <Route path="/notifications" element={<Notifications />} />
               <Route path="/settings" element={<Settings />} />
             </Route>
 

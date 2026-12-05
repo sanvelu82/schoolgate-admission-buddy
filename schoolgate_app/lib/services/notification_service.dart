@@ -65,6 +65,9 @@ class NotificationService {
   // Fee receipts: phone's normal sound, never the bus-stop sound.
   // Must match FEE_NOTIFICATION_CHANNEL_ID in functions/src/feeLogic.ts.
   static const String _feeChannelId = 'fee_updates';
+  // Homework pushes: normal sound. Must match HOMEWORK_NOTIFICATION_CHANNEL_ID
+  // in functions/src/homeworkLogic.ts.
+  static const String _homeworkChannelId = 'homework_updates';
 
   /// Returns a stable integer notification ID from a string key so that
   /// Android *replaces* the existing notification instead of stacking a new one.
@@ -108,6 +111,15 @@ class NotificationService {
     playSound: true, // default notification sound
   );
 
+  static const AndroidNotificationChannel _homeworkChannel =
+      AndroidNotificationChannel(
+    _homeworkChannelId,
+    'Homework',
+    description: 'Daily homework from school.',
+    importance: Importance.high,
+    playSound: true, // default notification sound
+  );
+
   Future<void> initialize() async {
     const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
     const settings = InitializationSettings(android: androidInit);
@@ -125,6 +137,7 @@ class NotificationService {
     await androidPlugin?.createNotificationChannel(_arrivalChannel);
     await androidPlugin?.createNotificationChannel(_parentAlertChannel);
     await androidPlugin?.createNotificationChannel(_feeChannel);
+    await androidPlugin?.createNotificationChannel(_homeworkChannel);
 
     // Request permission for Android 13+ (POST_NOTIFICATIONS)
     await androidPlugin?.requestNotificationsPermission();
@@ -195,6 +208,19 @@ class NotificationService {
         title: title,
         body: body,
         stableKey: 'fee_${message.data['billId'] ?? title}',
+      );
+      return;
+    }
+
+    // ── HOMEWORK ─────────────────────────────────────────────────────────────
+    // Own channel and normal sound. Same key per class-section-day, so a second
+    // post that day replaces the earlier notification.
+    if (message.data['type'] == 'homework') {
+      final now = DateTime.now();
+      await _showHomeworkNotification(
+        title: title,
+        body: body,
+        stableKey: 'hw_${message.data['className']}_${message.data['section']}_${now.year}-${now.month}-${now.day}',
       );
       return;
     }
@@ -286,6 +312,29 @@ class NotificationService {
       playSound: true, // default sound, not the bus-stop sound
       styleInformation: BigTextStyleInformation(body), // show every line of the receipt
       ticker: 'schoolgate-fee',
+    );
+    await _localNotifications.show(
+      _stableId(stableKey),
+      title,
+      body,
+      NotificationDetails(android: androidDetails),
+    );
+  }
+
+  Future<void> _showHomeworkNotification({
+    required String title,
+    required String body,
+    required String stableKey,
+  }) async {
+    final androidDetails = AndroidNotificationDetails(
+      _homeworkChannelId,
+      'Homework',
+      channelDescription: 'Daily homework from school.',
+      importance: Importance.high,
+      priority: Priority.high,
+      playSound: true, // default sound, not the bus-stop sound
+      styleInformation: BigTextStyleInformation(body),
+      ticker: 'schoolgate-homework',
     );
     await _localNotifications.show(
       _stableId(stableKey),

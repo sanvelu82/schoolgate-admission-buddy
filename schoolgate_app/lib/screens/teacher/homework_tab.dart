@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:http/http.dart' as http;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../services/auth_service.dart';
@@ -91,6 +94,27 @@ class _HomeworkTabState extends State<HomeworkTab> {
     }
   }
 
+  /// Calls the postHomework Cloud Function (callable protocol over plain HTTPS,
+  /// so no extra Firebase package is needed). Returns devices notified.
+  Future<int> _postToServer(String className, List<Map<String, String?>> items, String postedBy) async {
+    final projectId = Firebase.app().options.projectId;
+    final res = await http
+        .post(
+          Uri.parse('https://asia-southeast1-$projectId.cloudfunctions.net/postHomework'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'data': {'className': className, 'sections': _sections, 'items': items, 'postedBy': postedBy},
+          }),
+        )
+        .timeout(const Duration(seconds: 45));
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200 || body['error'] != null) {
+      final msg = (body['error'] as Map?)?['message'] ?? 'Could not post homework (${res.statusCode}).';
+      throw Exception(msg);
+    }
+    return ((body['result'] as Map?)?['notifiedDevices'] as num?)?.toInt() ?? 0;
+  }
+
   Future<void> _submitHomework() async {
     if (_formKey.currentState!.validate()) {
       if (_classes.isEmpty || _sections.isEmpty) {
@@ -102,36 +126,25 @@ class _HomeworkTabState extends State<HomeworkTab> {
 
       setState(() => _isSubmitting = true);
       try {
-        final batch = FirebaseFirestore.instance.batch();
-        final homeworkRef = FirebaseFirestore.instance.collection('homeworks');
-        final now = DateTime.now().toIso8601String();
-        
-        int count = 0;
-        for (final item in _homeworkItems) {
-          if (item.subject != null && item.descriptionController.text.trim().isNotEmpty) {
-            // Create a homework document for each class-section combination assigned
-            for (final c in _classes) {
-              for (final s in _sections) {
-                final docRef = homeworkRef.doc();
-                batch.set(docRef, {
-                  'className': c,
-                  'section': s,
-                  'subject': item.subject,
-                  'description': item.descriptionController.text.trim(),
-                  'date': now,
-                  'type': 'homework'
-                });
-                count++;
-              }
-            }
+        final items = [
+          for (final item in _homeworkItems)
+            if (item.subject != null && item.descriptionController.text.trim().isNotEmpty)
+              {'subject': item.subject, 'description': item.descriptionController.text.trim()},
+        ];
+
+        if (items.isNotEmpty) {
+          // The server saves the homework and sends ONE notification per
+          // class-section listing all subjects (replaces one push per subject).
+          final postedBy = context.read<AuthService>().currentUser?.name ?? 'Teacher';
+          int devices = 0;
+          for (final c in _classes) {
+            devices += await _postToServer(c, items, postedBy);
           }
-        }
-        
-        if (count > 0) {
-          await batch.commit();
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Homework posted successfully and parents notified!')),
+              SnackBar(content: Text(devices > 0
+                  ? 'Homework posted. $devices parent device${devices == 1 ? '' : 's'} notified.'
+                  : 'Homework posted. No parent devices to notify yet.')),
             );
             // Reset form
             for (var item in _homeworkItems) {

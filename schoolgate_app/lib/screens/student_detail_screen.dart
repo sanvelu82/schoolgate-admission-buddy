@@ -31,6 +31,9 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
   AppPalette get p => context.palette;
   late TabController _tabController;
 
+  /// Must match HOMEWORK_KEEP_DAYS in functions/src/homeworkLogic.ts.
+  static const int _homeworkKeepDays = 7;
+
   // Streams are created once so tab switches / rebuilds don't resubscribe
   // (which re-read Firestore and flashed the loading spinner).
   late final Stream<QuerySnapshot> _marksStream;
@@ -57,7 +60,11 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
     _tabController = TabController(length: 3, vsync: this);
     final db = FirebaseFirestore.instance;
     _marksStream = db.collection('marks').where('studentId', isEqualTo: widget.studentId).snapshots();
-    _homeworkStream = db.collection('homeworks').where('className', isEqualTo: widget.className).snapshots();
+    // Homework is per class AND section; the server deletes anything older
+    // than 7 days every night, so this stays a small set.
+    Query<Map<String, dynamic>> hw = db.collection('homeworks').where('className', isEqualTo: widget.className);
+    if (widget.section.trim().isNotEmpty) hw = hw.where('section', isEqualTo: widget.section.trim());
+    _homeworkStream = hw.snapshots();
     _studentStream = db.collection('students').doc(widget.studentId).snapshots();
     _feeBillsStream = db.collection('feeBills').where('regNo', isEqualTo: widget.rollNumber).snapshots();
   }
@@ -423,9 +430,16 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
           return _buildEmptyState('Could not load data. Please try again later.');
         }
 
-        final docs = snapshot.data?.docs ?? [];
+        // Only the last 7 days (today + 6 before), same window the server keeps.
+        final nowLocal = DateTime.now();
+        final cutoff = DateTime(nowLocal.year, nowLocal.month, nowLocal.day)
+            .subtract(const Duration(days: _homeworkKeepDays - 1));
+        final docs = (snapshot.data?.docs ?? []).where((d) {
+          final data = d.data() as Map<String, dynamic>;
+          return !_parseDate(data['date'] ?? data['createdAt']).isBefore(cutoff);
+        }).toList();
         if (docs.isEmpty) {
-          return _buildEmptyState('No homework assigned yet.');
+          return _buildEmptyState('No homework in the last $_homeworkKeepDays days.');
         }
 
         // Group by Date
@@ -445,6 +459,9 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
         
         final sortedDates = groupedHomework.keys.toList()
           ..sort((a, b) => b.compareTo(a));
+        for (final list in groupedHomework.values) {
+          list.sort((a, b) => (b['originalDate'] as DateTime).compareTo(a['originalDate'] as DateTime));
+        }
 
         return ListView.builder(
           padding: const EdgeInsets.all(20),
