@@ -153,7 +153,7 @@ class ZestCircleButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final btn = Material(
-      color: filled ? p.surface : Colors.transparent,
+      color: filled ? p.surface : p.surface.withValues(alpha: 0),
       shape: CircleBorder(side: filled ? BorderSide.none : BorderSide(color: p.border, width: 1.2)),
       child: InkWell(
         customBorder: const CircleBorder(),
@@ -631,7 +631,7 @@ class ZestCheckCircle extends StatelessWidget {
       height: size,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: checked ? fill : Colors.transparent,
+        color: checked ? fill : fill.withValues(alpha: 0),
         border: checked ? null : Border.all(color: p.textTertiary.withOpacity(0.7), width: 1.4),
       ),
       child: checked ? Icon(Icons.check_rounded, size: size * 0.62, color: context.isDark ? p.background : Colors.white) : null,
@@ -1064,7 +1064,7 @@ class _ZestNavButton extends StatelessWidget {
           curve: Curves.easeOutCubic,
           padding: const EdgeInsets.symmetric(vertical: 9),
           decoration: BoxDecoration(
-            color: selected ? context.palette.accent : Colors.transparent,
+            color: selected ? context.palette.accent : context.palette.accent.withValues(alpha: 0),
             borderRadius: BorderRadius.circular(20),
           ),
           child: Column(
@@ -1258,6 +1258,7 @@ class ZestSegmented<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final selectedColor = context.isDark ? p.surfaceAlt : Colors.white;
     return Container(
       padding: const EdgeInsets.all(5),
       decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(20)),
@@ -1277,7 +1278,9 @@ class ZestSegmented<T> extends StatelessWidget {
                   height: 44,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: v == value ? (context.isDark ? p.surfaceAlt : Colors.white) : Colors.transparent,
+                    // Fade to a see-through copy of the same colour: Colors.transparent is
+                    // see-through *black*, which flashes grey halfway through the animation.
+                    color: v == value ? selectedColor : selectedColor.withValues(alpha: 0),
                     borderRadius: BorderRadius.circular(16),
                     boxShadow: v == value && !context.isDark ? [BoxShadow(color: p.shadow, blurRadius: 10, offset: const Offset(0, 3))] : null,
                   ),

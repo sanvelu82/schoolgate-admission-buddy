@@ -126,8 +126,10 @@ export const appLogin = onCall({ region: REGION, secrets: [APP_PIN_PEPPER], maxI
     let mustSetPin = false;
     let method = "";
     if (isReview) {
-        const fixed = legacyPin(account.data, account.kind);
-        ok = fixed !== null && fixed === pin;
+        // The fixed PIN in the account (unless it was replaced by a random one),
+        // or a PIN that was set for it through the app.
+        const fixed = account.data.legacyPinLocked === true ? null : legacyPin(account.data, account.kind);
+        ok = (fixed !== null && fixed === pin) || (Boolean(cred.pinHash) && verifySecret(pin, cred.pinHash, pepper));
         method = "review";
     }
     else if (cred.resetHash && Number(cred.resetExpiresAtMs) > now && verifySecret(pin, cred.resetHash, pepper)) {

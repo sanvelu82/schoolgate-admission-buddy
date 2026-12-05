@@ -21,7 +21,12 @@ export const PIN_RESET_AUDIT = "pinResetAudit"; // server only (website may read
 
 /** Google Play review logins (dummy data). They keep their fixed PIN so every
  *  review can sign in: no forced PIN change, and no permanent lock. */
-export const REVIEW_ACCOUNTS = new Set(["parents_PLAYSTORE_PARENT", "staff_PLAYSTORE_TEACHER", "staff_PLAYSTORE_DRIVER"]);
+export const REVIEW_ACCOUNTS = new Set([
+  "parents_PLAYSTORE_PARENT",
+  "staff_PLAYSTORE_TEACHER",
+  "staff_PLAYSTORE_DRIVER",
+  "staff_PLAYSTORE_ADMIN",
+]);
 
 export const MAX_FAILS = 5;
 export const LOCK_MS = 15 * 60 * 1000;
