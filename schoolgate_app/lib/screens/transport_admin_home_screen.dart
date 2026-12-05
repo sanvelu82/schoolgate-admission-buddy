@@ -12,7 +12,6 @@ import '../theme/app_theme.dart';
 import '../widgets/theme_mode_switch.dart';
 import '../widgets/zest.dart';
 import '../widgets/notices_bell.dart';
-import '../widgets/notification_bell.dart';
 import '../services/notification_center.dart';
 import 'wrong_bus_screen.dart';
 
@@ -225,7 +224,6 @@ class _TransportAdminHomeScreenState extends State<TransportAdminHomeScreen> {
                 name: adminName,
                 subtitle: 'Transport Admin · Sri Vinayaga Vidyalaya',
                 actions: [
-                  const NotificationBell(),
                   const NoticesBell(),
                   ZestCircleButton(icon: Icons.person_outline_rounded, onTap: () => setState(() => _selectedIndex = 1)),
                 ],

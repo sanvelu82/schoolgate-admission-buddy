@@ -14,6 +14,8 @@ import 'announcements_screen.dart';
 import '../widgets/notification_bell.dart';
 import '../widgets/photo_avatar.dart';
 import 'academic_calendar_screen.dart';
+import 'share_with_school_screen.dart';
+import '../models/parent_feedback.dart';
 import 'bus_intro_screen.dart';
 import 'bus_tracking_screen.dart';
 import 'student_detail_screen.dart';
@@ -557,6 +559,7 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
           const SizedBox(height: 16),
           _buildAnnouncementsCard(),
           _buildCalendarCard(students),
+          _buildShareCard(students),
           const SizedBox(height: 24),
 
           // ── 4. STUDENT ATTENDANCE SECTION ──────────────────────────────────
@@ -719,6 +722,62 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
           ),
         );
       },
+    );
+  }
+
+  // ── Share with School: parent feedback / requests to the office ─────────
+
+  Widget _buildShareCard(List<_StudentData> students) {
+    final user = context.read<AuthService>().currentUser;
+    final parentId = user?.id;
+    if (parentId == null || parentId.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: ZestCard(
+        padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+        radius: 24,
+        onTap: () {
+          HapticFeedback.selectionClick();
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => ShareWithSchoolScreen(
+                parentId: parentId,
+                parentName: _parentData?.name ?? user?.name ?? 'Parent',
+                parentPhone: (_parentData?.phone.isNotEmpty ?? false) ? _parentData!.phone : (user?.phoneNumber ?? ''),
+                children: [
+                  for (final s in students)
+                    FeedbackChild(id: s.id, name: s.name, className: s.className, section: s.section, busNumber: s.busNumber),
+                ],
+              ),
+            ),
+          );
+        },
+        child: Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(color: p.accentSoft, borderRadius: BorderRadius.circular(14)),
+              child: Icon(Icons.forum_rounded, color: p.accent, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Share with School',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: p.textPrimary, letterSpacing: -0.2)),
+                  const SizedBox(height: 2),
+                  Text('Feedback, a request or an idea for the office',
+                      style: TextStyle(fontSize: 12.5, color: p.textSecondary)),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right_rounded, color: p.accent),
+          ],
+        ),
+      ),
     );
   }
 
