@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../models/complaint.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/zest.dart';
 
 class ComplaintsTab extends StatelessWidget {
   final List<String> classes;
@@ -37,9 +38,9 @@ class ComplaintsTab extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(Icons.report_problem, color: p.danger, size: 32),
+              ZestRingIcon(icon: Icons.report_problem_rounded, color: p.accent, size: 48),
               const SizedBox(width: 12),
-              const Text('Parent Complaints', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
+              Text('Parent Complaints', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: p.textPrimary, letterSpacing: -0.4)),
             ],
           ),
           const SizedBox(height: 24),

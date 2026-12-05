@@ -112,6 +112,7 @@ class _BusStudentListScreenState extends State<BusStudentListScreen> {
       body: DriverStudentsPage(
         busId: widget.busId,
         isAdmin: true,
+        canMarkPresent: true,
       ),
     );
   }

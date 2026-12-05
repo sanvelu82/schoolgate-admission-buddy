@@ -1,5 +1,7 @@
-import { useState, useEffect, Fragment } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useState, useEffect, Fragment, type ReactNode } from "react";
+import type React from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -15,27 +17,41 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import {
   Bus, MapPin, Users, Route as RouteIcon, Plus, Pencil, Trash2, Clock,
-  LayoutDashboard, ChevronsUpDown, Check, Maximize2, Minimize2, Navigation, BellRing,
+  ChevronsUpDown, Check, Maximize2, Minimize2,
+  Phone, Sun, Moon, ChevronDown, ArrowRight, AlertCircle, ExternalLink, MapPinned, Filter,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import {
   subscribeBuses, subscribeStops, addBus, updateBus, deleteBus,
   addStop, updateStop, deleteStop,
   subscribeBusStopAssignments, addBusStopAssignment, updateBusStopAssignment, deleteBusStopAssignment,
   subscribeRoutes, addRoute, updateRoute, deleteRoute,
-  subscribeStopAlertGroups,
-  type Bus as BusType, type BusStop, type Route, type BusStopAssignment, type RouteCheckpoint, type RouteLegMetric, type StopAlertGroup,
+  previewBusRename, applyBusRename,
+  type Bus as BusType, type BusStop, type Route, type BusStopAssignment, type RouteCheckpoint, type RouteLegMetric,
 } from "@/lib/transportService";
 import { subscribeStaff, type StaffMember } from "@/lib/facultyService";
+import { describeBusRename, findBusUsingNumber } from "@/lib/busRename";
 import { LeafletMap } from "@/components/transport/LeafletMap";
 import { RouteMap, type RouteStop } from "@/components/transport/RouteMap";
 import { LiveTracking } from "@/components/transport/LiveTracking";
-import { AlertGroupsConfig } from "@/components/transport/AlertGroupsConfig";
 import { TransportStaff } from "@/components/transport/TransportStaff";
 import { cn } from "@/lib/utils";
+import {
+  Th, SearchInput, StatusPill, Chip, TimePair, Avatar, EmptyMessage,
+} from "@/components/transport/TransportUI";
 
-type TransportView = "dashboard" | "buses" | "stops" | "routes" | "live" | "alerts" | "staff";
+// Sections of this page, opened from the sidebar with /transport?tab=<value>.
+const TRANSPORT_VIEWS = {
+  dashboard: { title: "Dashboard", description: "Buses, stops, routes and drivers at a glance." },
+  staff: { title: "Manage Staff", description: "Drivers and transport admins, and the buses drivers are assigned to." },
+  buses: { title: "Manage Buses", description: "Add, edit and rename school buses." },
+  stops: { title: "Manage Stops", description: "Bus stops, timings, order and bus fee." },
+  routes: { title: "Manage Routes", description: "Morning and evening routes on the map." },
+  live: { title: "Live Track", description: "Where each bus is right now." },
+} as const;
+type TransportView = keyof typeof TRANSPORT_VIEWS;
 
 const EMPTY_BUS: Omit<BusType, "id"> = { busNumber: "", capacity: 40, isActive: true };
 
@@ -49,12 +65,15 @@ const EMPTY_ROUTE: Omit<Route, "id"> = {
 };
 
 const Transport = () => {
-  const [view, setView] = useState<TransportView>("dashboard");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get("tab");
+  const view: TransportView = tabParam && tabParam in TRANSPORT_VIEWS ? (tabParam as TransportView) : "dashboard";
+  const setView = (next: TransportView) => setSearchParams({ tab: next });
+  const navigate = useNavigate();
   const [buses, setBuses] = useState<BusType[]>([]);
   const [stops, setStops] = useState<BusStop[]>([]);
   const [assignments, setAssignments] = useState<BusStopAssignment[]>([]);
   const [routes, setRoutes] = useState<Route[]>([]);
-  const [alertGroups, setAlertGroups] = useState<StopAlertGroup[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [isFetchingData, setIsFetchingData] = useState(true);
 
@@ -81,6 +100,7 @@ const Transport = () => {
   const [editingAssignmentId, setEditingAssignmentId] = useState<string | null>(null);
 
   const [expandedBusId, setExpandedBusId] = useState<string | null>(null);
+  const [dashExpanded, setDashExpanded] = useState<Set<string>>(new Set());
 
   // Route dialog
   const [routeDialogOpen, setRouteDialogOpen] = useState(false);
@@ -131,16 +151,15 @@ const Transport = () => {
   };
 
   useEffect(() => {
-    let u1_done = false, u2_done = false, u3_done = false, u4_done = false, u5_done = false, u6_done = false;
-    const checkDone = () => { if (u1_done && u2_done && u3_done && u4_done && u5_done && u6_done) setIsFetchingData(false); };
+    let u1_done = false, u2_done = false, u3_done = false, u4_done = false, u6_done = false;
+    const checkDone = () => { if (u1_done && u2_done && u3_done && u4_done && u6_done) setIsFetchingData(false); };
 
     const u1 = subscribeBuses((d) => { setBuses(d); u1_done = true; checkDone(); });
     const u2 = subscribeStops((d) => { setStops(d); u2_done = true; checkDone(); });
     const u3 = subscribeBusStopAssignments((d) => { setAssignments(d); u3_done = true; checkDone(); });
     const u4 = subscribeRoutes((d) => { setRoutes(d); u4_done = true; checkDone(); });
-    const u5 = subscribeStopAlertGroups((d) => { setAlertGroups(d); u5_done = true; checkDone(); });
     const u6 = subscribeStaff((d) => { setStaff(d); u6_done = true; checkDone(); });
-    return () => { u1(); u2(); u3(); u4(); u5(); u6(); };
+    return () => { u1(); u2(); u3(); u4(); u6(); };
   }, []);
 
   useEffect(() => {
@@ -241,17 +260,41 @@ const Transport = () => {
 
   const handleSaveBus = async () => {
     if (!busForm.busNumber.trim()) { toast.error("Bus number is required"); return; }
+
+    const form = { ...busForm, busNumber: busForm.busNumber.trim() };
+    const current = buses.find(b => b.id === editingBusId);
+    const isRename = Boolean(current) && current!.busNumber !== form.busNumber;
+
+    // A reused number would overwrite or be confused with another bus's records.
+    if (!editingBusId || isRename) {
+      const clash = findBusUsingNumber(
+        buses.map(b => ({ ...b, id: b.id! })), form.busNumber, editingBusId ?? undefined,
+      );
+      if (clash) {
+        toast.error(`${form.busNumber} is already used by bus ${clash.busNumber}`);
+        return;
+      }
+    }
+
     setBusLoading(true);
     try {
-      if (editingBusId) {
-        await updateBus(editingBusId, busForm);
+      if (editingBusId && isRename) {
+        const plan = await previewBusRename(editingBusId, form.busNumber);
+        if (!window.confirm(describeBusRename(current!.busNumber, form.busNumber, plan))) return;
+        await applyBusRename(editingBusId, form, plan);
+        toast.success(`Bus renamed and ${plan.updates.length} related records updated`);
+      } else if (editingBusId) {
+        await updateBus(editingBusId, form);
         toast.success("Bus updated");
       } else {
-        await addBus(busForm);
+        await addBus(form);
         toast.success("Bus added");
       }
       setBusDialogOpen(false);
-    } catch { toast.error("Failed to save bus"); }
+    } catch (error) {
+      console.error("[handleSaveBus] failed", error);
+      toast.error(isRename ? "Rename did not finish. Check your connection and press Save again." : "Failed to save bus");
+    }
     finally { setBusLoading(false); }
   };
 
@@ -900,255 +943,349 @@ const Transport = () => {
       .filter((route) => route.stops.length >= 2)
   );
 
-  // ── Stat cards ──────────────────────────────────────────────────────────────
+  // ── Derived numbers ─────────────────────────────────────────────────────────
 
-  const statCards = [
-    { label: "Total Buses", value: buses.length, icon: Bus, iconBg: "bg-blue-100", iconColor: "text-blue-600" },
-    { label: "Active Buses", value: buses.filter((b) => b.isActive).length, icon: RouteIcon, iconBg: "bg-pink-100", iconColor: "text-pink-600" },
-    { label: "Drivers Assigned", value: staff.filter((s) => s.role === "driver" && s.assignedBusId).length, icon: Users, iconBg: "bg-violet-100", iconColor: "text-violet-600" },
-    { label: "Stops Covered", value: stops.length, icon: MapPin, iconBg: "bg-emerald-100", iconColor: "text-emerald-600" },
-  ];
+  const activeBusCount = buses.filter((b) => b.isActive).length;
+  const assignedDriverCount = buses.filter((b) => getAssignedDriver(b)).length;
+  const totalSeats = buses.reduce((sum, b) => sum + (Number(b.capacity) || 0), 0);
+  const assignedStopIds = new Set(assignments.map((a) => a.stopId));
+  const unassignedStopCount = stops.filter((s) => !assignedStopIds.has(s.id!)).length;
+  const busesWithoutDriver = buses.filter((b) => b.isActive && !getAssignedDriver(b));
+  const busesWithoutRoute = buses.filter((b) => b.isActive && !routes.some((r) => r.busId === b.id));
+
+  const toggleInSet = (setter: React.Dispatch<React.SetStateAction<Set<string>>>, id: string) =>
+    setter((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+
+  const openRoutesForBus = (busId: string) => {
+    setRouteFilterBusId(busId);
+    setView("routes");
+  };
+
+  const mapsLink = (lat: number, lng: number) => `https://www.google.com/maps?q=${lat},${lng}`;
+
+  const tableWrap = "overflow-hidden rounded-2xl border border-border bg-card shadow-sm";
+  const theadCls = "border-b border-border bg-muted/50";
+  const rowCls = "transition-colors hover:bg-muted/40";
+  const outlineIcon = "h-8 w-8";
+
+  const tripChip = (type: Route["tripType"]) => (
+    type === "morning" ? <Chip tone="amber" icon={Sun}>Morning</Chip>
+      : type === "evening" ? <Chip tone="indigo" icon={Moon}>Evening</Chip>
+        : <Chip tone="slate">Custom</Chip>
+  );
+
+  // Numbered stop list used on the dashboard cards and in expanded bus rows.
+  const renderStopList = (
+    items: Array<{ key: string; name: string; landmark?: string; morning?: string; evening?: string; fee?: number; actions?: ReactNode }>,
+  ) => (
+    <div className="divide-y divide-border/60">
+      {items.map((item, i) => (
+        <div key={item.key} className="flex items-center justify-between gap-3 py-2">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-50 text-[10px] font-bold text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+              {i + 1}
+            </span>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium text-foreground">{item.name}</p>
+              {item.landmark && <p className="truncate text-xs text-muted-foreground">{item.landmark}</p>}
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-3">
+            {typeof item.fee === "number" && item.fee > 0 && (
+              <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">₹{item.fee.toLocaleString("en-IN")}</span>
+            )}
+            <TimePair morning={item.morning} evening={item.evening} />
+            {item.actions}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
 
   // ── View: Dashboard ─────────────────────────────────────────────────────────
 
-  const renderDashboard = () => (
-    <>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {statCards.map((s) => (
-          <Card key={s.label} className="border-0 shadow-sm">
-            <CardContent className="pt-5 pb-4 px-5">
-              <div className={`h-10 w-10 rounded-xl ${s.iconBg} flex items-center justify-center mb-3`}>
-                <s.icon className={`h-5 w-5 ${s.iconColor}`} />
-              </div>
-              <div className="text-2xl font-bold text-foreground">{s.value}</div>
-              <p className="text-sm text-muted-foreground mt-0.5">{s.label}</p>
+  const renderDashboard = () => {
+    const statCards = [
+      { label: "Total Buses", value: buses.length, sub: `${totalSeats} seats in all`, icon: Bus, iconBg: "bg-blue-100 dark:bg-blue-500/15", iconColor: "text-blue-600" },
+      { label: "Active Buses", value: activeBusCount, sub: `${buses.length - activeBusCount} inactive`, icon: RouteIcon, iconBg: "bg-pink-100 dark:bg-pink-500/15", iconColor: "text-pink-600" },
+      { label: "Drivers Assigned", value: `${assignedDriverCount} / ${buses.length}`, sub: "buses with a driver", icon: Users, iconBg: "bg-violet-100 dark:bg-violet-500/15", iconColor: "text-violet-600" },
+      { label: "Stops Covered", value: stops.length, sub: `${routes.length} routes`, icon: MapPin, iconBg: "bg-emerald-100 dark:bg-emerald-500/15", iconColor: "text-emerald-600" },
+    ];
+    const notes = [
+      busesWithoutDriver.length > 0 && `${busesWithoutDriver.length} active bus(es) have no driver: ${busesWithoutDriver.map((b) => b.busNumber).join(", ")}`,
+      busesWithoutRoute.length > 0 && `${busesWithoutRoute.length} active bus(es) have no route: ${busesWithoutRoute.map((b) => b.busNumber).join(", ")}`,
+      unassignedStopCount > 0 && `${unassignedStopCount} stop(s) are not on any bus`,
+    ].filter(Boolean) as string[];
+
+    return (
+      <div className="space-y-5">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {statCards.map((s) => (
+            <Card key={s.label} className="border-0 shadow-sm">
+              <CardContent className="px-5 pb-4 pt-5">
+                {isFetchingData ? (
+                  <div className="space-y-3"><Skeleton className="h-10 w-10 rounded-xl" /><Skeleton className="h-6 w-16" /><Skeleton className="h-4 w-24" /></div>
+                ) : (
+                  <>
+                    <div className={`mb-3 flex h-10 w-10 items-center justify-center rounded-xl ${s.iconBg}`}>
+                      <s.icon className={`h-5 w-5 ${s.iconColor}`} />
+                    </div>
+                    <div className="text-2xl font-bold text-foreground">{s.value}</div>
+                    <p className="mt-0.5 text-sm font-medium text-foreground">{s.label}</p>
+                    <p className="text-xs text-muted-foreground">{s.sub}</p>
+                  </>
+                )}
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+
+        {!isFetchingData && notes.length > 0 && (
+          <div className="flex items-start gap-2.5 rounded-xl border border-amber-100 bg-amber-50/80 p-3 dark:border-amber-500/20 dark:bg-amber-500/10">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+            <div>
+              <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">Needs attention</p>
+              <ul className="mt-0.5 space-y-0.5">
+                {notes.map((n) => <li key={n} className="text-[11px] text-amber-700 dark:text-amber-300/80">{n}</li>)}
+              </ul>
+            </div>
+          </div>
+        )}
+
+        {isFetchingData ? (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <Skeleton className="h-72 rounded-xl" /><Skeleton className="h-72 rounded-xl" />
+          </div>
+        ) : buses.length === 0 ? (
+          <Card className="border-0 shadow-sm">
+            <CardContent>
+              <EmptyMessage
+                icon={Bus}
+                title="No buses added yet"
+                hint={<>Go to <button className="font-semibold text-primary hover:underline" onClick={() => setView("buses")}>Manage Buses</button> to add your first bus.</>}
+              />
             </CardContent>
           </Card>
-        ))}
-      </div>
-
-      {buses.length === 0 ? (
-        <Card className="border-0 shadow-sm">
-          <CardContent className="flex flex-col items-center justify-center py-16 text-center">
-            <Bus className="h-12 w-12 text-blue-200 mb-3" />
-            <p className="font-medium">No buses added yet</p>
-            <p className="text-sm text-muted-foreground mt-1">
-              Go to{" "}
-              <button className="text-primary underline-offset-2 hover:underline" onClick={() => setView("buses")}>
-                Manage Buses
-              </button>{" "}
-              to add your first bus.
-            </p>
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {buses.map((bus) => {
-            const driver = getAssignedDriver(bus);
-            const busStops = getBusStops(bus.id!, "morningOrder");
-            return (
-              <Card key={bus.id} className="border-0 shadow-sm">
-                <CardHeader className="pb-2">
-                  <div className="flex items-center justify-between">
-                    <CardTitle className="text-base font-semibold flex items-center gap-2">
-                      <Bus className="h-4 w-4 text-blue-500" /> {bus.busNumber}
-                    </CardTitle>
-                    <div className="flex gap-2">
-                      <Badge variant="outline" className="text-xs">{bus.capacity} seats</Badge>
-                      <Badge variant={bus.isActive ? "default" : "secondary"} className="text-xs">
-                        {bus.isActive ? "Active" : "Inactive"}
-                      </Badge>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {buses.map((bus, idx) => {
+              const driver = getAssignedDriver(bus);
+              const busStops = getBusStops(bus.id!, "morningOrder");
+              const expanded = dashExpanded.has(bus.id!);
+              const shown = expanded ? busStops : busStops.slice(0, 6);
+              return (
+                <Card key={bus.id} className="border-0 shadow-sm">
+                  <CardHeader className="pb-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <CardTitle className="flex items-center gap-2 text-base font-semibold">
+                        <Bus className="h-4 w-4 text-primary" /> {bus.busNumber}
+                      </CardTitle>
+                      <div className="flex items-center gap-2">
+                        <Chip tone="slate">{bus.capacity} seats</Chip>
+                        <StatusPill active={bus.isActive} />
+                      </div>
                     </div>
-                  </div>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  <div className="flex items-center gap-2 text-sm">
-                    <Users className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                    {driver ? (
-                      <span>
-                        <span className="font-medium">{driver.name}</span>
-                        {driver.phone && <span className="text-muted-foreground ml-2">{driver.phone}</span>}
-                      </span>
-                    ) : (
-                      <span className="text-muted-foreground italic text-sm">No driver assigned</span>
-                    )}
-                  </div>
-                  <Separator />
-                  <div>
-                    <p className="text-xs font-medium text-muted-foreground mb-2 flex items-center gap-1">
-                      <MapPin className="h-3 w-3" /> Stops ({busStops.length})
-                    </p>
-                    {busStops.length === 0 ? (
-                      <p className="text-xs text-muted-foreground italic">No stops configured</p>
-                    ) : (
-                      <div className="space-y-1.5">
-                        {busStops.map((stop, i) => (
-                          <div key={stop.id} className="flex items-center justify-between text-xs">
-                            <div className="flex items-center gap-1.5">
-                              <span className="h-4 w-4 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-bold text-[10px] shrink-0">
-                                {i + 1}
-                              </span>
-                              <span className="font-medium">{stop.name}</span>
-                              {stop.landmark && <span className="text-muted-foreground">({stop.landmark})</span>}
-                            </div>
-                            <div className="flex gap-3 text-muted-foreground items-center">
-                              {stop.busFee > 0 && (
-                                <span className="font-medium text-emerald-700">₹{stop.busFee}</span>
-                              )}
-                              {stop.morningTime && <span>🌅 {stop.morningTime}</span>}
-                              {stop.eveningTime && <span>🌇 {stop.eveningTime}</span>}
+                  </CardHeader>
+                  <CardContent className="space-y-3">
+                    <div className="flex items-center justify-between gap-3 rounded-lg bg-muted/50 px-3 py-2.5">
+                      {driver ? (
+                        <>
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <Avatar name={driver.name} index={idx} size={32} />
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-semibold text-foreground">{driver.name}</p>
+                              <p className="text-xs text-muted-foreground">{driver.phone || "No phone"}</p>
                             </div>
                           </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
-      )}
-    </>
-  );
+                          {driver.phone && (
+                            <a href={`tel:${driver.phone}`} className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline">
+                              <Phone className="h-3 w-3" /> Call
+                            </a>
+                          )}
+                        </>
+                      ) : (
+                        <span className="text-sm italic text-muted-foreground">No driver assigned</span>
+                      )}
+                    </div>
+
+                    <div>
+                      <p className="mb-1 flex items-center gap-1 text-xs font-medium text-muted-foreground">
+                        <MapPin className="h-3 w-3" /> Stops ({busStops.length})
+                      </p>
+                      {busStops.length === 0 ? (
+                        <p className="py-2 text-xs italic text-muted-foreground">No stops configured</p>
+                      ) : renderStopList(shown.map((s, i) => ({
+                        key: `${s.id}-${i}`, name: s.name, landmark: s.landmark,
+                        morning: s.morningTime, evening: s.eveningTime, fee: s.busFee,
+                      })))}
+                      {busStops.length > 6 && (
+                        <button
+                          type="button"
+                          onClick={() => toggleInSet(setDashExpanded, bus.id!)}
+                          className="mt-1 text-xs font-semibold text-primary hover:underline"
+                        >
+                          {expanded ? "Show less" : `Show all ${busStops.length} stops`}
+                        </button>
+                      )}
+                    </div>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   // ── View: Buses ─────────────────────────────────────────────────────────────
 
   const renderBuses = () => (
     <Card className="border-0 shadow-sm">
-      <CardHeader className="pb-3 flex flex-row items-center justify-between">
-        <CardTitle className="text-base font-semibold flex items-center gap-2">
-          <Bus className="h-4 w-4 text-blue-500" /> Bus Fleet
-        </CardTitle>
-        <Button size="sm" onClick={openAddBus}>
-          <Plus className="h-4 w-4 mr-1" /> Add Bus
-        </Button>
+      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+        <div>
+          <CardTitle className="flex items-center gap-2 text-base font-semibold">
+            <Bus className="h-4 w-4 text-primary" /> Bus Fleet
+            {!isFetchingData && <span className="text-sm font-normal text-muted-foreground">({buses.length})</span>}
+          </CardTitle>
+          <CardDescription>{totalSeats} seats in all · {activeBusCount} active</CardDescription>
+        </div>
       </CardHeader>
       <CardContent>
         {isFetchingData ? (
-          <div className="space-y-4">
-            <Skeleton className="h-20 w-full" />
-            <Skeleton className="h-20 w-full" />
-            <Skeleton className="h-20 w-full" />
+          <div className="space-y-3">
+            <Skeleton className="h-14 w-full rounded-xl" />
+            <Skeleton className="h-14 w-full rounded-xl" />
+            <Skeleton className="h-14 w-full rounded-xl" />
           </div>
         ) : buses.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-12 text-center">
-            <div className="h-12 w-12 rounded-full bg-blue-50 flex items-center justify-center mb-3">
-              <Bus className="h-6 w-6 text-blue-300" />
-            </div>
-            <p className="text-sm font-medium">No buses added</p>
-            <p className="text-xs text-muted-foreground mt-1">Click "Add Bus" to register your first school bus.</p>
-          </div>
+          <EmptyMessage icon={Bus} title="No buses added" hint='Click "Add Bus" to register your first school bus.' />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b text-xs text-muted-foreground">
-                  <th className="text-left py-2 px-3 font-medium">Bus No.</th>
-                  <th className="text-left py-2 px-3 font-medium">Capacity</th>
-                  <th className="text-left py-2 px-3 font-medium">Assigned Driver</th>
-                  <th className="text-left py-2 px-3 font-medium">Stops</th>
-                  <th className="text-left py-2 px-3 font-medium">Status</th>
-                  <th className="text-right py-2 px-3 font-medium">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {buses.map((bus) => {
-                  const driver = getAssignedDriver(bus);
-                  const busStops = getBusStops(bus.id!, "morningOrder");
-                  const busAssignments = assignments
-                    .filter((a) => a.busId === bus.id)
-                    .sort((a, b) => (a.morningOrder ?? 0) - (b.morningOrder ?? 0));
-                  return (
-                    <Fragment key={bus.id}>
-                      <tr key={bus.id} className="border-b hover:bg-muted/40">
-                        <td className="py-2 px-3 font-medium">{bus.busNumber}</td>
-                        <td className="py-2 px-3">{bus.capacity}</td>
-                        <td className="py-2 px-3">
-                          {driver ? driver.name : <span className="text-muted-foreground italic text-xs">Unassigned</span>}
-                        </td>
-                        <td className="py-2 px-3">
-                          <div className="space-y-1">
-                            <div className="font-medium">{busStops.length}</div>
-                            {busStops.slice(0, 2).map((stop, idx) => (
-                              <div key={`${stop.id}-${idx}`} className="text-[11px] text-muted-foreground">
-                                [{idx + 1}] {stop.name} - {stop.morningTime || "--:--"}
+          <div className="overflow-hidden rounded-xl border border-border">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className={theadCls}>
+                  <tr>
+                    <Th>Bus No.</Th>
+                    <Th>Capacity</Th>
+                    <Th>Assigned Driver</Th>
+                    <Th>Stops</Th>
+                    <Th>Status</Th>
+                    <Th className="text-right">Actions</Th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {buses.map((bus, idx) => {
+                    const driver = getAssignedDriver(bus);
+                    const busStops = getBusStops(bus.id!, "morningOrder");
+                    const busAssignments = assignments
+                      .filter((a) => a.busId === bus.id)
+                      .sort((a, b) => (a.morningOrder ?? 0) - (b.morningOrder ?? 0));
+                    const isOpen = expandedBusId === bus.id;
+                    return (
+                      <Fragment key={bus.id}>
+                        <tr className={cn(rowCls, isOpen && "bg-muted/30")}>
+                          <td className="px-4 py-3">
+                            <span className="whitespace-nowrap font-semibold text-foreground">{bus.busNumber}</span>
+                          </td>
+                          <td className="px-4 py-3 text-foreground">{bus.capacity}</td>
+                          <td className="px-4 py-3">
+                            {driver ? (
+                              <div className="flex items-center gap-2.5">
+                                <Avatar name={driver.name} index={idx} size={32} />
+                                <div>
+                                  <p className="whitespace-nowrap font-medium leading-tight text-foreground">{driver.name}</p>
+                                  <p className="mt-0.5 text-xs leading-tight text-muted-foreground">{driver.phone}</p>
+                                </div>
                               </div>
-                            ))}
-                            {busStops.length > 2 && (
-                              <div className="text-[11px] text-muted-foreground">+{busStops.length - 2} more</div>
-                            )}
-                          </div>
-                        </td>
-                        <td className="py-2 px-3">
-                          <Badge variant={bus.isActive ? "default" : "secondary"}>
-                            {bus.isActive ? "Active" : "Inactive"}
-                          </Badge>
-                        </td>
-                        <td className="py-2 px-3 text-right whitespace-nowrap">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-8 mr-1"
-                            onClick={() => setExpandedBusId(expandedBusId === bus.id ? null : bus.id!)}
-                          >
-                            {expandedBusId === bus.id ? "Hide Stops" : "View Stops"}
-                          </Button>
-                          <Button variant="outline" size="sm" className="h-8 mr-1" onClick={() => openAssignStop(bus.id!)}>
-                            <Plus className="h-3.5 w-3.5 mr-1" /> Assign Stop
-                          </Button>
-                          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEditBus(bus)}>
-                            <Pencil className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button variant="ghost" size="icon" className="h-7 w-7 text-red-500 hover:text-red-600" onClick={() => handleDeleteBus(bus.id!)}>
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
-                        </td>
-                      </tr>
-                      {expandedBusId === bus.id && (
-                        <tr className="border-b bg-muted/20">
-                          <td colSpan={6} className="px-3 py-3">
-                            {busAssignments.length === 0 ? (
-                              <div className="text-xs text-muted-foreground italic">No stops assigned yet.</div>
-                            ) : (
-                              <div className="space-y-2">
-                                {busAssignments.map((assignment, idx) => {
-                                  const stop = stops.find((s) => s.id === assignment.stopId);
-                                  if (!stop) return null;
-                                  return (
-                                    <div key={assignment.id} className="flex items-center justify-between rounded-md border bg-background px-3 py-2">
-                                      <div className="text-xs">
-                                        <div className="font-medium">[{idx + 1}] {stop.name}</div>
-                                        <div className="text-muted-foreground mt-0.5">
-                                          🌅 {assignment.morningTime || "--:--"} · 🌇 {assignment.eveningTime || "--:--"} · ₹{stop.busFee || 0}
-                                        </div>
-                                      </div>
-                                      <div className="flex gap-1">
-                                        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEditAssignment(assignment)}>
-                                          <Pencil className="h-3.5 w-3.5" />
-                                        </Button>
-                                        <Button
-                                          variant="ghost"
-                                          size="icon"
-                                          className="h-7 w-7 text-red-500 hover:text-red-600"
-                                          onClick={() => handleUnassignStop(assignment.id!)}
-                                        >
-                                          <Trash2 className="h-3.5 w-3.5" />
-                                        </Button>
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )}
+                            ) : <span className="text-xs italic text-muted-foreground">Unassigned</span>}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="space-y-1">
+                              <div className="font-semibold text-foreground">{busStops.length}</div>
+                              {busStops.slice(0, 2).map((stop, i) => (
+                                <div key={`${stop.id}-${i}`} className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                                  <span className="font-semibold">{i + 1}.</span>
+                                  <span className="max-w-[150px] truncate">{stop.name}</span>
+                                  <span className="tabular-nums">· {stop.morningTime || "--:--"}</span>
+                                </div>
+                              ))}
+                              {busStops.length > 2 && (
+                                <div className="text-[11px] text-muted-foreground">+{busStops.length - 2} more</div>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3"><StatusPill active={bus.isActive} /></td>
+                          <td className="whitespace-nowrap px-4 py-3">
+                            <div className="flex items-center justify-end gap-2">
+                              <Button variant="outline" size="sm" className="h-8" onClick={() => setExpandedBusId(isOpen ? null : bus.id!)} aria-expanded={isOpen}>
+                                {isOpen ? "Hide Stops" : "View Stops"}
+                              </Button>
+                              <Button variant="outline" size="sm" className="h-8" onClick={() => openAssignStop(bus.id!)}>
+                                <Plus className="mr-1 h-3.5 w-3.5" /> Assign Stop
+                              </Button>
+                              <Button variant="outline" size="icon" className={outlineIcon} title="Edit bus" aria-label="Edit bus" onClick={() => openEditBus(bus)}>
+                                <Pencil className="h-4 w-4" />
+                              </Button>
+                              <Button variant="outline" size="icon" className={cn(outlineIcon, "border-red-200 text-red-500 hover:bg-red-50 hover:text-red-600 dark:border-red-500/30 dark:hover:bg-red-500/10")} title="Delete bus" aria-label="Delete bus" onClick={() => handleDeleteBus(bus.id!)}>
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            </div>
                           </td>
                         </tr>
-                      )}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
+                        {isOpen && (
+                          <tr className="bg-muted/30">
+                            <td colSpan={6} className="px-4 py-3">
+                              {busAssignments.length === 0 ? (
+                                <div className="text-xs italic text-muted-foreground">No stops assigned yet.</div>
+                              ) : (
+                                <div className="space-y-2">
+                                  {busAssignments.map((assignment, i) => {
+                                    const stop = stops.find((s) => s.id === assignment.stopId);
+                                    if (!stop) return null;
+                                    return (
+                                      <div key={assignment.id} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2">
+                                        <div className="flex min-w-0 items-center gap-2.5">
+                                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-50 text-[10px] font-bold text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+                                            {i + 1}
+                                          </span>
+                                          <div className="min-w-0 text-xs">
+                                            <div className="truncate font-medium text-foreground">
+                                              {stop.name}
+                                              {stop.landmark && <span className="ml-1.5 font-normal text-muted-foreground">({stop.landmark})</span>}
+                                            </div>
+                                            <div className="mt-0.5 flex items-center gap-3">
+                                              <TimePair morning={assignment.morningTime} evening={assignment.eveningTime} />
+                                              <span className="font-semibold text-emerald-700 dark:text-emerald-300">₹{(stop.busFee || 0).toLocaleString("en-IN")}</span>
+                                            </div>
+                                          </div>
+                                        </div>
+                                        <div className="flex shrink-0 gap-1">
+                                          <Button variant="ghost" size="icon" className="h-7 w-7" title="Edit timings" aria-label="Edit timings" onClick={() => openEditAssignment(assignment)}>
+                                            <Pencil className="h-3.5 w-3.5" />
+                                          </Button>
+                                          <Button variant="ghost" size="icon" className="h-7 w-7 text-red-500 hover:text-red-600" title="Remove from bus" aria-label="Remove from bus" onClick={() => handleUnassignStop(assignment.id!)}>
+                                            <Trash2 className="h-3.5 w-3.5" />
+                                          </Button>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </CardContent>
@@ -1189,107 +1326,111 @@ const Transport = () => {
 
     return (
       <div className="space-y-4">
-        <Card className="border-0 shadow-sm">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base font-semibold">Filter Stops</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div className="space-y-1">
-                <Label>Search</Label>
-                <Input
-                  value={stopFilterQuery}
-                  onChange={(e) => setStopFilterQuery(e.target.value)}
-                  placeholder="Stop, landmark, or bus number"
-                />
-              </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <SearchInput value={stopFilterQuery} onChange={setStopFilterQuery} placeholder="Stop, landmark, or bus number…" />
+          <Select value={stopFilterBusId} onValueChange={setStopFilterBusId}>
+            <SelectTrigger className="w-[150px] bg-card">
+              <Filter className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
+              <SelectValue placeholder="All buses" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All buses</SelectItem>
+              {buses.map((bus) => (
+                <SelectItem key={bus.id} value={bus.id!}>{bus.busNumber}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={stopFilterAssignment} onValueChange={(v) => setStopFilterAssignment(v as "all" | "assigned" | "unassigned")}>
+            <SelectTrigger className="w-[160px] bg-card">
+              <Filter className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
+              <SelectValue placeholder="All stops" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All stops</SelectItem>
+              <SelectItem value="assigned">Assigned</SelectItem>
+              <SelectItem value="unassigned">Unassigned ({unassignedStopCount})</SelectItem>
+            </SelectContent>
+          </Select>
+          <p className="text-sm text-muted-foreground sm:ml-auto">
+            {isFetchingData ? "Loading…" : `${filteredStops.length} of ${stops.length} stops`}
+          </p>
+        </div>
 
-              <div className="space-y-1">
-                <Label>Bus</Label>
-                <Select value={stopFilterBusId} onValueChange={setStopFilterBusId}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="All buses" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All buses</SelectItem>
-                    {buses.map((bus) => (
-                      <SelectItem key={bus.id} value={bus.id!}>{bus.busNumber}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1">
-                <Label>Assignment</Label>
-                <Select value={stopFilterAssignment} onValueChange={(v) => setStopFilterAssignment(v as "all" | "assigned" | "unassigned") }>
-                  <SelectTrigger>
-                    <SelectValue placeholder="All stops" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All stops</SelectItem>
-                    <SelectItem value="assigned">Assigned</SelectItem>
-                    <SelectItem value="unassigned">Unassigned</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="border-0 shadow-sm">
-          <CardHeader className="pb-3 flex flex-row items-center justify-between">
-            <CardTitle className="text-base font-semibold flex items-center gap-2">
-              <MapPin className="h-4 w-4 text-emerald-500" />
-              Master Stops
-            </CardTitle>
-            <Button size="sm" onClick={openAddStop}>
-              <Plus className="h-4 w-4 mr-1" /> Add Stop
-            </Button>
-          </CardHeader>
-          <CardContent>
-            {stops.length === 0 ? (
-              <div className="text-center py-10 text-muted-foreground text-sm">
-                No stops created yet. Add your first stop.
-              </div>
-            ) : filteredStops.length === 0 ? (
-              <div className="text-center py-10 text-muted-foreground text-sm">
-                No stops match current filters.
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {filteredStops.map((stop) => {
+        <div className={tableWrap}>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className={theadCls}>
+                <tr>
+                  <Th>Stop</Th>
+                  <Th>Assigned Buses</Th>
+                  <Th>Bus Fee / Year</Th>
+                  <Th>Location</Th>
+                  <Th className="text-right">Actions</Th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {isFetchingData ? (
+                  [0, 1, 2, 3].map((i) => (
+                    <tr key={i}><td colSpan={5} className="px-4 py-4"><Skeleton className="h-10 w-full rounded-xl" /></td></tr>
+                  ))
+                ) : filteredStops.length === 0 ? (
+                  <tr><td colSpan={5}>
+                    <EmptyMessage
+                      icon={MapPin}
+                      title={stops.length === 0 ? "No stops created yet" : "No stops match current filters"}
+                      hint={stops.length === 0 ? "Add your first stop." : "Try changing the bus, assignment or search text."}
+                    />
+                  </td></tr>
+                ) : filteredStops.map((stop) => {
                   const assignedBuses = getAssignedBusNames(stop.id!);
+                  const isAssigned = assignedBuses[0] !== "Unassigned";
                   return (
-                  <div key={stop.id} className="flex items-center gap-3 p-3 rounded-lg border bg-background hover:bg-muted/30 transition-colors">
-                    <div className="flex-1 min-w-0">
-                      <div className="font-medium text-sm">{stop.name}</div>
-                      {stop.landmark && <div className="text-xs text-muted-foreground">{stop.landmark}</div>}
-                      <div className="text-xs text-slate-600 mt-1">
-                        Assigned buses: <span className="font-medium">{assignedBuses.join(", ")}</span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1 flex-wrap">
-                      {assignedBuses.map((busName) => (
-                        <Badge key={`${stop.id}-${busName}`} variant={busName === "Unassigned" ? "secondary" : "default"} className="text-xs">
-                          {busName}
-                        </Badge>
-                      ))}
-                    </div>
-                    <div className="flex gap-1 shrink-0">
-                      <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEditStop(stop)}>
-                        <Pencil className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button variant="ghost" size="icon" className="h-7 w-7 text-red-500 hover:text-red-600" onClick={() => handleDeleteStop(stop.id!)}>
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  </div>
+                    <tr key={stop.id} className={rowCls}>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-3">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-100 dark:bg-emerald-500/15">
+                            <MapPin className="h-4 w-4 text-emerald-600" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-semibold leading-tight text-foreground">{stop.name}</p>
+                            <p className="mt-0.5 text-xs leading-tight text-muted-foreground">{stop.landmark || "—"}</p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap gap-1.5">
+                          {isAssigned
+                            ? assignedBuses.map((busName) => <Chip key={`${stop.id}-${busName}`} tone="blue" icon={Bus}>{busName}</Chip>)
+                            : <Chip tone="amber">Unassigned</Chip>}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 font-semibold text-emerald-700 dark:text-emerald-300">
+                        {stop.busFee ? `₹${stop.busFee.toLocaleString("en-IN")}` : <span className="font-normal text-muted-foreground">—</span>}
+                      </td>
+                      <td className="px-4 py-3">
+                        {stop.lat !== 0 && stop.lng !== 0 ? (
+                          <a href={mapsLink(stop.lat, stop.lng)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-primary hover:underline">
+                            <ExternalLink className="h-3 w-3" /> Open map
+                          </a>
+                        ) : <span className="text-xs text-muted-foreground">Not set</span>}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center justify-end gap-2">
+                          <Button variant="outline" size="icon" className={outlineIcon} title="Edit stop" aria-label="Edit stop" onClick={() => openEditStop(stop)}>
+                            <Pencil className="h-4 w-4" />
+                          </Button>
+                          <Button variant="outline" size="icon" className={cn(outlineIcon, "border-red-200 text-red-500 hover:bg-red-50 hover:text-red-600 dark:border-red-500/30 dark:hover:bg-red-500/10")} title="Delete stop" aria-label="Delete stop" onClick={() => handleDeleteStop(stop.id!)}>
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
                   );
                 })}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
     );
   };
@@ -1312,7 +1453,6 @@ const Transport = () => {
       return byBus && byTrip && byStatus && byText;
     });
 
-    const busBusRoutes = (busId: string) => filteredRoutes.filter((r) => r.busId === busId);
     const getStopTimeForTrip = (route: Route, stop: BusStop) => {
       const assignment = assignments.find((a) => a.busId === route.busId && a.stopId === stop.id);
       if (!assignment) return "--:--";
@@ -1323,142 +1463,135 @@ const Transport = () => {
 
     return (
       <div className="space-y-4">
-        <Card className="border-0 shadow-sm">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base font-semibold">Filter Routes</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-              <div className="space-y-1">
-                <Label>Bus</Label>
-                <Select value={routeFilterBusId} onValueChange={setRouteFilterBusId}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="All buses" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All buses</SelectItem>
-                    {buses.map((bus) => (
-                      <SelectItem key={bus.id} value={bus.id!}>{bus.busNumber}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <SearchInput value={routeFilterQuery} onChange={setRouteFilterQuery} placeholder="Route or bus number…" />
+          <Select value={routeFilterBusId} onValueChange={setRouteFilterBusId}>
+            <SelectTrigger className="w-[150px] bg-card">
+              <Filter className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
+              <SelectValue placeholder="All buses" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All buses</SelectItem>
+              {buses.map((bus) => (
+                <SelectItem key={bus.id} value={bus.id!}>{bus.busNumber}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={routeFilterTripType} onValueChange={(v) => setRouteFilterTripType(v as "all" | "morning" | "evening" | "custom")}>
+            <SelectTrigger className="w-[150px] bg-card">
+              <Filter className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
+              <SelectValue placeholder="All types" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All types</SelectItem>
+              <SelectItem value="morning">Morning</SelectItem>
+              <SelectItem value="evening">Evening</SelectItem>
+              <SelectItem value="custom">Custom</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={routeFilterStatus} onValueChange={(v) => setRouteFilterStatus(v as "all" | "active" | "inactive")}>
+            <SelectTrigger className="w-[150px] bg-card">
+              <Filter className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
+              <SelectValue placeholder="All status" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All status</SelectItem>
+              <SelectItem value="active">Active</SelectItem>
+              <SelectItem value="inactive">Inactive</SelectItem>
+            </SelectContent>
+          </Select>
+          <p className="text-sm text-muted-foreground sm:ml-auto">
+            {isFetchingData ? "Loading…" : `${filteredRoutes.length} of ${routes.length} routes`}
+          </p>
+        </div>
 
-              <div className="space-y-1">
-                <Label>Trip Type</Label>
-                <Select value={routeFilterTripType} onValueChange={(v) => setRouteFilterTripType(v as "all" | "morning" | "evening" | "custom") }>
-                  <SelectTrigger>
-                    <SelectValue placeholder="All types" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All types</SelectItem>
-                    <SelectItem value="morning">Morning</SelectItem>
-                    <SelectItem value="evening">Evening</SelectItem>
-                    <SelectItem value="custom">Custom</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1">
-                <Label>Status</Label>
-                <Select value={routeFilterStatus} onValueChange={(v) => setRouteFilterStatus(v as "all" | "active" | "inactive") }>
-                  <SelectTrigger>
-                    <SelectValue placeholder="All status" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All status</SelectItem>
-                    <SelectItem value="active">Active</SelectItem>
-                    <SelectItem value="inactive">Inactive</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1">
-                <Label>Search</Label>
-                <Input
-                  value={routeFilterQuery}
-                  onChange={(e) => setRouteFilterQuery(e.target.value)}
-                  placeholder="Route or bus number"
-                />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {routes.length === 0 ? (
-          <Card className="border-0 shadow-sm">
-            <CardContent className="flex flex-col items-center justify-center py-16 text-center">
-              <RouteIcon className="h-12 w-12 text-violet-200 mb-3" />
-              <p className="font-medium">No routes created yet</p>
-              <p className="text-sm text-muted-foreground mt-1">Click <strong>Add Route</strong> to create a new bus route.</p>
-            </CardContent>
-          </Card>
+        {isFetchingData ? (
+          <div className="grid gap-4">
+            <Skeleton className="h-56 rounded-xl" /><Skeleton className="h-56 rounded-xl" />
+          </div>
         ) : filteredRoutes.length === 0 ? (
           <Card className="border-0 shadow-sm">
-            <CardContent className="flex flex-col items-center justify-center py-12 text-center">
-              <RouteIcon className="h-10 w-10 text-violet-200 mb-3" />
-              <p className="font-medium">No routes match current filters</p>
-              <p className="text-sm text-muted-foreground mt-1">Try changing bus, trip type, status, or search text.</p>
+            <CardContent>
+              <EmptyMessage
+                icon={RouteIcon}
+                title={routes.length === 0 ? "No routes created yet" : "No routes match current filters"}
+                hint={routes.length === 0 ? <>Click <strong>Add Route</strong> to create a new bus route.</> : "Try changing bus, trip type, status, or search text."}
+              />
             </CardContent>
           </Card>
         ) : (
           <div className="grid gap-4">
             {buses.map((bus) => {
-              const busRoutes = busBusRoutes(bus.id!);
+              const busRoutes = filteredRoutes.filter((r) => r.busId === bus.id);
               if (busRoutes.length === 0) return null;
+              const driver = getAssignedDriver(bus);
               return (
                 <Card key={bus.id} className="border-0 shadow-sm">
-                  <CardHeader className="pb-3 flex flex-row items-center justify-between">
-                    <CardTitle className="text-base font-semibold flex items-center gap-2">
-                      <Bus className="h-4 w-4 text-blue-500" />
-                      {bus.busNumber}
+                  <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0 pb-3">
+                    <CardTitle className="flex items-center gap-2 text-base font-semibold">
+                      <Bus className="h-4 w-4 text-primary" /> {bus.busNumber}
+                      <span className="text-sm font-normal text-muted-foreground">
+                        ({busRoutes.length} route{busRoutes.length === 1 ? "" : "s"})
+                      </span>
                     </CardTitle>
+                    {driver ? (
+                      <span className="flex items-center gap-2 text-xs text-muted-foreground">
+                        <Users className="h-3.5 w-3.5" />
+                        <span className="font-medium text-foreground">{driver.name}</span>
+                        {driver.phone && <span>{driver.phone}</span>}
+                      </span>
+                    ) : (
+                      <span className="text-xs italic text-muted-foreground">No driver assigned</span>
+                    )}
                   </CardHeader>
-                  <CardContent className="space-y-2">
+                  <CardContent className="space-y-3">
                     {busRoutes.map((route) => {
                       const routeStops = route.stopIds
                         .map((stopId) => stops.find((s) => s.id === stopId))
                         .filter((s): s is BusStop => Boolean(s));
                       return (
-                        <div key={route.id} className="flex items-start gap-3 p-3 bg-slate-50 rounded-lg border border-slate-100">
-                          <div className="flex-1">
-                            <div className="flex items-center gap-2">
-                              <p className="font-semibold text-sm">{route.routeName}</p>
-                              <Badge variant={route.tripType === "morning" ? "default" : route.tripType === "evening" ? "secondary" : "outline"} className="text-xs capitalize">
-                                {route.tripType}
-                              </Badge>
-                              <Badge variant={route.isActive ? "default" : "outline"} className="text-xs">
-                                {route.isActive ? "Active" : "Inactive"}
-                              </Badge>
+                        <div key={route.id} className="flex items-start gap-3 rounded-xl border border-border bg-muted/30 p-4">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-sm font-semibold text-foreground">{route.routeName}</p>
+                              {tripChip(route.tripType)}
+                              <StatusPill active={route.isActive} />
                             </div>
-                            <p className="text-xs text-slate-500 mt-1 flex items-center gap-1">
-                              <Clock className="h-3 w-3" /> Departs at {route.departureTime}
-                            </p>
-                            <p className="text-xs text-slate-600 mt-1">
-                              Distance: <strong>{(route.totalDistanceKm ?? 0).toFixed(2)} km</strong>
+                            <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                              <span className="flex items-center gap-1">
+                                <Clock className="h-3 w-3" /> Departs at <strong className="text-foreground">{route.departureTime || "--:--"}</strong>
+                              </span>
+                              <span>Distance: <strong className="text-foreground">{(route.totalDistanceKm ?? 0).toFixed(2)} km</strong></span>
                               {typeof route.totalDurationMin === "number" && (
-                                <span> · Duration: <strong>{route.totalDurationMin} min</strong></span>
+                                <span>Duration: <strong className="text-foreground">{route.totalDurationMin} min</strong></span>
                               )}
-                            </p>
-                            <p className="text-xs text-slate-600 mt-2">
-                              <strong>{routeStops.length}</strong> stop{routeStops.length !== 1 ? "s" : ""}
-                            </p>
+                              <span><strong className="text-foreground">{routeStops.length}</strong> stop{routeStops.length !== 1 ? "s" : ""}</span>
+                            </div>
                             {routeStops.length > 0 && (
-                              <div className="mt-2 space-y-1">
+                              <div className="mt-3 gap-x-8 rounded-lg border border-border bg-card px-3 py-1.5 sm:columns-2">
                                 {routeStops.map((stop, idx) => (
-                                  <div key={stop.id} className="text-xs text-slate-600 ml-2">
-                                    <span className="font-semibold">[{idx + 1}]</span> {stop.name} - {getStopTimeForTrip(route, stop)}
+                                  <div key={`${stop.id}-${idx}`} className="flex break-inside-avoid items-center justify-between gap-3 py-1.5">
+                                    <div className="flex min-w-0 items-center gap-2">
+                                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-50 text-[10px] font-bold text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+                                        {idx + 1}
+                                      </span>
+                                      <span className="truncate text-xs font-medium text-foreground">{stop.name}</span>
+                                      {(route.uTurnStopIds || []).includes(stop.id!) && (
+                                        <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">U-TURN</span>
+                                      )}
+                                    </div>
+                                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{getStopTimeForTrip(route, stop)}</span>
                                   </div>
                                 ))}
                               </div>
                             )}
                           </div>
-                          <div className="flex gap-1 shrink-0">
-                            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEditRoute(route)}>
-                              <Pencil className="h-3.5 w-3.5" />
+                          <div className="flex shrink-0 gap-2">
+                            <Button variant="outline" size="icon" className={outlineIcon} title="Edit route" aria-label="Edit route" onClick={() => openEditRoute(route)}>
+                              <Pencil className="h-4 w-4" />
                             </Button>
-                            <Button variant="ghost" size="icon" className="h-7 w-7 text-red-500 hover:text-red-600" onClick={() => handleDeleteRoute(route.id!)}>
-                              <Trash2 className="h-3.5 w-3.5" />
+                            <Button variant="outline" size="icon" className={cn(outlineIcon, "border-red-200 text-red-500 hover:bg-red-50 hover:text-red-600 dark:border-red-500/30 dark:hover:bg-red-500/10")} title="Delete route" aria-label="Delete route" onClick={() => handleDeleteRoute(route.id!)}>
+                              <Trash2 className="h-4 w-4" />
                             </Button>
                           </div>
                         </div>
@@ -1470,69 +1603,54 @@ const Transport = () => {
             })}
           </div>
         )}
-        <Button onClick={openAddRoute} className="gap-2 w-full sm:w-auto">
-          <Plus className="h-4 w-4" /> Add Route
-        </Button>
       </div>
     );
   };
 
+  // ── Header action per section ───────────────────────────────────────────────
+
+  const headerAction: Record<TransportView, { label: string; onClick: () => void } | null> = {
+    dashboard: null,
+    staff: { label: "Add Staff", onClick: () => navigate("/staff/new?role=driver") },
+    buses: { label: "Add Bus", onClick: openAddBus },
+    stops: { label: "Add Stop", onClick: openAddStop },
+    routes: { label: "Add Route", onClick: openAddRoute },
+    live: null,
+  };
+  const action = headerAction[view];
+
   // ── Main render ─────────────────────────────────────────────────────────────
 
   return (
-    <div className="p-8 space-y-6 w-full">
-      <div>
-        <h1 className="text-2xl font-bold text-foreground tracking-tight">Transport Management</h1>
-        <p className="text-sm text-muted-foreground mt-0.5">Manage school buses, routes and bus stops.</p>
+    <div className="space-y-5 w-full">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Transport</p>
+          <h1 className="text-2xl font-bold text-foreground tracking-tight">{TRANSPORT_VIEWS[view].title}</h1>
+          <p className="text-sm text-muted-foreground mt-0.5">{TRANSPORT_VIEWS[view].description}</p>
+        </div>
+        {action && (
+          <Button size="sm" className="gap-2" onClick={action.onClick}>
+            <Plus className="h-4 w-4" /> {action.label}
+          </Button>
+        )}
       </div>
 
-      {/* Sub-navigation */}
-      <div className="flex gap-0 border-b">
-        {[
-          { key: "dashboard", label: "Dashboard",     icon: LayoutDashboard },
-          { key: "staff",     label: "Manage Staff",  icon: Users },
-          { key: "buses",     label: "Manage Buses",  icon: Bus },
-          { key: "stops",     label: "Manage Stops",  icon: MapPin },
-          { key: "routes",    label: "Manage Routes", icon: RouteIcon },
-          { key: "live",      label: "Live Track",    icon: Navigation },
-          { key: "alerts",    label: "Alert Groups",  icon: BellRing },
-        ].map(({ key, label, icon: Icon }) => (
-          <button
-            key={key}
-            onClick={() => setView(key as TransportView)}
-            className={[
-              "flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors",
-              view === key
-                ? "border-primary text-primary"
-                : "border-transparent text-muted-foreground hover:text-foreground",
-            ].join(" ")}
-          >
-            <Icon className="h-4 w-4" />
-            {label}
-          </button>
-        ))}
-      </div>
-
+      {/* Sections are chosen from the sidebar (Transport → …), which links to /transport?tab=<value>. */}
       {view === "dashboard" && renderDashboard()}
       {view === "staff"     && <TransportStaff />}
       {view === "buses"     && renderBuses()}
       {view === "stops"     && renderStops()}
       {view === "routes"    && renderRoutes()}
       {view === "live"      && <LiveTracking staff={staff} />}
-      {view === "alerts"    && (
-        <AlertGroupsConfig
-          buses={buses}
-          routes={routes}
-          stops={stops}
-          groups={alertGroups}
-        />
-      )}
 
       {/* ── Bus Dialog ── */}
       <Dialog open={busDialogOpen} onOpenChange={setBusDialogOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>{editingBusId ? "Edit Bus" : "Add Bus"}</DialogTitle>
+            <DialogTitle className="flex items-center gap-2">
+              <Bus className="h-4 w-4 text-primary" /> {editingBusId ? "Edit Bus" : "Add Bus"}
+            </DialogTitle>
             <DialogDescription className="sr-only">
               Configure bus number, capacity, and active status.
             </DialogDescription>
@@ -1557,13 +1675,12 @@ const Transport = () => {
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <input
-                type="checkbox" id="bus-active"
+              <Switch
+                id="bus-active"
                 checked={busForm.isActive}
-                onChange={(e) => setBusForm((p) => ({ ...p, isActive: e.target.checked }))}
-                className="rounded"
+                onCheckedChange={(checked) => setBusForm((p) => ({ ...p, isActive: checked }))}
               />
-              <Label htmlFor="bus-active">Active</Label>
+              <Label htmlFor="bus-active" className="text-sm font-normal">Active</Label>
             </div>
           </div>
           <DialogFooter>
@@ -1577,7 +1694,9 @@ const Transport = () => {
       <Dialog open={stopDialogOpen} onOpenChange={setStopDialogOpen}>
         <DialogContent className="sm:max-w-2xl max-h-[92vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{editingStopId ? "Edit Stop" : "Add Stop"}</DialogTitle>
+            <DialogTitle className="flex items-center gap-2">
+              <MapPin className="h-4 w-4 text-primary" /> {editingStopId ? "Edit Stop" : "Add Stop"}
+            </DialogTitle>
             <DialogDescription className="sr-only">
               Set stop location, name, landmark, and bus fee details.
             </DialogDescription>
@@ -1686,7 +1805,9 @@ const Transport = () => {
       <Dialog open={assignDialogOpen} onOpenChange={setAssignDialogOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>{editingAssignmentId ? "Edit Assigned Stop" : "Assign Stop To Bus"}</DialogTitle>
+            <DialogTitle className="flex items-center gap-2">
+              <MapPinned className="h-4 w-4 text-primary" /> {editingAssignmentId ? "Edit Assigned Stop" : "Assign Stop To Bus"}
+            </DialogTitle>
             <DialogDescription className="sr-only">
               Assign a master stop to a bus and set pickup and drop timings.
             </DialogDescription>
@@ -1738,9 +1859,9 @@ const Transport = () => {
                           >
                             <Check className={cn("mr-2 h-4 w-4", assignStopId === stop.id ? "opacity-100" : "opacity-0")} />
                             <div className="flex flex-col">
-                              <span>{stop.name}</span>
+                              <span className="font-medium">{stop.name}</span>
                               <span className="text-[11px] text-muted-foreground">
-                                Assigned buses: {assignments.filter((a) => a.stopId === stop.id).length}
+                                {stop.landmark ? `${stop.landmark} · ` : ""}On {assignments.filter((a) => a.stopId === stop.id).length} bus(es)
                               </span>
                             </div>
                           </CommandItem>
@@ -1755,13 +1876,13 @@ const Transport = () => {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="flex items-center gap-1">
-                  <Clock className="h-3.5 w-3.5 text-amber-500" /> Morning Pickup
+                  <Sun className="h-3.5 w-3.5 text-amber-500" /> Morning Pickup
                 </Label>
                 <Input type="time" value={assignMorningTime} onChange={(e) => setAssignMorningTime(e.target.value)} />
               </div>
               <div className="space-y-1">
                 <Label className="flex items-center gap-1">
-                  <Clock className="h-3.5 w-3.5 text-indigo-500" /> Evening Drop
+                  <Moon className="h-3.5 w-3.5 text-indigo-500" /> Evening Drop
                 </Label>
                 <Input type="time" value={assignEveningTime} onChange={(e) => setAssignEveningTime(e.target.value)} />
               </div>
@@ -1789,7 +1910,9 @@ const Transport = () => {
         <DialogContent className={routeFullscreen ? "w-screen max-w-none h-screen overflow-hidden rounded-none" : "sm:max-w-2xl max-h-[90vh] overflow-y-auto"}>
           <DialogHeader className="flex flex-row items-center justify-between space-y-0">
             <div>
-              <DialogTitle>{editingRouteId ? "Edit Route" : "Add Route"}</DialogTitle>
+              <DialogTitle className="flex items-center gap-2">
+                <RouteIcon className="h-4 w-4 text-primary" /> {editingRouteId ? "Edit Route" : "Add Route"}
+              </DialogTitle>
               <DialogDescription className="sr-only">
                 Build route sequence, checkpoints, and map path for the selected bus.
               </DialogDescription>
@@ -1827,6 +1950,7 @@ const Transport = () => {
                 placeholder="e.g. Morning Route, Evening Trip 1"
               />
             </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-1">
               <Label>Trip Type *</Label>
               <Select value={routeForm.tripType} onValueChange={(val) => setRouteForm((p) => ({ ...p, tripType: val as "morning" | "evening" | "custom" }))}>
@@ -1846,24 +1970,19 @@ const Transport = () => {
                 onChange={(e) => setRouteForm((p) => ({ ...p, departureTime: e.target.value }))}
               />
             </div>
+            </div>
 
             <div className="flex items-center gap-2">
-              <input
-                type="checkbox"
+              <Switch
                 id="loop-to-start"
                 checked={Boolean(routeForm.loopToStart)}
-                onChange={(e) => setRouteForm((p) => {
-                  const loopToStart = e.target.checked;
-                  return {
-                    ...p,
-                    loopToStart,
-                    checkpoints: sanitizeCheckpointsForStopSequence(p.stopIds, p.checkpoints || [], loopToStart),
-                  };
-                })}
+                onCheckedChange={(loopToStart) => setRouteForm((p) => ({
+                  ...p,
+                  loopToStart,
+                  checkpoints: sanitizeCheckpointsForStopSequence(p.stopIds, p.checkpoints || [], loopToStart),
+                }))}
               />
-              <Label htmlFor="loop-to-start" className="cursor-pointer font-normal">
-                Return to starting stop
-              </Label>
+              <Label htmlFor="loop-to-start" className="text-sm font-normal">Return to starting stop</Label>
             </div>
             <div className="space-y-1">
               <Label>Available Stops</Label>
@@ -1897,9 +2016,7 @@ const Transport = () => {
                           >
                             <div className="flex flex-col">
                               <span>{stop.name}</span>
-                              <span className="text-[11px] text-muted-foreground">
-                                🌅 {assignment.morningTime || "--:--"} · 🌇 {assignment.eveningTime || "--:--"}
-                              </span>
+                              <TimePair morning={assignment.morningTime} evening={assignment.eveningTime} />
                             </div>
                           </CommandItem>
                         ))}
@@ -2001,9 +2118,7 @@ const Transport = () => {
                                   >
                                     <div className="flex flex-col">
                                       <span>{stop.name}</span>
-                                      <span className="text-[11px] text-muted-foreground">
-                                        🌅 {assignment.morningTime || "--:--"} · 🌇 {assignment.eveningTime || "--:--"}
-                                      </span>
+                                      <TimePair morning={assignment.morningTime} evening={assignment.eveningTime} />
                                     </div>
                                   </CommandItem>
                                 ))}
@@ -2015,22 +2130,16 @@ const Transport = () => {
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
+                      <Switch
                         id="loop-to-start-fullscreen"
                         checked={Boolean(routeForm.loopToStart)}
-                        onChange={(e) => setRouteForm((p) => {
-                          const loopToStart = e.target.checked;
-                          return {
-                            ...p,
-                            loopToStart,
-                            checkpoints: sanitizeCheckpointsForStopSequence(p.stopIds, p.checkpoints || [], loopToStart),
-                          };
-                        })}
+                        onCheckedChange={(loopToStart) => setRouteForm((p) => ({
+                          ...p,
+                          loopToStart,
+                          checkpoints: sanitizeCheckpointsForStopSequence(p.stopIds, p.checkpoints || [], loopToStart),
+                        }))}
                       />
-                      <Label htmlFor="loop-to-start-fullscreen" className="cursor-pointer font-normal text-xs">
-                        Return to starting stop
-                      </Label>
+                      <Label htmlFor="loop-to-start-fullscreen" className="text-xs font-normal">Return to starting stop</Label>
                     </div>
 
                     <div className="space-y-1">
@@ -2038,7 +2147,7 @@ const Transport = () => {
                       {isRouteMetricsCalculating && (
                         <p className="text-[11px] text-amber-700">Calculating metrics...</p>
                       )}
-                      <div className="space-y-1 max-h-[42vh] overflow-y-auto border rounded p-2">
+                      <div className="space-y-1.5 max-h-[42vh] overflow-y-auto rounded-xl border border-border bg-muted/30 p-2">
                         {routeForm.stopIds.length === 0 && (
                           <p className="text-xs text-muted-foreground">Add stops from above. Use U-turn toggle without duplicating stops.</p>
                         )}
@@ -2049,11 +2158,11 @@ const Transport = () => {
                           const leg = nextStopId ? getLegMetric(stopId, nextStopId) : undefined;
                           if (!stop) return null;
                           return (
-                            <div key={`${stopId}-${idx}`} className="group flex flex-col gap-1 rounded border bg-background px-2 py-1.5">
+                            <div key={`${stopId}-${idx}`} className="group flex flex-col gap-1 rounded-lg border border-border bg-card px-2 py-1.5 transition-colors hover:border-primary/30">
                               <div className="text-xs">
-                                <span className="font-semibold">[{idx + 1}]</span> {stop.name}
+                                <span className="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-[10px] font-bold text-accent-foreground">{idx + 1}</span><span className="font-semibold">{stop.name}</span>
                                 {isUTurnIndex(idx) && (
-                                  <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">U-TURN</span>
+                                  <span className="ml-2 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">U-TURN</span>
                                 )}
                                 <span className="ml-2 text-muted-foreground">
                                   {routeForm.tripType === "morning"
@@ -2153,7 +2262,7 @@ const Transport = () => {
                   {isRouteMetricsCalculating && (
                     <p className="text-[11px] text-amber-700">Calculating metrics...</p>
                   )}
-                  <div className="space-y-1 max-h-44 overflow-y-auto border rounded p-2">
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto rounded-xl border border-border bg-muted/30 p-2">
                     {routeForm.stopIds.length === 0 && (
                       <p className="text-xs text-muted-foreground">Add stops from above. Use U-turn toggle without duplicating stops.</p>
                     )}
@@ -2164,11 +2273,11 @@ const Transport = () => {
                       const leg = nextStopId ? getLegMetric(stopId, nextStopId) : undefined;
                       if (!stop) return null;
                       return (
-                        <div key={`${stopId}-${idx}`} className="group flex items-center justify-between rounded border bg-background px-2 py-1.5">
+                        <div key={`${stopId}-${idx}`} className="group flex items-center justify-between rounded-lg border border-border bg-card px-2 py-1.5 transition-colors hover:border-primary/30">
                           <div className="text-xs">
-                            <span className="font-semibold">[{idx + 1}]</span> {stop.name}
+                            <span className="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-[10px] font-bold text-accent-foreground">{idx + 1}</span><span className="font-semibold">{stop.name}</span>
                             {isUTurnIndex(idx) && (
-                              <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">U-TURN</span>
+                              <span className="ml-2 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">U-TURN</span>
                             )}
                             <span className="ml-2 text-muted-foreground">
                               {routeForm.tripType === "morning"
@@ -2296,13 +2405,12 @@ const Transport = () => {
 
             {!routeFullscreen && (
               <div className="flex items-center gap-2">
-                <input
-                  type="checkbox"
+                <Switch
                   id="active"
                   checked={routeForm.isActive}
-                  onChange={(e) => setRouteForm((p) => ({ ...p, isActive: e.target.checked }))}
+                  onCheckedChange={(checked) => setRouteForm((p) => ({ ...p, isActive: checked }))}
                 />
-                <Label htmlFor="active" className="cursor-pointer font-normal">Active</Label>
+                <Label htmlFor="active" className="text-sm font-normal">Active</Label>
               </div>
             )}
           </div>

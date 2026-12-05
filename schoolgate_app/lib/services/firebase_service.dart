@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../utils/live_bus_location.dart';
 import '../firebase_options.dart';
 import 'local_storage_service.dart';
 
@@ -277,9 +278,25 @@ class FirebaseService {
         .get();
   }
 
-  /// Stream real-time bus location
-  Stream<DataSnapshot> streamBusLocation(String busId) {
-    return busLocations.child(busId).onValue.map((event) => event.snapshot);
+  /// Stream real-time bus location. Reads the current bus number's key first,
+  /// with lowercase keys as a temporary backup. [busId] is the bus record ID.
+  Stream<Map<String, dynamic>?> streamBusLocation(String busId) {
+    return watchLiveBusLocation(
+      busId: busId,
+      busRecord: _watchBusKeyRecord(busId),
+      watchKey: (key) => busLocations.child(key).onValue.map((event) {
+        final value = event.snapshot.value;
+        return value is Map ? Map<String, dynamic>.from(value) : null;
+      }),
+    );
+  }
+
+  Stream<BusKeyRecord> _watchBusKeyRecord(String busIdentifier) async* {
+    final id = await resolveTrackedBusId(busIdentifier) ?? busIdentifier.trim();
+    yield* buses.doc(id).snapshots().where((doc) => doc.exists).map((doc) {
+      final data = doc.data() as Map<String, dynamic>?;
+      return (id: doc.id, number: data?['busNumber']?.toString());
+    });
   }
 
   Future<Map<String, dynamic>?> getStopCachedFirst(String stopId) async {
@@ -625,92 +642,19 @@ class FirebaseService {
     return null;
   }
 
-  /// Resolve the best realtime key for reading /busLocations/{key}.
-  /// Prefers a key that currently exists in RTDB; falls back to canonical doc id.
-  Future<String?> resolveLiveBusStreamKey(String busIdentifier) async {
+  /// Finds the bus record ID from an ID or a bus number in either case.
+  Future<String?> resolveTrackedBusId(String busIdentifier) async {
     final raw = busIdentifier.trim();
     if (raw.isEmpty || _isInvalidBusKey(raw)) {
       return null;
     }
-
-    final canonical = await _resolveCanonicalBusIdSafe(raw);
-    final candidates = <String>{};
-
-    void addCandidate(String? value) {
-      if (value == null) {
-        return;
-      }
-      // BUG FIX: Always lowercase so 'TN29DW7992' and 'tn29dw7992' collapse
-      // to one RTDB key. Duplicate uppercase+lowercase RTDB entries for the
-      // same bus caused two siblings to resolve to different stream keys,
-      // making them appear on different tracking positions on the map.
-      final v = value.trim().toLowerCase();
-      if (v.isEmpty || _isInvalidBusKey(v)) {
-        return;
-      }
-      candidates.add(v);
-    }
-
-    addCandidate(raw);
-    addCandidate(canonical);
-
-    if (canonical != null) {
-      final busDoc = await buses.doc(canonical).get();
-      if (busDoc.exists) {
-        final data = busDoc.data() as Map<String, dynamic>? ?? <String, dynamic>{};
-        addCandidate(data['busId']?.toString());
-        addCandidate(data['busID']?.toString());
-        addCandidate(data['busNumber']?.toString());
-        addCandidate(data['registrationNumber']?.toString());
-        addCandidate(data['vehicleNumber']?.toString());
-        addCandidate(data['number']?.toString());
+    for (final candidate in <String>{raw, raw.toLowerCase(), raw.toUpperCase()}) {
+      final id = await _resolveCanonicalBusIdSafe(candidate);
+      if (id != null && id.isNotEmpty) {
+        return id;
       }
     }
-
-    for (final key in candidates) {
-      try {
-        final snap = await busLocations.child(key).get();
-        if (snap.exists) {
-          return key;
-        }
-      } catch (_) {
-        // Ignore probe failures and continue.
-      }
-    }
-
-    // Fallback: scan existing RTDB keys and match loosely (spaces/dashes/case differences).
-    try {
-      final rootSnap = await busLocations.get();
-      final value = rootSnap.value;
-      if (value is Map) {
-        final looseCandidates = candidates
-            .map(_normalizeLooseBusKey)
-            .where((v) => v.isNotEmpty)
-            .toSet();
-
-        for (final entry in value.entries) {
-          final key = entry.key.toString();
-          final looseKey = _normalizeLooseBusKey(key);
-          if (looseCandidates.contains(looseKey)) {
-            // Always return lowercase for consistency
-            return key.toLowerCase();
-          }
-
-          final payload = entry.value;
-          if (payload is Map) {
-            final payloadBusId = payload['busId']?.toString();
-            final loosePayloadBusId = _normalizeLooseBusKey(payloadBusId);
-            if (looseCandidates.contains(loosePayloadBusId)) {
-              return key.toLowerCase();
-            }
-          }
-        }
-      }
-    } catch (_) {
-      // Ignore fallback scan failures and continue with canonical/raw fallback.
-    }
-
-    return (canonical ?? raw).toLowerCase();
+    return null;
   }
 
   /// Stream student's route with local cache + Firebase sync
@@ -1185,6 +1129,9 @@ class FirebaseService {
           speedKmh: scan['speedKmh'] as double?,
           tripType: scan['tripType']?.toString() ?? 'morning',
           isPermittedGuest: (scan['isPermittedGuest'] as int?) == 1,
+          scannedAtClient: scan['scannedAt'] is int
+              ? DateTime.fromMillisecondsSinceEpoch(scan['scannedAt'] as int)
+              : null,
         );
         syncedIds.add(scan['id'] as int);
       } catch (e) {
@@ -1209,6 +1156,9 @@ class FirebaseService {
     double? speedKmh,
     String tripType = 'morning',
     bool isPermittedGuest = false,
+    bool markedManually = false,
+    /// When the scan really happened, for scans saved offline and synced later.
+    DateTime? scannedAtClient,
   }) async {
     final trimmedPayload = qrPayload.trim();
     String? assignmentId;
@@ -1263,6 +1213,8 @@ class FirebaseService {
       'speedKmh': speedKmh,
       'tripType': tripType,
       'isPermittedGuest': isPermittedGuest,
+      if (markedManually) 'markedManually': true,
+      if (scannedAtClient != null) 'clientScannedAt': Timestamp.fromDate(scannedAtClient),
       'scannedAt': FieldValue.serverTimestamp(),
       'expiresAt': Timestamp.fromDate(DateTime.now().add(const Duration(hours: 24))), // 24-hour TTL
     });
@@ -1939,12 +1891,6 @@ class FirebaseService {
     return normalized.isEmpty || normalized == 'null' || normalized == 'undefined';
   }
 
-  String _normalizeLooseBusKey(String? value) {
-    if (value == null) {
-      return '';
-    }
-    return value.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
-  }
 
 
   Future<List<Map<String, dynamic>>> getTodayEmergencyPickups({DateTime? targetDate}) async {

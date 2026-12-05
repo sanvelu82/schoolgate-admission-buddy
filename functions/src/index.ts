@@ -9,6 +9,12 @@ import { onCall } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions";
 
+// Fee bill edit/delete with emailed OTP (see feeBills.ts).
+export { requestFeeBillOtp, confirmFeeBillChange } from "./feeBills.js";
+export { notifyParentOnFeePayment } from "./feeNotifications.js";
+import { isSamePositionAsMainCopy, mainCopyKeyFor } from "./busLocationDedupe.js";
+import { recordDailyAttendance } from "./dailyAttendance.js";
+
 initializeApp();
 
 const firestore = getFirestore();
@@ -111,7 +117,8 @@ export const getAdmissionMetaPublic = onCall(
     const completionYear = String(payload.completionYear ?? "").trim();
     const classApplyingFor = String(payload.classApplyingFor ?? "").trim();
 
-    const studentsSnap = await getCachedCollection(STUDENTS_COLLECTION);
+    // (A full read of the students collection used to happen here; its result
+    // was never used, so it was removed to save reads.)
     const admissionNumber = await peekNextAdmissionNumberServer();
 
     let registrationNumber = "";
@@ -164,7 +171,7 @@ export const registerStudentPublic = onCall(
     const payload = (request.data ?? {}) as Record<string, unknown>;
     const student = (payload.student ?? {}) as Record<string, unknown>;
 
-    const studentsSnap = await getCachedCollection(STUDENTS_COLLECTION);
+    // (An unused full read of the students collection was removed here.)
     // Always issue a fresh admission number to prevent duplicate assignments/race conditions.
     const admissionNumber = String(await issueNextAdmissionNumberServer());
 
@@ -412,15 +419,37 @@ export const onBusLocationUpdated = onValueWritten(
       return;
     }
 
-    const resolvedBusId = await resolveBusId(busKey, afterVal as Record<string, unknown>);
-    if (!resolvedBusId) {
+    // A copy of the position saved under one of the bus's other numbers: if the
+    // copy under the bus ID holds the same position, that copy's own run handles
+    // it, so stop here (saves the reads below and avoids processing it twice).
+    const mainCopyKey = mainCopyKeyFor(busKey, afterVal as Record<string, unknown>);
+    if (mainCopyKey) {
+      try {
+        // Sibling under the same parent, read from the same database instance as this event.
+        const mainCopy = await event.data.after.ref.parent!.child(mainCopyKey).get();
+        if (isSamePositionAsMainCopy(afterVal as Record<string, unknown>, mainCopy.val())) {
+          return;
+        }
+      } catch (error) {
+        logger.warn("Could not read main bus location copy; processing this copy", {
+          busKey,
+          mainCopyKey,
+          error: String(error),
+        });
+      }
+    }
+
+    const resolvedBus = await resolveBusId(busKey, afterVal as Record<string, unknown>);
+    if (!resolvedBus) {
       logger.warn("No bus mapping found for bus location update", { busKey });
       return;
     }
+    const resolvedBusId = resolvedBus.id;
 
     try {
       await processStopArrivals({
         busId: resolvedBusId,
+        busDoc: resolvedBus.doc,
         busPosition: { lat: latitude, lng: longitude },
         sourceKey: busKey,
         payloadTimestamp: String((afterVal as Record<string, unknown>).timestamp ?? ""),
@@ -434,6 +463,46 @@ export const onBusLocationUpdated = onValueWritten(
   },
 );
 
+/**
+ * Returns the documents in `collectionName` whose `fcmTokens` array or `fcmToken`
+ * field holds one of `tokens`. Only those documents can be changed by the purge
+ * below, so this asks Firestore for exactly them (a few reads) instead of
+ * downloading the whole collection. If the targeted queries fail for any reason,
+ * it falls back to reading the whole collection, as before.
+ */
+async function findDocsHoldingTokens(
+  collectionName: string,
+  tokens: string[],
+): Promise<FirebaseFirestore.QueryDocumentSnapshot[]> {
+  const collectionRef = firestore.collection(collectionName);
+  const unique = Array.from(new Set(tokens));
+  const canQuery = unique.length > 0 && unique.every((t) => typeof t === "string" && t.length > 0);
+  if (canQuery) {
+    try {
+      const MAX_VALUES_PER_QUERY = 30; // Firestore limit for "in" / "array-contains-any"
+      const queries: Array<Promise<FirebaseFirestore.QuerySnapshot>> = [];
+      for (let i = 0; i < unique.length; i += MAX_VALUES_PER_QUERY) {
+        const chunk = unique.slice(i, i + MAX_VALUES_PER_QUERY);
+        queries.push(collectionRef.where("fcmTokens", "array-contains-any", chunk).get());
+        queries.push(collectionRef.where("fcmToken", "in", chunk).get());
+      }
+      const snaps = await Promise.all(queries);
+      const byPath = new Map<string, FirebaseFirestore.QueryDocumentSnapshot>();
+      for (const snap of snaps) {
+        for (const doc of snap.docs) byPath.set(doc.ref.path, doc);
+      }
+      return Array.from(byPath.values());
+    } catch (error) {
+      logger.warn("Targeted stale-token lookup failed; scanning whole collection", {
+        collectionName,
+        error: String(error),
+      });
+    }
+  }
+  const snap = await collectionRef.get();
+  return snap.docs;
+}
+
 async function purgeStaleTokensFromFirestore(staleTokens: string[]): Promise<void> {
   if (!staleTokens || staleTokens.length === 0) return;
   const BATCH_SIZE = 500;
@@ -444,8 +513,8 @@ async function purgeStaleTokensFromFirestore(staleTokens: string[]): Promise<voi
   try {
     const collectionsToSearch = [PARENTS_COLLECTION, "staff"];
     for (const collectionName of collectionsToSearch) {
-      const snap = await firestore.collection(collectionName).get();
-      for (const doc of snap.docs) {
+      const docs = await findDocsHoldingTokens(collectionName, staleTokens);
+      for (const doc of docs) {
         const data = doc.data() as Record<string, unknown>;
         const fcmTokens = Array.isArray(data.fcmTokens) ? data.fcmTokens : [];
         let modified = false;
@@ -495,16 +564,18 @@ async function purgeStaleTokensFromFirestore(staleTokens: string[]): Promise<voi
 
 async function processStopArrivals({
   busId,
+  busDoc,
   busPosition,
   sourceKey,
   payloadTimestamp,
 }: {
   busId: string;
+  busDoc?: FirebaseFirestore.DocumentSnapshot;
   busPosition: LatLng;
   sourceKey: string;
   payloadTimestamp: string;
 }): Promise<void> {
-  const busAliases = await getBusAliases(busId);
+  const busAliases = await getBusAliases(busId, busDoc);
   logger.info("Processing bus location", {
     busId,
     busLat: busPosition.lat,
@@ -1483,7 +1554,11 @@ function getBusFallbackTokens(
   return Array.from(tokenSet);
 }
 
-async function getBusAliases(busId: string): Promise<Set<string>> {
+/**
+ * `knownBusDoc` is the buses/{busId} document resolveBusId() just read for this
+ * same event. Passing it avoids reading that document a second time.
+ */
+async function getBusAliases(busId: string, knownBusDoc?: FirebaseFirestore.DocumentSnapshot): Promise<Set<string>> {
   const aliases = new Set<string>();
   const addAlias = (value: unknown): void => {
     for (const exp of expandBusAliases(value)) {
@@ -1494,7 +1569,9 @@ async function getBusAliases(busId: string): Promise<Set<string>> {
   addAlias(busId);
 
   try {
-    const busDoc = await firestore.collection(BUS_COLLECTION).doc(busId).get();
+    const busDoc = knownBusDoc && knownBusDoc.id === busId
+      ? knownBusDoc
+      : await firestore.collection(BUS_COLLECTION).doc(busId).get();
     if (busDoc.exists) {
       const data = busDoc.data() as Record<string, unknown>;
       addAlias(busDoc.id);
@@ -1988,21 +2065,25 @@ async function upsertParentForStudentRegistration(params: {
   }, { merge: true });
 }
 
-async function resolveBusId(busKey: string, payload: Record<string, unknown>): Promise<string | null> {
+/** Returns the matched buses/{id} document along with its id, so callers can reuse it. */
+async function resolveBusId(
+  busKey: string,
+  payload: Record<string, unknown>,
+): Promise<{ id: string; doc: FirebaseFirestore.DocumentSnapshot } | null> {
   const rawBusKey = busKey.trim();
   const normalizedBusKey = normalize(rawBusKey);
 
   if (rawBusKey) {
     const directRaw = await firestore.collection(BUS_COLLECTION).doc(rawBusKey).get();
     if (directRaw.exists) {
-      return directRaw.id;
+      return { id: directRaw.id, doc: directRaw };
     }
   }
 
   if (normalizedBusKey && normalizedBusKey !== rawBusKey) {
     const direct = await firestore.collection(BUS_COLLECTION).doc(normalizedBusKey).get();
     if (direct.exists) {
-      return direct.id;
+      return { id: direct.id, doc: direct };
     }
   }
 
@@ -2021,7 +2102,7 @@ async function resolveBusId(busKey: string, payload: Record<string, unknown>): P
     for (const field of fields) {
       const snap = await firestore.collection(BUS_COLLECTION).where(field, "==", candidate).limit(1).get();
       if (!snap.empty) {
-        return snap.docs[0].id;
+        return { id: snap.docs[0].id, doc: snap.docs[0] };
       }
     }
   }
@@ -2367,6 +2448,9 @@ export const notifyParentOnScan = onDocumentCreated(
         logger.warn("notifyParentOnScan: student not found", { studentId });
         return;
       }
+
+      // Daily attendance summary (one doc per day; the raw scan expires in 24h).
+      await recordDailyAttendance(studentDoc, data);
 
       const parentId = studentDoc.get("parentId") || studentDoc.get("parentID");
       if (!parentId) return;

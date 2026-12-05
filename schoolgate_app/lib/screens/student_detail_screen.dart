@@ -231,8 +231,8 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
         return ListView(
           padding: const EdgeInsets.all(20),
           children: [
-            const Text('Performance Trend (All Exams)', 
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            Text('Performance Trend (All Exams)',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: p.textPrimary, letterSpacing: -0.3)),
             const SizedBox(height: 20),
             
             // GRAPH CONTAINER
@@ -241,13 +241,10 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
               padding: const EdgeInsets.only(top: 24, bottom: 12), // Remove horizontal padding for edge-to-edge scroll
               decoration: BoxDecoration(
                 color: p.surface, // Deep dark background like the stock app
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [
-                  BoxShadow(color: p.shadow, blurRadius: 15, offset: const Offset(0, 8))
-                ],
+                borderRadius: BorderRadius.circular(22),
               ),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(22),
                 child: InteractiveViewer(
                   panEnabled: true,
                   scaleEnabled: true,
@@ -316,7 +313,7 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                         return FlSpot(e.key.toDouble(), percentage.toDouble());
                       }).toList(),
                       isCurved: false, // Angular, jagged line like a stock chart
-                      color: p.info, // purple trend line
+                      color: p.accent,
                       barWidth: 2.5,
                       isStrokeCapRound: true,
                       dotData: const FlDotData(
@@ -326,8 +323,8 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                         show: true,
                         gradient: LinearGradient(
                           colors: [
-                            p.info.withOpacity(0.22),
-                            p.info.withOpacity(0.0),
+                            p.accent.withOpacity(0.22),
+                            p.accent.withOpacity(0.0),
                           ],
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
@@ -377,14 +374,14 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
         ),
             
             const SizedBox(height: 30),
-            const Text('Recent Marks', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            Text('Recent Marks', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: p.textPrimary, letterSpacing: -0.3)),
             const SizedBox(height: 10),
             
             ...marks.map((mark) {
               final percentage = (mark['score'] / mark['maxScore']) * 100;
               return Card(
                 margin: const EdgeInsets.only(bottom: 12),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
                 elevation: 0,
                 child: ListTile(
                   contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
@@ -471,12 +468,10 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
             }
             
             return Container(
-              margin: const EdgeInsets.only(bottom: 24),
+              margin: const EdgeInsets.only(bottom: 14),
               decoration: BoxDecoration(
                 color: p.surface,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [BoxShadow(color: p.shadow, blurRadius: 12, offset: const Offset(0, 4))],
-                border: Border.all(color: p.border),
+                borderRadius: BorderRadius.circular(22),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -486,8 +481,7 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                     decoration: BoxDecoration(
                       color: p.accentSoft,
-                      borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-                      border: Border(bottom: BorderSide(color: p.border)),
+                      borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
                     ),
                     child: Row(
                       children: [
@@ -553,6 +547,10 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
         // The academic fee is simply the final discounted total minus the fixed bus fee.
         double totalAcademicFee = totalFinalFee - totalBusFee;
         if (totalAcademicFee < 0) totalAcademicFee = 0;
+        // Old balance (unpaid fee from earlier years, entered on the website) is
+        // collected as academic fee, same as the website's Collect Fee screen.
+        final double oldBalance = _toDouble(studentData['oldBalance']);
+        if (oldBalance > 0) totalAcademicFee += oldBalance;
 
         return StreamBuilder<QuerySnapshot>(
           stream: _feeBillsStream,

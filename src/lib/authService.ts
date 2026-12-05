@@ -141,7 +141,7 @@ export const authService = {
       return null;
     }
 
-    await updateDeviceActivity(email, deviceId);
+    await updateDeviceActivity(email, deviceId, session.id);
 
     const name = session.userName || localStorage.getItem(USER_NAME_KEY) || "School User";
     const role = session.userRole || localStorage.getItem(USER_ROLE_KEY) || "Staff";

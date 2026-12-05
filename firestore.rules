@@ -3,8 +3,36 @@ service cloud.firestore {
   match /databases/{database}/documents {
     // Temporary broad access to unblock web features that rely on direct client reads/writes.
     // Once all flows are migrated to callable APIs, tighten these rules collection-by-collection.
-    match /{document=**} {
-      allow read, write: if true;
+    // Fee-bill collections are excluded here and handled below.
+    match /{collectionName}/{document=**} {
+      allow read, write: if !(collectionName in
+        ['feeBills', 'feeBillNumbers', 'feeBillOtps', 'feeBillOtpRate', 'feeBillAudit', 'feeBillNotices',
+         'dailyAttendance']);
     }
+
+    // Daily student attendance summary: written only by the notifyParentOnScan
+    // Cloud Function (Admin SDK) from the drivers' bus scans.
+    match /dailyAttendance/{day} {
+      allow read: if true;
+    }
+
+    // Bills: the website may read and add bills, but changing or deleting a
+    // saved bill only happens through the OTP-protected Cloud Function
+    // (confirmFeeBillChange), which uses the Admin SDK and bypasses these rules.
+    match /feeBills/{billId} {
+      allow read, create: if true;
+    }
+
+    // Bill-number reservations, created together with each new bill.
+    match /feeBillNumbers/{key} {
+      allow read, create: if true;
+    }
+
+    // Audit log of edits/deletes: readable, written only by Cloud Functions.
+    match /feeBillAudit/{entryId} {
+      allow read: if true;
+    }
+
+    // feeBillOtps, feeBillOtpRate and feeBillNotices (fee push log): server only (no client access).
   }
 }

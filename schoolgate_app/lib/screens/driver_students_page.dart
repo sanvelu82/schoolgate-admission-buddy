@@ -3,14 +3,17 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:geolocator/geolocator.dart';
+import '../services/auth_service.dart';
 import '../services/firebase_service.dart';
 import '../services/connectivity_service.dart';
 import '../services/local_storage_service.dart';
 import 'driver_qr_attendance_page.dart';
 import '../theme/app_theme.dart';
 import '../widgets/zest.dart';
+import '../utils/attendance_status.dart';
 
 class DriverStudentsPage extends StatefulWidget {
   final String? busId;
@@ -18,12 +21,17 @@ class DriverStudentsPage extends StatefulWidget {
   final bool isAdmin;
   final VoidCallback? onExport;
 
+  /// Admin screens only: long-press a student in the Absent list to mark them
+  /// present. Off by default, so the driver's page never has it.
+  final bool canMarkPresent;
+
   const DriverStudentsPage({
     Key? key,
     required this.busId,
     this.lastPosition,
     this.isAdmin = false,
     this.onExport,
+    this.canMarkPresent = false,
   }) : super(key: key);
 
   @override
@@ -45,6 +53,7 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
   Map<String, List<Map<String, dynamic>>> _studentsByStop = {};
   Set<String> _emergencyPickups = {};
   String _activeFilter = 'Total';
+  bool _isMarking = false; // one manual mark at a time
 
   // Track connectivity for offline sync
   StreamSubscription<bool>? _connectivitySub;
@@ -205,6 +214,79 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
     }
   }
 
+  /// Asks for confirmation, then saves a Present record for the selected trip.
+  Future<void> _confirmMarkPresent(Map<String, dynamic> student) async {
+    final studentId = student['docId']?.toString() ?? '';
+    final busId = widget.busId ?? '';
+    if (!widget.canMarkPresent || _isMarking || studentId.isEmpty || busId.isEmpty) return;
+
+    final blocker = manualMarkBlocker(
+      status: _getStudentStatus(student),
+      selectedDate: _selectedDate,
+      now: DateTime.now(),
+    );
+    if (blocker != null) {
+      _showMessage(blocker, p.warning);
+      return;
+    }
+
+    // Fixed now, so switching tabs cannot change which trip is saved.
+    final trip = _tripType;
+    final tripName = trip == 'morning' ? 'Morning Trip' : 'Evening Trip';
+    final name = student['studentFullName']?.toString() ?? 'this student';
+    HapticFeedback.mediumImpact();
+
+    _isMarking = true;
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Mark as present?'),
+          content: Text('$name\n$tripName, today\n\nThe parent will get the usual attendance message.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Mark present')),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+
+      final firebase = context.read<FirebaseService>();
+      final adminId = context.read<AuthService>().currentUser?.id ?? '';
+      if (!await ConnectivityService().checkNow()) {
+        _showMessage('No internet connection. Nothing was saved.', p.danger);
+        return;
+      }
+
+      // The driver may have scanned the student since this list was loaded. A
+      // second record would send the parent a second message.
+      final latest = await firebase.getTodayAttendanceForBus(busId, trip);
+      final alreadyMarked = latest.any((scan) => scan['studentId']?.toString() == studentId);
+      if (!alreadyMarked) {
+        await firebase.recordDriverAttendanceScan(
+          driverId: adminId,
+          busId: busId,
+          qrPayload: studentId,
+          tripType: trip,
+          markedManually: true,
+        );
+      }
+      if (!mounted) return;
+      setState(() => (trip == 'morning' ? _morningScans : _eveningScans).add(studentId));
+      _showMessage(alreadyMarked ? '$name was already marked present' : '$name marked present', p.success);
+    } catch (e) {
+      debugPrint('Manual attendance failed: $e');
+      if (mounted) _showMessage('Could not mark present. Check the list before trying again.', p.danger);
+    } finally {
+      _isMarking = false;
+    }
+  }
+
+  void _showMessage(String message, Color color) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message), backgroundColor: color));
+  }
+
   Future<void> _cacheStudentPhotos(List<Map<String, dynamic>> students) async {
     if (!mounted) return;
     try {
@@ -236,37 +318,21 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
     }
   }
 
-  String _getStudentStatus(Map<String, dynamic> student) {
-    final sid = student['docId']?.toString();
-    final altId = student['id']?.toString();
-    if (sid == null) return 'Absent';
-
-    final currentScans = _tripType == 'morning' ? _morningScans : _eveningScans;
-    final otherScans = _tripType == 'morning' ? _morningOtherBusScans : _eveningOtherBusScans;
-    
-    final isScannedNow = currentScans.contains(sid) || (altId != null && currentScans.contains(altId));
-    final isScannedOther = otherScans.contains(sid) || (altId != null && otherScans.contains(altId));
-    
-    final wasMorning = _morningScans.contains(sid) || (altId != null && _morningScans.contains(altId));
-    final wasMorningOther = _morningOtherBusScans.contains(sid) || (altId != null && _morningOtherBusScans.contains(altId));
-
-    final isPickedUp = _emergencyPickups.contains(sid) || (altId != null && _emergencyPickups.contains(altId));
-    if (isPickedUp) {
-      return 'Emergency Pickup';
-    }
-
-    if (isScannedNow || isScannedOther) {
-      if (_tripType == 'evening' && !(wasMorning || wasMorningOther)) {
-        return 'Absent on Morning';
-      }
-      return 'Present';
-    } else {
-      if (_tripType == 'evening' && (wasMorning || wasMorningOther)) {
-        return 'Missing';
-      }
-      return 'Absent';
-    }
+  /// Whether the student appears in either set, by document ID or alternate ID.
+  bool _inAny(Map<String, dynamic> student, List<Set<String>> sets) {
+    final ids = [student['docId']?.toString(), student['id']?.toString()].whereType<String>();
+    return ids.any((id) => sets.any((set) => set.contains(id)));
   }
+
+  bool _scannedMorning(Map<String, dynamic> s) => _inAny(s, [_morningScans, _morningOtherBusScans]);
+  bool _scannedEvening(Map<String, dynamic> s) => _inAny(s, [_eveningScans, _eveningOtherBusScans]);
+
+  String _getStudentStatus(Map<String, dynamic> student) => attendanceStatus(
+        tripType: _tripType,
+        scannedMorning: _scannedMorning(student),
+        scannedEvening: _scannedEvening(student),
+        emergencyPickup: _inAny(student, [_emergencyPickups]),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -281,7 +347,6 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
     int present = 0;
     int absent = 0;
     int missing = 0;
-    int unscheduledEvening = 0;
     int emergency = 0;
 
     for (final s in _busStudents) {
@@ -289,7 +354,6 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
       if (status == 'Present') present++;
       else if (status == 'Absent') absent++;
       else if (status == 'Missing') missing++;
-      else if (status == 'Absent on Morning') unscheduledEvening++;
       else if (status == 'Emergency Pickup') emergency++;
     }
 
@@ -297,14 +361,7 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
     for (final stop in _studentsByStop.keys) {
       final students = _studentsByStop[stop]!.where((s) {
         if (_activeFilter == 'Total') return true;
-        final status = _getStudentStatus(s);
-        if (_activeFilter == 'Absent on Morning') {
-          return status == 'Absent on Morning';
-        }
-        if (_activeFilter == 'Emergency Pickup') {
-          return status == 'Emergency Pickup';
-        }
-        return status == _activeFilter;
+        return _getStudentStatus(s) == _activeFilter;
       }).toList();
       if (students.isNotEmpty) {
         filteredStudentsByStop[stop] = students;
@@ -398,27 +455,41 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
               ZestSegmented<String>(
                 options: const [('morning', 'Morning Trip'), ('evening', 'Evening Trip')],
                 value: _tripType,
-                onChanged: (v) => setState(() => _tripType = v),
+                onChanged: (v) => setState(() {
+                  _tripType = v;
+                  _activeFilter = 'Total';
+                }),
               ),
               const SizedBox(height: 12),
-              // Stats
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
-                child: Row(
-                children: [
-                  _buildStatColumn('Total', _busStudents.length.toString(), p.info),
-                  _buildStatColumn('Present', present.toString(), p.success),
-                  _buildStatColumn('Absent', absent.toString(), p.textTertiary),
-                  if (_tripType == 'evening')
-                    _buildStatColumn('Missing', missing.toString(), p.danger),
-                  if (_tripType == 'evening' && emergency > 0)
-                    _buildStatColumn('Emergency\nPickup', emergency.toString(), p.warning),
-                  if (_tripType == 'evening' && unscheduledEvening > 0)
-                    _buildStatColumn('Absent on\nMorning', unscheduledEvening.toString(), p.accent),
-                ],
+              // Stats. Boxes wrap onto a second row so none is hidden off-screen.
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final evening = _tripType == 'evening';
+                  final columns = evening ? 4 : 3;
+                  final width = (constraints.maxWidth - 8 * (columns - 1)) / columns;
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      _buildStatColumn('Total', _busStudents.length.toString(), p.info, width),
+                      _buildStatColumn('Present', present.toString(), p.success, width),
+                      if (evening) _buildStatColumn('Missing', missing.toString(), p.danger, width),
+                      _buildStatColumn('Absent', absent.toString(), p.textTertiary, width),
+                      if (evening && emergency > 0)
+                        _buildStatColumn('Emergency\nPickup', emergency.toString(), p.warning, width),
+                    ],
+                  );
+                },
               ),
-              ),
+              if (_tripType == 'evening' && _morningScans.isEmpty && _morningOtherBusScans.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text(
+                    'No morning scans for this bus on this day, so Missing cannot be worked out.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: p.textSecondary),
+                  ),
+                ),
             ],
           ),
         ),
@@ -451,10 +522,24 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
           ),
         ),
 
+        if (widget.canMarkPresent && _activeFilter == AttendanceStatus.absent && filteredStudentsByStop.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 6, 18, 0),
+            child: Text(
+              'Press and hold a student to mark them present',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12, color: p.textSecondary),
+            ),
+          ),
+
         // List
         Expanded(
           child: _busStudents.isEmpty
               ? const ZestEmptyState(icon: Icons.people_alt_rounded, title: 'No students yet', message: 'No students assigned to this bus.')
+              : (_activeFilter != 'Total' && filteredStudentsByStop.isEmpty)
+              ? SingleChildScrollView(
+                  child: ZestEmptyState(icon: Icons.checklist_rounded, title: 'No students in $_activeFilter'),
+                )
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
                   itemCount: filteredStudentsByStop.keys.length + 1,
@@ -526,7 +611,7 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
     );
   }
 
-  Widget _buildStatColumn(String label, String value, Color color) {
+  Widget _buildStatColumn(String label, String value, Color color, double width) {
     final cleanLabel = label.replaceAll('\n', ' ');
     final isActive = _activeFilter == cleanLabel;
     return GestureDetector(
@@ -537,26 +622,30 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
       },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
-        margin: const EdgeInsets.only(right: 8),
-        constraints: const BoxConstraints(minWidth: 76),
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        width: width,
+        padding: const EdgeInsets.fromLTRB(10, 12, 10, 12),
         decoration: BoxDecoration(
           color: isActive ? p.accent : p.surface,
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(20),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
-              mainAxisSize: MainAxisSize.min,
               children: [
-                Container(width: 8, height: 8, decoration: BoxDecoration(color: isActive ? p.onAccent : color, shape: BoxShape.circle)),
-                const SizedBox(width: 6),
-                Text(cleanLabel, style: TextStyle(fontSize: 12, color: isActive ? p.onAccent : p.textSecondary, fontWeight: FontWeight.w500, letterSpacing: 0)),
+                Container(width: 7, height: 7, decoration: BoxDecoration(color: isActive ? p.onAccent : color, shape: BoxShape.circle)),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(cleanLabel, maxLines: 1, style: TextStyle(fontSize: 12, color: isActive ? p.onAccent : p.textSecondary, fontWeight: FontWeight.w500, letterSpacing: 0)),
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 6),
-            Text(value, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600, color: isActive ? p.onAccent : p.textPrimary, letterSpacing: -0.6, height: 1)),
+            Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: isActive ? p.onAccent : p.textPrimary, letterSpacing: -0.6, height: 1)),
           ],
         ),
       ),
@@ -621,6 +710,10 @@ class _DriverStudentsPageState extends State<DriverStudentsPage> {
       ),
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        // Only in the Absent list on the admin screens.
+        onLongPress: widget.canMarkPresent && _activeFilter == AttendanceStatus.absent
+            ? () => _confirmMarkPresent(student)
+            : null,
         leading: FutureBuilder<List<int>?>(
           future: sid != null ? LocalStorageService().getStudentPhoto(sid) : Future.value(null),
           builder: (context, snapshot) {

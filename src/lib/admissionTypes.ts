@@ -78,6 +78,10 @@ export interface StudentFormData {
   rteStatus: string;
   rteAmount: number;
   finalFee: number;
+  // Set on the Fees page (Edit Student Fee): unpaid fee from earlier years,
+  // collected as part of the academic fee.
+  oldBalance?: number;
+  oldBalanceNote?: string;
 
   // Step 10 - Certificates
   birthCertificateNumber: string;

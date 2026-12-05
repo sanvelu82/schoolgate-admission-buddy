@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import {
-  ChevronDown, ChevronsUpDown, Key, LogOut, PanelLeftClose, PanelLeftOpen, Settings, Plus, Sparkles,
+  ChevronDown, ChevronsUpDown, Key, LogOut, PanelLeftClose, PanelLeftOpen, Settings,
 } from "lucide-react";
 import { toast } from "sonner";
 import { authService } from "@/lib/authService";
@@ -14,7 +14,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
-import { ThemeToggle } from "@/components/ThemeToggle";
 import ChangePasswordDialog from "@/components/ChangePasswordDialog";
 import { dashboardItem, isGroupActive, isItemActive, navGroups, type NavItem } from "@/components/navigation";
 
@@ -249,7 +248,6 @@ export function SidebarContents({
             <Settings className="h-[18px] w-[18px] text-sidebar-foreground/70" />
             {!collapsed && "Settings"}
           </NavLink>
-          {collapsed && <ThemeToggle compact />}
           {onToggleCollapse && (
             <button
               type="button"
@@ -262,28 +260,6 @@ export function SidebarContents({
             </button>
           )}
         </div>
-
-        {!collapsed && <ThemeToggle />}
-
-        {!collapsed && (
-          <div className="promo-card relative overflow-hidden rounded-2xl p-4 text-white shadow-[0_10px_30px_hsl(250_80%_60%/0.3)]">
-            <div className="flex items-center gap-2">
-              <img src="/school-logo.png" alt="" className="h-7 w-7 rounded-lg bg-white/90 object-contain p-0.5" />
-              <p className="text-base font-extrabold tracking-tight">SVV HI-TECH</p>
-            </div>
-            <p className="mt-2 text-xs leading-relaxed text-white/85">
-              Sri Vinayaga Vidyalaya — admissions, fees, staff and transport in one place.
-            </p>
-            <NavLink
-              to="/admission"
-              onClick={onNavigate}
-              className="mt-3 inline-flex items-center gap-1 rounded-full bg-[#fff] px-3 py-1.5 text-xs font-semibold text-[hsl(247_60%_40%)] shadow-sm transition-transform hover:-translate-y-0.5"
-            >
-              <Plus className="h-3.5 w-3.5" /> New Admission
-            </NavLink>
-            <Sparkles className="absolute -right-2 -top-2 h-16 w-16 text-white/10" />
-          </div>
-        )}
       </div>
 
       <ChangePasswordDialog open={changePasswordOpen} onOpenChange={setChangePasswordOpen} />

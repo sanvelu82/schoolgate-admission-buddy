@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/zest.dart';
 
 class AnnouncementsTab extends StatefulWidget {
   final List<String> classes;
@@ -50,9 +51,9 @@ class _AnnouncementsTabState extends State<AnnouncementsTab> {
         children: [
           Row(
             children: [
-              Icon(Icons.campaign, color: p.warning, size: 32),
+              ZestRingIcon(icon: Icons.campaign_rounded, color: p.accent, size: 48),
               const SizedBox(width: 12),
-              const Text('Post Announcement', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
+              Text('Post Announcement', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: p.textPrimary, letterSpacing: -0.4)),
             ],
           ),
           const SizedBox(height: 24),

@@ -1,28 +1,51 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { BookOpen, Save, IndianRupee, Bus, Printer, CalendarRange, Search, Download, CheckCircle2 } from "lucide-react";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
+import { BookOpen, Save, IndianRupee, Bus, Printer, CalendarRange, Search, Download, CheckCircle2, Loader2, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   subscribeFeeStructures, saveFeeStructure, updateFeeStructure, subscribeAllFeeBills, checkBillNumberExists,
   getFeeBillsByRegNo, saveFeeBill, searchStudentsForFeeCollection, getFeeStructureByGrade,
-  type FeeStructure, type StopFee, type FeeBill,
+  describeFeeError, DuplicateBillNumberError, getSuggestedBillNumber,
+  type FeeStructure, type StopFee, type FeeBill, type FeeBillChangeAction,
 } from "@/lib/feeService";
+import {
+  newPaymentAttemptKey, studentFeeSplit, sumPaid, toAmount, billNumberKey, billNumberMatches, usedBillNumberKeys,
+} from "@/lib/feeBillLogic";
+import FeeBillChangeDialog from "@/components/fees/FeeBillChangeDialog";
+import PendingFeeReportCard from "@/components/fees/PendingFeeReportCard";
+import StudentFeeEditor from "@/components/fees/StudentFeeEditor";
+import { matchStudents } from "@/lib/studentSearch";
 import { fetchStops, type BusStop } from "@/lib/transportService";
 import { fetchStudents } from "@/lib/firestoreService";
 import { CLASS_OPTIONS, type StudentFormData } from "@/lib/admissionTypes";
 
+// Sections of this page, opened from the sidebar with /fees?tab=<value>.
+const FEE_TAB_INFO = {
+  collect: { title: "Collect Fee", description: "Find a student, take a payment and print the receipt." },
+  history: { title: "History & Export", description: "All bills by date or bill number, with CSV export." },
+  pending: { title: "Pending Fees", description: "Class and section wise fee, paid and balance report." },
+  "edit-fee": { title: "Edit Student Fee", description: "Change a student's fee or enter an old balance." },
+  config: { title: "Configuration", description: "Academic and bus stop fees for each class." },
+} as const;
+type FeeTab = keyof typeof FEE_TAB_INFO;
+
 const FeeStructurePage = () => {
+  const [searchParams] = useSearchParams();
+  const tabParam = searchParams.get("tab");
+  const activeTab: FeeTab = tabParam && tabParam in FEE_TAB_INFO ? (tabParam as FeeTab) : "collect";
   const [stops, setStops] = useState<BusStop[]>([]);
   const [structures, setStructures] = useState<FeeStructure[]>([]);
   const [bills, setBills] = useState<FeeBill[]>([]);
   const [allStudents, setAllStudents] = useState<(StudentFormData & { id: string })[]>([]);
   const [isFetchingData, setIsFetchingData] = useState(true);
+  const [studentsLoaded, setStudentsLoaded] = useState(false);
 
   // Tab 3: Config State
   const [selectedGrade, setSelectedGrade] = useState("");
@@ -35,6 +58,7 @@ const FeeStructurePage = () => {
   const [billFilterMode, setBillFilterMode] = useState<"all" | "today" | "yesterday" | "range">("today");
   const [billFromDate, setBillFromDate] = useState("");
   const [billToDate, setBillToDate] = useState("");
+  const [billNumberSearch, setBillNumberSearch] = useState("");
 
   // Tab 1: Collection State
   const [searchRegNo, setSearchRegNo] = useState("");
@@ -44,8 +68,6 @@ const FeeStructurePage = () => {
   
   const [academicTotalDue, setAcademicTotalDue] = useState(0);
   const [busTotalDue, setBusTotalDue] = useState(0);
-  const [academicPreviouslyPaid, setAcademicPreviouslyPaid] = useState(0);
-  const [busPreviouslyPaid, setBusPreviouslyPaid] = useState(0);
   
   const [currentAcademicPaid, setCurrentAcademicPaid] = useState<number | "">("");
   const [currentBusPaid, setCurrentBusPaid] = useState<number | "">("");
@@ -54,11 +76,23 @@ const FeeStructurePage = () => {
   const [customBillNumber, setCustomBillNumber] = useState("");
   const [customBillDate, setCustomBillDate] = useState(new Date().toISOString().split("T")[0]);
   const [submittingPayment, setSubmittingPayment] = useState(false);
+  // Guards against double clicks (state updates are async, a ref is not).
+  const submittingRef = useRef(false);
+  // One key per Pay attempt; a retry of the same attempt can't create a second bill.
+  const paymentAttemptKeyRef = useRef<string | null>(null);
+
+  // Edit / delete with OTP
+  const [changeBill, setChangeBill] = useState<FeeBill | null>(null);
+  const [changeAction, setChangeAction] = useState<FeeBillChangeAction | null>(null);
+  const openBillChange = (bill: FeeBill, action: FeeBillChangeAction) => {
+    setChangeBill(bill);
+    setChangeAction(action);
+  };
 
   // Load stops and students once on mount
   useEffect(() => {
     fetchStops().then(setStops).catch(() => {});
-    fetchStudents().then(setAllStudents).catch(() => {});
+    fetchStudents().then(setAllStudents).catch(() => {}).finally(() => setStudentsLoaded(true));
   }, []);
 
   // Subscribe to saved fee structures
@@ -84,6 +118,54 @@ const FeeStructurePage = () => {
       unsubBills();
     };
   }, []);
+
+  // Paid-so-far comes from the live bill list, so it updates by itself after
+  // a payment, an edit or a delete (same rule as the mobile app's Fees tab).
+  const { academic: academicPreviouslyPaid, bus: busPreviouslyPaid } = useMemo(() => {
+    if (!foundStudent) return { academic: 0, bus: 0 };
+    const keys = [foundStudent.registrationNumber, foundStudent.admissionNumber].filter(Boolean);
+    return sumPaid(bills.filter((b) => keys.includes(b.regNo)));
+  }, [bills, foundStudent]);
+
+  // Any change to the payment form starts a new attempt.
+  useEffect(() => {
+    paymentAttemptKeyRef.current = null;
+  }, [foundStudent, currentAcademicPaid, currentBusPaid, customBillNumber, customBillDate, paymentMode, paymentNotes]);
+
+  // ─── Automatic bill number ───────────────────────────────────────────────
+  // Every bill number already used (worked out from the bill list this page
+  // already loads, so it costs no extra reads).
+  const usedNumberKeys = useMemo(() => usedBillNumberKeys(bills), [bills]);
+  // The next automatic number, pre-filled in the form. Staff may overwrite it
+  // (e.g. with an old paper bill's number). If they leave it, the number is
+  // fixed when the bill is saved, so two people paying at once can't clash.
+  const [suggestedBillNumber, setSuggestedBillNumber] = useState("");
+  const [suggestionRefresh, setSuggestionRefresh] = useState(0);
+  const suggestionRef = useRef("");
+  const suggestionSeq = useRef(0);
+
+  useEffect(() => {
+    if (!foundStudent || isFetchingData) return;
+    // Don't touch the form while a payment is saving, or after a Pay attempt
+    // that may still have gone through (pressing Pay again must reuse it).
+    if (submittingRef.current || paymentAttemptKeyRef.current) return;
+    const seq = ++suggestionSeq.current;
+    getSuggestedBillNumber(usedNumberKeys)
+      .then((n) => {
+        if (seq !== suggestionSeq.current || submittingRef.current || paymentAttemptKeyRef.current) return;
+        const next = String(n);
+        const previous = suggestionRef.current;
+        suggestionRef.current = next;
+        setSuggestedBillNumber(next);
+        // Replace the number only if staff haven't typed their own.
+        setCustomBillNumber((current) => (current.trim() === "" || current === previous ? next : current));
+      })
+      .catch((err) => console.error("[getSuggestedBillNumber] failed", err));
+  }, [foundStudent, isFetchingData, usedNumberKeys, suggestionRefresh]);
+
+  const typedBillKey = billNumberKey(customBillNumber);
+  const isAutoBillNumber = !!suggestedBillNumber && typedBillKey === billNumberKey(suggestedBillNumber);
+  const typedBillNumberTaken = !isAutoBillNumber && !!typedBillKey && usedNumberKeys.has(typedBillKey);
 
   // =========================================================================
   // LOGIC: CONFIGURATION (TAB 3)
@@ -148,32 +230,51 @@ const FeeStructurePage = () => {
     setMatchingStudents([]);
     setFoundStudent(student);
     try {
-      const baseBusFee = Number(student.vanFee || 0);
-      const totalFinalFee = Number(student.finalFee || student.totalFee || 0);
-      const baseAcademicFee = Math.max(0, totalFinalFee - baseBusFee);
+      const { academicFee: baseAcademicFee, busFee: baseBusFee } = studentFeeSplit(student);
 
       const feeStruct = await getFeeStructureByGrade(student.classApplyingFor);
       if (!feeStruct) {
         toast.warning(`Note: No global fee structure defined for class ${student.classApplyingFor}.`);
       }
-      
-      const regNoToUse = student.registrationNumber || student.admissionNumber;
-      const previousBills = await getFeeBillsByRegNo(regNoToUse);
-      
-      let pastAcPaid = 0;
-      let pastBusPaid = 0;
-      previousBills.forEach(b => {
-        pastAcPaid += Number(b.academicPaid || 0);
-        pastBusPaid += Number(b.busPaid || 0);
-      });
-      
+
       setAcademicTotalDue(baseAcademicFee);
       setBusTotalDue(baseBusFee);
-      setAcademicPreviouslyPaid(pastAcPaid);
-      setBusPreviouslyPaid(pastBusPaid);
     } catch (err) {
       toast.error("Error loading student details");
     }
+  };
+
+  // After Edit Student Fee saves, show the new fee everywhere on this page.
+  const handleStudentFeeSaved = (studentId: string, update: Record<string, unknown>) => {
+    setAllStudents((prev) => prev.map((s) => (s.id === studentId ? { ...s, ...update } : s)));
+    if (foundStudent?.id === studentId) {
+      const updated = { ...foundStudent, ...update };
+      setFoundStudent(updated);
+      const { academicFee, busFee } = studentFeeSplit(updated);
+      setAcademicTotalDue(academicFee);
+      setBusTotalDue(busFee);
+    }
+  };
+
+  // Clear the payment form before showing a different student.
+  const resetPaymentForm = () => {
+    setCurrentAcademicPaid("");
+    setCurrentBusPaid("");
+    setPaymentNotes("");
+    setCustomBillNumber("");
+    setCustomBillDate(new Date().toISOString().split("T")[0]);
+  };
+
+  // List matching students while typing (from the already-loaded student list, no reads).
+  const handleSearchInput = (value: string) => {
+    setSearchRegNo(value);
+    setMatchingStudents(studentsLoaded ? matchStudents(allStudents, value) : []);
+  };
+
+  const pickStudent = async (student: StudentFormData & { id: string }) => {
+    if (foundStudent?.id !== student.id) resetPaymentForm();
+    setSearchRegNo("");
+    await selectStudentForFee(student);
   };
 
   const handleSearchStudent = async () => {
@@ -196,6 +297,7 @@ const FeeStructurePage = () => {
       }
       
       if (students.length === 1) {
+        setSearchRegNo("");
         await selectStudentForFee(students[0]);
       } else {
         setMatchingStudents(students);
@@ -209,82 +311,105 @@ const FeeStructurePage = () => {
 
   const handleProcessPayment = async () => {
     if (!foundStudent) return;
+    // Ignore repeat clicks while a save is in progress.
+    if (submittingRef.current) return;
+
     const acPaid = Number(currentAcademicPaid) || 0;
     const bsPaid = Number(currentBusPaid) || 0;
-    
+
     if (acPaid <= 0 && bsPaid <= 0) {
       toast.error("Please enter an amount to pay.");
       return;
     }
 
-    if (!customBillNumber.trim()) {
+    const billNumberInput = customBillNumber.trim();
+    if (!billNumberInput) {
       toast.error("Bill Number is required.");
       return;
     }
-
-    if (customBillNumber) {
-      const exists = await checkBillNumberExists(customBillNumber);
-      if (exists) {
-        toast.error("This bill number has already been entered.");
-        return;
-      }
+    if (typedBillNumberTaken) {
+      toast.error("This bill number has already been entered.");
+      return;
     }
+    // Left as the pre-filled number → the next free automatic number is
+    // assigned while saving. Typed by staff → saved exactly as typed.
+    const useAutoNumber = isAutoBillNumber;
+
+    submittingRef.current = true;
     setSubmittingPayment(true);
+    if (!paymentAttemptKeyRef.current) paymentAttemptKeyRef.current = newPaymentAttemptKey();
+    const attemptKey = paymentAttemptKeyRef.current;
+
     try {
       const regNo = foundStudent.registrationNumber || foundStudent.admissionNumber || "UNKNOWN";
-      
-      const academicBalanceBeforeThis = Math.max(0, academicTotalDue - academicPreviouslyPaid);
-      const busBalanceBeforeThis = Math.max(0, busTotalDue - busPreviouslyPaid);
-      
-      const totalDueBeforeThis = academicBalanceBeforeThis + busBalanceBeforeThis;
-      const totalPaidThisTime = acPaid + bsPaid;
-      const balanceAfterThis = Math.max(0, totalDueBeforeThis - totalPaidThisTime);
-      
-      const billData: Omit<FeeBill, "id" | "createdAt" | "updatedAt"> = {
-        billDate: customBillDate || new Date().toISOString().split("T")[0],
-        billNumber: customBillNumber || undefined,
-        regNo,
-        studentName: foundStudent.studentFullName,
-        className: foundStudent.classApplyingFor,
-        section: foundStudent.section || "",
-        academicDue: academicBalanceBeforeThis,
-        busDue: busBalanceBeforeThis,
-        academicPaid: acPaid,
-        busPaid: bsPaid,
-        totalPaid: totalPaidThisTime,
-        totalDue: totalDueBeforeThis,
-        balanceAmount: balanceAfterThis,
-        paymentMode,
-        notes: paymentNotes
-      };
-      
-      await saveFeeBill(billData);
-      toast.success("Payment processed successfully!");
-      
-      // Reset form and re-search to update dues
+
+      // Use the latest bills from the server for the dues on this receipt.
+      const previousBills = await getFeeBillsByRegNo(regNo);
+      if (previousBills.some((b) => b.id === attemptKey)) {
+        // This exact attempt already went through (e.g. a retry after a timeout).
+        toast.success("Payment was already saved.");
+      } else {
+        if (!useAutoNumber && (await checkBillNumberExists(billNumberInput))) {
+          toast.error("This bill number has already been entered.");
+          return;
+        }
+
+        const paidBefore = sumPaid(previousBills.filter((b) => b.id !== attemptKey));
+        const academicBalanceBeforeThis = Math.max(0, academicTotalDue - paidBefore.academic);
+        const busBalanceBeforeThis = Math.max(0, busTotalDue - paidBefore.bus);
+
+        const totalDueBeforeThis = academicBalanceBeforeThis + busBalanceBeforeThis;
+        const totalPaidThisTime = acPaid + bsPaid;
+        const balanceAfterThis = Math.max(0, totalDueBeforeThis - totalPaidThisTime);
+
+        const billData: Omit<FeeBill, "id" | "createdAt" | "updatedAt"> = {
+          billDate: customBillDate || new Date().toISOString().split("T")[0],
+          billNumber: billNumberInput,
+          regNo,
+          studentName: foundStudent.studentFullName,
+          className: foundStudent.classApplyingFor,
+          section: foundStudent.section || "",
+          academicDue: academicBalanceBeforeThis,
+          busDue: busBalanceBeforeThis,
+          academicPaid: acPaid,
+          busPaid: bsPaid,
+          totalPaid: totalPaidThisTime,
+          totalDue: totalDueBeforeThis,
+          balanceAmount: balanceAfterThis,
+          paymentMode,
+          notes: paymentNotes
+        };
+
+        const result = await saveFeeBill(billData, attemptKey, { autoNumber: useAutoNumber, usedBillNumberKeys: usedNumberKeys });
+        if (result.alreadySaved) {
+          toast.success("Payment was already saved.");
+        } else if (billNumberKey(result.billNumber) !== billNumberKey(billNumberInput)) {
+          toast.success(`Payment processed successfully! Saved as bill no. ${result.billNumber} (${billNumberInput} was just used by another bill).`);
+        } else {
+          toast.success(`Payment processed successfully! Bill no. ${result.billNumber}.`);
+        }
+      }
+
+      // Reset form (this also starts a fresh payment attempt)
       setCurrentAcademicPaid("");
       setCurrentBusPaid("");
       setPaymentNotes("");
-      
-      const previousBills = await getFeeBillsByRegNo(regNo);
-      let pastAcPaid = 0;
-      let pastBusPaid = 0;
-      previousBills.forEach(b => {
-        pastAcPaid += Number(b.academicPaid || 0);
-        pastBusPaid += Number(b.busPaid || 0);
-      });
-      setAcademicPreviouslyPaid(pastAcPaid);
-      setBusPreviouslyPaid(pastBusPaid);
-      
-      // Ask user to print receipt
-      const latestBill = previousBills[0]; // because it's sorted desc
-      if (latestBill) {
-          handlePrintReceipt(latestBill);
-      }
-      
+      setCustomBillNumber("");
+      paymentAttemptKeyRef.current = null;
+      setSuggestionRefresh((n) => n + 1); // pre-fill the next automatic number
+
+      // Print the receipt for the bill that was just saved
+      const savedBills = await getFeeBillsByRegNo(regNo);
+      const savedBill = savedBills.find((b) => b.id === attemptKey);
+      if (savedBill) handlePrintReceipt(savedBill);
     } catch (err) {
-      toast.error("Failed to process payment");
+      if (err instanceof DuplicateBillNumberError) {
+        toast.error("This bill number has already been entered.");
+      } else {
+        toast.error(describeFeeError(err, "Failed to process payment. Please check your connection and press Pay again; it will not be saved twice."));
+      }
     } finally {
+      submittingRef.current = false;
       setSubmittingPayment(false);
     }
   };
@@ -334,6 +459,10 @@ const FeeStructurePage = () => {
   };
 
   const filteredBills = useMemo(() => {
+    // Searching by bill number looks through every bill, whatever the date filter.
+    if (billNumberSearch.trim()) {
+      return bills.filter((bill) => billNumberMatches(bill.billNumber, billNumberSearch));
+    }
     const todayKey = getBillDateKey(new Date());
     const yesterday = new Date();
     yesterday.setDate(yesterday.getDate() - 1);
@@ -358,7 +487,7 @@ const FeeStructurePage = () => {
 
       return true;
     });
-  }, [bills, billFilterMode, billFromDate, billToDate]);
+  }, [bills, billFilterMode, billFromDate, billToDate, billNumberSearch]);
 
   const billTotals = useMemo(() => {
     return filteredBills.reduce(
@@ -506,18 +635,13 @@ const FeeStructurePage = () => {
   return (
     <div className="p-6 space-y-6 max-w-6xl mx-auto">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Fee Management</h1>
-        <p className="text-sm text-muted-foreground mt-0.5">
-          Collect student fees, manage fee structures, and export collection reports.
-        </p>
+        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Fee Management</p>
+        <h1 className="text-2xl font-bold tracking-tight">{FEE_TAB_INFO[activeTab].title}</h1>
+        <p className="text-sm text-muted-foreground mt-0.5">{FEE_TAB_INFO[activeTab].description}</p>
       </div>
 
-      <Tabs defaultValue="collect" className="space-y-6">
-        <TabsList className="grid w-full grid-cols-3 max-w-[500px]">
-          <TabsTrigger value="collect">Collect Fee</TabsTrigger>
-          <TabsTrigger value="history">History & Export</TabsTrigger>
-          <TabsTrigger value="config">Configuration</TabsTrigger>
-        </TabsList>
+      {/* Sections are chosen from the sidebar (Fee Management → …), which links to /fees?tab=<value>. */}
+      <Tabs value={activeTab} className="space-y-6">
 
         {/* ========================================================= */}
         {/* TAB 1: COLLECT FEE */}
@@ -530,17 +654,25 @@ const FeeStructurePage = () => {
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="flex flex-col sm:flex-row gap-3 max-w-lg">
+              <div className="max-w-lg space-y-1.5">
                 <Input 
-                  placeholder="Search by Name, Reg No or Admission No..." 
+                  placeholder={studentsLoaded ? "Type a Name, Reg No or Admission No..." : "Loading students..."}
                   value={searchRegNo}
-                  onChange={(e) => setSearchRegNo(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter") handleSearchStudent() }}
-                  className="flex-1"
+                  onChange={(e) => handleSearchInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter") return;
+                    // One match in the list: open it. Otherwise search the database (exact reg/admission no).
+                    if (matchingStudents.length === 1) pickStudent(matchingStudents[0]);
+                    else handleSearchStudent();
+                  }}
+                  aria-label="Search student"
+                  autoComplete="off"
                 />
-                <Button onClick={handleSearchStudent} disabled={searchingStudent || !searchRegNo.trim()}>
-                  {searchingStudent ? "Searching..." : "Find"}
-                </Button>
+                {searchingStudent ? (
+                  <p className="text-xs text-muted-foreground">Searching...</p>
+                ) : studentsLoaded && searchRegNo.trim() && matchingStudents.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">No student found. Press Enter to search by the exact Reg No or Admission No.</p>
+                ) : null}
               </div>
             </CardContent>
           </Card>
@@ -549,8 +681,10 @@ const FeeStructurePage = () => {
           {matchingStudents.length > 0 && (
             <Card className="border-0 shadow-sm border-t-4 border-t-orange-500 mb-4">
               <CardHeader className="pb-3">
-                <CardTitle className="text-base font-semibold">Multiple Students Found</CardTitle>
-                <CardDescription>Please select the correct student from the list below:</CardDescription>
+                <CardTitle className="text-base font-semibold">
+                  {matchingStudents.length === 1 ? "1 student found" : `${matchingStudents.length} students found`}
+                </CardTitle>
+                <CardDescription>Select the student from the list below:</CardDescription>
               </CardHeader>
               <CardContent>
                 <div className="flex flex-col gap-2 max-h-60 overflow-y-auto pr-2">
@@ -559,10 +693,10 @@ const FeeStructurePage = () => {
                       key={s.id} 
                       variant="outline" 
                       className="justify-start h-auto py-3 px-4 flex flex-col items-start gap-1"
-                      onClick={() => selectStudentForFee(s)}
+                      onClick={() => pickStudent(s)}
                     >
                       <div className="font-semibold text-slate-800">{s.studentFullName}</div>
-                      <div className="text-xs text-slate-500 flex gap-2">
+                      <div className="text-xs text-slate-500 flex flex-wrap gap-x-2 gap-y-0.5">
                         <span>Reg: {s.registrationNumber || "N/A"}</span>
                         <span>•</span>
                         <span>Class: {s.classApplyingFor} {s.section || ""}</span>
@@ -583,6 +717,8 @@ const FeeStructurePage = () => {
                   <CardDescription>
                     {foundStudent.studentFullName} ({foundStudent.registrationNumber || foundStudent.admissionNumber})
                     <br/>
+                    Father: {foundStudent.fatherName || "—"}
+                    <br/>
                     Class: {foundStudent.classApplyingFor} {foundStudent.section ? ` - ${foundStudent.section}` : ""}
                   </CardDescription>
                 </CardHeader>
@@ -592,6 +728,12 @@ const FeeStructurePage = () => {
                       <span className="text-slate-600 font-medium">Total Academic Fee:</span>
                       <span className="font-semibold text-slate-900">₹{academicTotalDue.toLocaleString('en-IN')}</span>
                     </div>
+                    {toAmount(foundStudent.oldBalance) > 0 && (
+                      <p className="text-xs text-slate-500 -mt-2">
+                        Includes old balance ₹{toAmount(foundStudent.oldBalance).toLocaleString('en-IN')}
+                        {foundStudent.oldBalanceNote ? ` (${foundStudent.oldBalanceNote})` : ""}
+                      </p>
+                    )}
                     <div className="flex justify-between items-center text-sm">
                       <span className="text-slate-600 font-medium text-emerald-600">Paid Previously:</span>
                       <span className="font-semibold text-emerald-700">- ₹{academicPreviouslyPaid.toLocaleString('en-IN')}</span>
@@ -617,6 +759,11 @@ const FeeStructurePage = () => {
                     </div>
                   </div>
                   
+                  <div className="p-4 bg-emerald-50 rounded-lg flex justify-between items-center">
+                    <span className="font-bold text-emerald-800">Total Paid:</span>
+                    <span className="text-xl font-bold text-emerald-700">₹{(academicPreviouslyPaid + busPreviouslyPaid).toLocaleString('en-IN')}</span>
+                  </div>
+
                   <div className="p-4 bg-red-50 rounded-lg flex justify-between items-center">
                     <span className="font-bold text-red-800">Total Outstanding:</span>
                     <span className="text-xl font-bold text-red-700">₹{(academicCurrentBalance + busCurrentBalance).toLocaleString('en-IN')}</span>
@@ -661,12 +808,30 @@ const FeeStructurePage = () => {
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label>Bill Number *</Label>
-                      <Input 
-                        placeholder="Enter Bill Number"
+                      <Label htmlFor="fee-bill-number">Bill Number *</Label>
+                      <Input
+                        id="fee-bill-number"
+                        placeholder={suggestedBillNumber ? `Next: ${suggestedBillNumber}` : "Enter Bill Number"}
                         value={customBillNumber}
                         onChange={(e) => setCustomBillNumber(e.target.value)}
+                        aria-invalid={typedBillNumberTaken || undefined}
+                        aria-describedby="fee-bill-number-hint"
+                        className={typedBillNumberTaken ? "border-destructive focus-visible:ring-destructive" : undefined}
                       />
+                      <p id="fee-bill-number-hint" className={`text-xs ${typedBillNumberTaken ? "text-destructive" : "text-muted-foreground"}`}>
+                        {typedBillNumberTaken
+                          ? "Already used by another bill. Enter a different number."
+                          : isAutoBillNumber
+                            ? "Automatic number. You can change it, e.g. to enter an old bill."
+                            : customBillNumber.trim() && suggestedBillNumber
+                              ? (
+                                <>
+                                  Typed number; automatic numbers still continue from {suggestedBillNumber}.{" "}
+                                  <button type="button" className="underline" onClick={() => setCustomBillNumber(suggestedBillNumber)}>Use {suggestedBillNumber}</button>
+                                </>
+                              )
+                              : null}
+                      </p>
                     </div>
                     <div className="space-y-2">
                       <Label>Mode</Label>
@@ -692,9 +857,9 @@ const FeeStructurePage = () => {
                   </div>
 
                   <div className="pt-4">
-                    <Button className="w-full h-12 bg-emerald-600 hover:bg-emerald-700" onClick={handleProcessPayment} disabled={submittingPayment}>
-                      <CheckCircle2 className="h-4 w-4 mr-2" />
-                      {submittingPayment ? "Processing..." : `Pay ₹${((Number(currentAcademicPaid)||0) + (Number(currentBusPaid)||0)).toLocaleString('en-IN')}`}
+                    <Button className="w-full h-12 bg-emerald-600 hover:bg-emerald-700" onClick={handleProcessPayment} disabled={submittingPayment || typedBillNumberTaken} aria-busy={submittingPayment}>
+                      {submittingPayment ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <CheckCircle2 className="h-4 w-4 mr-2" />}
+                      {submittingPayment ? "Saving payment..." : `Pay ₹${((Number(currentAcademicPaid)||0) + (Number(currentBusPaid)||0)).toLocaleString('en-IN')}`}
                     </Button>
                   </div>
                 </CardContent>
@@ -720,7 +885,7 @@ const FeeStructurePage = () => {
                           <th className="text-left px-4 py-3 font-medium">Mode</th>
                           <th className="text-right px-4 py-3 font-medium">Paid (₹)</th>
                           <th className="text-right px-4 py-3 font-medium">Bal (₹)</th>
-                          <th className="text-center px-4 py-3 font-medium w-16">Receipt</th>
+                          <th className="text-center px-4 py-3 font-medium w-32">Actions</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -762,9 +927,17 @@ const FeeStructurePage = () => {
                                 <td className="px-4 py-3 text-right font-medium text-emerald-700">₹{paidThisTime.toLocaleString("en-IN")}</td>
                                 <td className="px-4 py-3 text-right font-medium text-amber-700">₹{displayBalance.toLocaleString("en-IN")}</td>
                                 <td className="px-4 py-3 text-center">
-                                  <button type="button" onClick={() => handlePrintReceipt(bill)} className="inline-flex h-8 w-8 items-center justify-center rounded-md text-blue-600 transition-colors hover:bg-blue-100 hover:text-blue-800" title="Print Receipt">
-                                    <Printer className="h-4 w-4" />
-                                  </button>
+                                  <div className="inline-flex items-center gap-1">
+                                    <button type="button" onClick={() => handlePrintReceipt(bill)} className="inline-flex h-8 w-8 items-center justify-center rounded-md text-blue-600 transition-colors hover:bg-blue-100 hover:text-blue-800" title="Print Receipt">
+                                      <Printer className="h-4 w-4" />
+                                    </button>
+                                    <button type="button" onClick={() => openBillChange(bill, "edit")} className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900" title="Edit Bill (OTP)">
+                                      <Pencil className="h-4 w-4" />
+                                    </button>
+                                    <button type="button" onClick={() => openBillChange(bill, "delete")} className="inline-flex h-8 w-8 items-center justify-center rounded-md text-red-600 transition-colors hover:bg-red-50 hover:text-red-800" title="Delete Bill (OTP)">
+                                      <Trash2 className="h-4 w-4" />
+                                    </button>
+                                  </div>
                                 </td>
                               </tr>
                             );
@@ -779,6 +952,20 @@ const FeeStructurePage = () => {
           )}
         </TabsContent>
 
+
+        {/* ========================================================= */}
+        {/* TAB: EDIT STUDENT FEE (fee parts + old balance) */}
+        {/* ========================================================= */}
+        <TabsContent value="edit-fee" className="space-y-4 outline-none">
+          <StudentFeeEditor students={allStudents} bills={bills} loading={!studentsLoaded} onSaved={handleStudentFeeSaved} />
+        </TabsContent>
+
+        {/* ========================================================= */}
+        {/* TAB: PENDING FEES REPORT */}
+        {/* ========================================================= */}
+        <TabsContent value="pending" className="space-y-4 outline-none">
+          <PendingFeeReportCard students={allStudents} bills={bills} loading={isFetchingData || !studentsLoaded} />
+        </TabsContent>
 
         {/* ========================================================= */}
         {/* TAB 2: HISTORY & EXPORT */}
@@ -797,6 +984,25 @@ const FeeStructurePage = () => {
                     <Download className="h-3.5 w-3.5 mr-1.5" /> Export to CSV
                   </Button>
                 </div>
+              </div>
+
+              <div className="space-y-1">
+                <Label htmlFor="bill-number-search" className="text-xs flex items-center gap-1.5"><Search className="h-3.5 w-3.5" /> Search by bill number</Label>
+                <div className="flex gap-2 max-w-md">
+                  <Input
+                    id="bill-number-search"
+                    placeholder="e.g. 10015 or BL-10015"
+                    value={billNumberSearch}
+                    onChange={(e) => setBillNumberSearch(e.target.value)}
+                    className="h-9"
+                  />
+                  {billNumberSearch && (
+                    <Button variant="outline" size="sm" className="h-9" onClick={() => setBillNumberSearch("")}>Clear</Button>
+                  )}
+                </div>
+                {billNumberSearch.trim() && (
+                  <p className="text-xs text-muted-foreground">Showing bills from all dates whose number contains "{billNumberSearch.trim()}".</p>
+                )}
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-[1.1fr_auto] gap-3 items-end">
@@ -852,7 +1058,7 @@ const FeeStructurePage = () => {
                         <th className="text-left px-4 py-2.5 font-medium">Mode</th>
                         <th className="text-right px-4 py-2.5 font-medium">Paid (₹)</th>
                         <th className="text-right px-4 py-2.5 font-medium">Bal (₹)</th>
-                        <th className="text-center px-4 py-2.5 font-medium w-16">Receipt</th>
+                        <th className="text-center px-4 py-2.5 font-medium w-32">Actions</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -863,7 +1069,7 @@ const FeeStructurePage = () => {
                           </td>
                         </tr>
                       ) : filteredBills.length === 0 ? (
-                        <tr><td colSpan={9} className="px-4 py-10 text-center text-muted-foreground">No bills found for the selected interval.</td></tr>
+                        <tr><td colSpan={9} className="px-4 py-10 text-center text-muted-foreground">{billNumberSearch.trim() ? `No bill found with number "${billNumberSearch.trim()}".` : "No bills found for the selected interval."}</td></tr>
                       ) : (
                         (() => {
                           return filteredBills.map((bill) => {
@@ -916,9 +1122,17 @@ const FeeStructurePage = () => {
                                 <td className="px-4 py-2.5 text-right font-medium text-emerald-700">₹{paidThisTime.toLocaleString("en-IN")}</td>
                                 <td className="px-4 py-2.5 text-right font-medium text-amber-700">₹{displayBalance.toLocaleString("en-IN")}</td>
                                 <td className="px-4 py-2.5 text-center">
-                                  <button type="button" onClick={() => handlePrintReceipt(bill)} className="inline-flex h-8 w-8 items-center justify-center rounded-md text-blue-600 transition-colors hover:bg-blue-100 hover:text-blue-800" title="Print Receipt">
-                                    <Printer className="h-4 w-4" />
-                                  </button>
+                                  <div className="inline-flex items-center gap-1">
+                                    <button type="button" onClick={() => handlePrintReceipt(bill)} className="inline-flex h-8 w-8 items-center justify-center rounded-md text-blue-600 transition-colors hover:bg-blue-100 hover:text-blue-800" title="Print Receipt">
+                                      <Printer className="h-4 w-4" />
+                                    </button>
+                                    <button type="button" onClick={() => openBillChange(bill, "edit")} className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900" title="Edit Bill (OTP)">
+                                      <Pencil className="h-4 w-4" />
+                                    </button>
+                                    <button type="button" onClick={() => openBillChange(bill, "delete")} className="inline-flex h-8 w-8 items-center justify-center rounded-md text-red-600 transition-colors hover:bg-red-50 hover:text-red-800" title="Delete Bill (OTP)">
+                                      <Trash2 className="h-4 w-4" />
+                                    </button>
+                                  </div>
                                 </td>
                               </tr>
                             );
@@ -1029,6 +1243,12 @@ const FeeStructurePage = () => {
           </div>
         </TabsContent>
       </Tabs>
+
+      <FeeBillChangeDialog
+        bill={changeBill}
+        action={changeAction}
+        onClose={() => { setChangeBill(null); setChangeAction(null); }}
+      />
     </div>
   );
 };

@@ -203,7 +203,23 @@ export async function getAllDevices(): Promise<DeviceSession[]> {
   return devices;
 }
 
-export async function updateDeviceActivity(email: string, deviceId: string): Promise<void> {
+export async function updateDeviceActivity(email: string, deviceId: string, knownDocId?: string): Promise<void> {
+  // A caller that has just looked this session up passes its document id, so the
+  // same lookup isn't repeated (saves one read per session check).
+  if (knownDocId) {
+    try {
+      await updateDoc(doc(db, DEVICES_COLLECTION, knownDocId), {
+        lastActivityTime: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      // Removed in the meantime: same as the lookup below finding no session.
+      if ((error as { code?: string } | null)?.code === "not-found") return;
+      throw error;
+    }
+    return;
+  }
+
   const device = await getDeviceSession(email, deviceId);
   if (!device?.id) return;
 

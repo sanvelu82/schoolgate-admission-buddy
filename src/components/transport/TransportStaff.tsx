@@ -1,10 +1,10 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { PrintStaffIdCardModal } from "@/components/id-cards/PrintStaffIdCardModal";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Plus, Pencil, Trash2, Bus, ShieldAlert, Car, Printer } from "lucide-react";
+import { Pencil, Trash2, Bus, ShieldAlert, Car, Printer } from "lucide-react";
+import { Th, StatusPill, Chip, Avatar, EmptyMessage } from "@/components/transport/TransportUI";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 import {
@@ -53,10 +53,6 @@ export const TransportStaff = () => {
   const drivers = staff.filter((s) => s.role === "driver");
   const transportAdmins = staff.filter((s) => s.role === "transport_admin");
 
-  const openAdd = () => {
-    navigate("/staff/new?role=driver");
-  };
-
   const openEdit = (member: StaffMember) => {
     navigate(`/staff/edit/${member.id}`);
   };
@@ -72,134 +68,114 @@ export const TransportStaff = () => {
     catch { toast.error("Failed to delete"); }
   };
 
-  const renderSection = (title: string, desc: string, icon: any, color: string, bg: string, members: StaffMember[], role: StaffRole) => (
+  const renderSection = (title: string, desc: string, Icon: typeof Car, members: StaffMember[], role: StaffRole) => (
     <Card key={role} className="border-0 shadow-sm">
-      <CardHeader className="pb-3 flex flex-row items-center justify-between">
-        <div>
-          <CardTitle className="text-base font-semibold flex items-center gap-2">
-            {icon && (() => {
-              const IconComponent = icon;
-              return <IconComponent className={`h-4 w-4 ${color}`} />;
-            })()}
-            {title}
-          </CardTitle>
-          <p className="text-xs text-muted-foreground mt-0.5">{desc}</p>
-        </div>
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base font-semibold flex items-center gap-2">
+          <Icon className="h-4 w-4 text-primary" /> {title}
+          <span className="text-sm font-normal text-muted-foreground">({members.length})</span>
+        </CardTitle>
+        <CardDescription>{desc}</CardDescription>
       </CardHeader>
       <CardContent>
-        {isFetchingData ? (
-          <div className="space-y-3">
-            <Skeleton className="h-10 w-full rounded-md" />
-            <Skeleton className="h-10 w-full rounded-md" />
-          </div>
-        ) : members.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-8 text-center">
-            <div className={`h-12 w-12 rounded-full ${bg} flex items-center justify-center mb-3`}>
-              {icon && (() => {
-                const IconComponent = icon;
-                return <IconComponent className={`h-6 w-6 ${color} opacity-40`} />;
-              })()}
-            </div>
-            <p className="text-sm font-medium text-foreground">No records yet</p>
-          </div>
-        ) : (
+        <div className="overflow-hidden rounded-xl border border-border">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b text-xs text-muted-foreground">
-                  <th className="text-left py-2 px-3 font-medium">ID</th>
-                  <th className="text-left py-2 px-3 font-medium">Name</th>
-                  <th className="text-left py-2 px-3 font-medium">Phone</th>
-                  {role === "driver" && <th className="text-left py-2 px-3 font-medium">Assigned Bus</th>}
-                  <th className="text-left py-2 px-3 font-medium">Status</th>
-                  <th className="text-right py-2 px-3 font-medium">Actions</th>
+              <thead className="border-b border-border bg-muted/50">
+                <tr>
+                  <Th>Name</Th>
+                  <Th>Phone</Th>
+                  {role === "driver" && <Th>Assigned Bus</Th>}
+                  <Th>Status</Th>
+                  <Th className="text-right">Actions</Th>
                 </tr>
               </thead>
-              <tbody>
-                {members.map((member) => (
-                  <tr key={member.id} className="border-b last:border-0 hover:bg-muted/40">
-                    <td className="py-2 px-3 font-medium text-xs font-mono">{member.staffId || "—"}</td>
-                    <td className="py-2 px-3 font-medium">{member.name}</td>
-                    <td className="py-2 px-3">{member.phone || "—"}</td>
+              <tbody className="divide-y divide-border/60">
+                {isFetchingData ? (
+                  [0, 1].map((i) => (
+                    <tr key={i}><td colSpan={5} className="px-4 py-4"><Skeleton className="h-10 w-full rounded-xl" /></td></tr>
+                  ))
+                ) : members.length === 0 ? (
+                  <tr><td colSpan={5}><EmptyMessage icon={Icon} title="No records yet" /></td></tr>
+                ) : members.map((member, idx) => (
+                  <tr key={member.id} className="transition-colors hover:bg-muted/40">
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-3">
+                        <Avatar name={member.name} photo={member.photo} index={idx} />
+                        <div>
+                          <p className="font-semibold leading-tight text-foreground">{member.name}</p>
+                          <p className="mt-0.5 font-mono text-xs leading-tight text-muted-foreground">{member.staffId || "—"}</p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-foreground">{member.phone || "—"}</td>
                     {role === "driver" && (
-                      <td className="py-2 px-3">
-                        {member.assignedBusNumber ? (
-                          <span className="flex items-center gap-1.5">
-                            <Bus className="h-3.5 w-3.5 text-blue-500" />
-                            {member.assignedBusNumber}
-                          </span>
-                        ) : (
-                          <span className="text-muted-foreground italic text-xs">No bus assigned</span>
-                        )}
+                      <td className="px-4 py-3">
+                        {member.assignedBusNumber
+                          ? <Chip tone="blue" icon={Bus}>{member.assignedBusNumber}</Chip>
+                          : <span className="text-xs italic text-muted-foreground">No bus assigned</span>}
                       </td>
                     )}
-                    <td className="py-2 px-3">
-                      <Badge variant={member.isActive ? "default" : "secondary"}>
-                        {member.isActive ? "Active" : "Inactive"}
-                      </Badge>
-                    </td>
-                    <td className="py-2 px-3 text-right">
-                      <Button variant="ghost" size="icon" className="h-7 w-7 text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50" onClick={() => openPrint(member)}>
-                        <Printer className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEdit(member)}>
-                        <Pencil className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost" size="icon"
-                        className="h-7 w-7 text-red-500 hover:text-red-600"
-                        onClick={() => handleDelete(member.id!, member.role)}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
+                    <td className="px-4 py-3"><StatusPill active={member.isActive} /></td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center justify-end gap-2">
+                        <Button
+                          variant="outline" size="icon"
+                          className="h-8 w-8 border-blue-300 text-blue-600 hover:bg-blue-50 dark:border-blue-500/30 dark:hover:bg-blue-500/10"
+                          title="Print ID card" aria-label="Print ID card"
+                          onClick={() => openPrint(member)}
+                        >
+                          <Printer className="h-4 w-4" />
+                        </Button>
+                        <Button variant="outline" size="icon" className="h-8 w-8" title="Edit" aria-label="Edit" onClick={() => openEdit(member)}>
+                          <Pencil className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="outline" size="icon"
+                          className="h-8 w-8 border-red-200 text-red-500 hover:bg-red-50 hover:text-red-600 dark:border-red-500/30 dark:hover:bg-red-500/10"
+                          title="Delete" aria-label="Delete"
+                          onClick={() => handleDelete(member.id!, member.role)}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        )}
+        </div>
       </CardContent>
     </Card>
   );
 
+  const driversWithBus = drivers.filter((d) => d.assignedBusId).length;
+  const statCards = [
+    { label: "Drivers", value: drivers.length, sub: `${driversWithBus} with a bus`, icon: Car, iconBg: "bg-blue-100 dark:bg-blue-500/15", iconColor: "text-blue-600" },
+    { label: "Transport Admins", value: transportAdmins.length, sub: "Manage routes and live tracking", icon: ShieldAlert, iconBg: "bg-orange-100 dark:bg-orange-500/15", iconColor: "text-orange-600" },
+    { label: "Buses", value: buses.length, sub: `${Math.max(0, buses.length - driversWithBus)} without a driver`, icon: Bus, iconBg: "bg-violet-100 dark:bg-violet-500/15", iconColor: "text-violet-600" },
+  ];
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-xl font-bold text-foreground">Transport Department Staff</h2>
-          <p className="text-sm text-muted-foreground mt-0.5">Manage Drivers and Transport Administrators.</p>
-        </div>
-        <Button onClick={openAdd}>
-          <Plus className="h-4 w-4 mr-2" /> Add Staff
-        </Button>
+    <div className="space-y-5">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        {statCards.map((s) => (
+          <Card key={s.label} className="border-0 shadow-sm">
+            <CardContent className="px-5 pb-4 pt-5">
+              <div className={`mb-3 flex h-10 w-10 items-center justify-center rounded-xl ${s.iconBg}`}>
+                <s.icon className={`h-5 w-5 ${s.iconColor}`} />
+              </div>
+              <div className="text-2xl font-bold text-foreground">{isFetchingData ? "—" : s.value}</div>
+              <p className="mt-0.5 text-sm font-medium text-foreground">{s.label}</p>
+              <p className="text-xs text-muted-foreground">{s.sub}</p>
+            </CardContent>
+          </Card>
+        ))}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-        <Card className="border-0 shadow-sm">
-          <CardContent className="pt-5 pb-4 px-5">
-            <div className={`h-10 w-10 rounded-xl bg-orange-100 flex items-center justify-center mb-3`}>
-              <ShieldAlert className={`h-5 w-5 text-orange-600`} />
-            </div>
-            <div className="text-2xl font-bold text-foreground">{transportAdmins.length}</div>
-            <p className="text-sm text-muted-foreground mt-0.5">Transport Admins</p>
-          </CardContent>
-        </Card>
-        <Card className="border-0 shadow-sm">
-          <CardContent className="pt-5 pb-4 px-5">
-            <div className={`h-10 w-10 rounded-xl bg-blue-100 flex items-center justify-center mb-3`}>
-              <Car className={`h-5 w-5 text-blue-600`} />
-            </div>
-            <div className="text-2xl font-bold text-foreground">{drivers.length}</div>
-            <p className="text-sm text-muted-foreground mt-0.5">Drivers</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      <div className="space-y-6">
-        {renderSection("Transport Administrators", "Manage overall transport and view live tracking", ShieldAlert, "text-orange-500", "bg-orange-50", transportAdmins, "transport_admin")}
-        {renderSection("Drivers", "School bus and van drivers", Car, "text-blue-500", "bg-blue-50", drivers, "driver")}
-      </div>
+      {renderSection("Drivers", "School bus and van drivers", Car, drivers, "driver")}
+      {renderSection("Transport Administrators", "Manage overall transport and view live tracking", ShieldAlert, transportAdmins, "transport_admin")}
       <PrintStaffIdCardModal 
         open={printModalOpen} 
         onOpenChange={setPrintModalOpen} 

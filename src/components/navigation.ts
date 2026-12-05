@@ -1,6 +1,7 @@
 import {
-  UserPlus, Users, IndianRupee, Bus, Boxes, PackagePlus, ScanLine, Send, GraduationCap, Car,
+  UserPlus, Users, IndianRupee, Bus, Boxes, PackagePlus, ScanLine, Send, GraduationCap,
   HeartHandshake, LayoutDashboard, ShieldCheck, CheckCircle2, ClipboardCheck,
+  Wallet, History, FileSpreadsheet, UserPen, Settings2, UserCog, MapPin, Route, Navigation,
   type LucideIcon,
 } from "lucide-react";
 
@@ -18,10 +19,23 @@ export const navGroups: NavGroup[] = [
     dot: "bg-violet-500",
     items: [
       { title: "Admission", url: "/admission", icon: UserPlus },
-      { title: "Fee Management", url: "/fees", icon: IndianRupee },
       { title: "Student List", url: "/students", icon: Users },
       { title: "Emergency Pickup", url: "/pickup", icon: ShieldCheck },
       { title: "Daily Attendance", url: "/attendance", icon: ClipboardCheck },
+    ],
+  },
+  {
+    // Each item opens a tab of the Fee Management page (/fees?tab=…).
+    key: "fees",
+    title: "Fee Management",
+    icon: IndianRupee,
+    dot: "bg-emerald-500",
+    items: [
+      { title: "Collect Fee", url: "/fees?tab=collect", icon: Wallet },
+      { title: "History & Export", url: "/fees?tab=history", icon: History },
+      { title: "Pending Fees", url: "/fees?tab=pending", icon: FileSpreadsheet },
+      { title: "Edit Student Fee", url: "/fees?tab=edit-fee", icon: UserPen },
+      { title: "Configuration", url: "/fees?tab=config", icon: Settings2 },
     ],
   },
   {
@@ -44,9 +58,11 @@ export const navGroups: NavGroup[] = [
     dot: "bg-cyan-500",
     items: [
       { title: "Dashboard", url: "/transport?tab=dashboard", icon: LayoutDashboard },
-      { title: "Buses", url: "/transport?tab=buses", icon: Bus },
-      { title: "Stops", url: "/transport?tab=stops", icon: Send },
-      { title: "Routes", url: "/transport?tab=routes", icon: Car },
+      { title: "Manage Staff", url: "/transport?tab=staff", icon: UserCog },
+      { title: "Manage Buses", url: "/transport?tab=buses", icon: Bus },
+      { title: "Manage Stops", url: "/transport?tab=stops", icon: MapPin },
+      { title: "Manage Routes", url: "/transport?tab=routes", icon: Route },
+      { title: "Live Track", url: "/transport?tab=live", icon: Navigation },
     ],
   },
   {
@@ -64,14 +80,17 @@ export const navGroups: NavGroup[] = [
   },
 ];
 
+/** Tab a page shows when its URL has no `?tab=`. */
+const DEFAULT_TAB: Record<string, string> = { "/fees": "collect" };
+
 /** Active check that understands `?tab=` sub-pages (same rules as the old nav). */
 export function isItemActive(url: string, pathname: string, search: string) {
   const [path, query] = url.split("?");
   if (query) {
     const tab = new URLSearchParams(query).get("tab");
     const currentTab = new URLSearchParams(search).get("tab");
-    // Opening /transport or /stock without a tab shows its dashboard tab.
-    return pathname === path && (currentTab ?? "dashboard") === tab;
+    // Opening /transport or /stock without a tab shows its dashboard tab (/fees: Collect Fee).
+    return pathname === path && (currentTab ?? DEFAULT_TAB[path] ?? "dashboard") === tab;
   }
   return pathname === path;
 }

@@ -162,7 +162,7 @@ extension AppPaletteContext on BuildContext {
   bool get isDark => Theme.of(this).brightness == Brightness.dark;
 }
 
-/// Remembers the user's Light / Dark / System choice.
+/// Remembers the user's Light / Dark / System choice. Dark until they choose.
 class ThemeController extends ChangeNotifier {
   static const _key = 'app_theme_mode';
   ThemeMode _mode;
@@ -176,10 +176,10 @@ class ThemeController extends ChangeNotifier {
       final saved = prefs.getString(_key);
       return ThemeController._(ThemeMode.values.firstWhere(
         (m) => m.name == saved,
-        orElse: () => ThemeMode.system,
+        orElse: () => ThemeMode.dark,
       ));
     } catch (_) {
-      return ThemeController._(ThemeMode.system);
+      return ThemeController._(ThemeMode.dark);
     }
   }
 

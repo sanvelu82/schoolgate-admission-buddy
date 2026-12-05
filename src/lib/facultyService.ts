@@ -1,4 +1,4 @@
-import { createSharedSubscription } from "./sharedSubscription";
+import { createSharedSubscription, createSharedQuery } from "./sharedSubscription";
 
 import {
   collection, doc, updateDoc, deleteDoc,
@@ -117,10 +117,11 @@ export async function deleteStaff(id: string): Promise<void> {
   await deleteDoc(doc(db, STAFF, id));
 }
 
+// One listener shared by every page that shows this list (see sharedSubscription.ts).
+const sharedStaffQuery = createSharedQuery(() => query(collection(db, STAFF), orderBy("createdAt", "asc")));
+
 export function subscribeStaff(callback: (members: StaffMember[]) => void, onError?: (error: unknown) => void): Unsubscribe {
-  const q = query(collection(db, STAFF), orderBy("createdAt", "asc"));
-  return onSnapshot(
-    q,
+  return sharedStaffQuery.listen(
     (snap) => {
       callback(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StaffMember, "id">) })));
     },

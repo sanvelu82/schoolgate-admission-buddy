@@ -5,7 +5,6 @@ import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
-import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart' as latlng;
@@ -169,7 +168,7 @@ class _ParentTrackingPageState extends State<ParentTrackingPage> {
     final resolvedBusId = await firebaseService.resolveParentBusId(parentId);
     final realtimeBusId = resolvedBusId == null
       ? null
-      : await firebaseService.resolveLiveBusStreamKey(resolvedBusId);
+      : await firebaseService.resolveTrackedBusId(resolvedBusId);
     if (!mounted) {
       return;
     }
@@ -204,7 +203,7 @@ class _ParentTrackingPageState extends State<ParentTrackingPage> {
     final firebaseService = context.read<FirebaseService>();
     print('DEBUG: _trackSelectedBus input value=$value');
     
-    final normalizedBusId = await firebaseService.resolveLiveBusStreamKey(value);
+    final normalizedBusId = await firebaseService.resolveTrackedBusId(value);
     print('DEBUG: _trackSelectedBus normalized result=$normalizedBusId');
     
     if (!mounted) {
@@ -414,7 +413,7 @@ class _LiveBusMapState extends State<_LiveBusMap> {
     }
     _isResolvingStreamFallback = true;
     try {
-      final fallback = await firebaseService.resolveLiveBusStreamKey(_streamBusId ?? widget.busId);
+      final fallback = await firebaseService.resolveTrackedBusId(_streamBusId ?? widget.busId);
       if (!mounted || fallback == null || fallback.isEmpty) {
         return;
       }
@@ -1823,7 +1822,7 @@ class _LiveBusMapState extends State<_LiveBusMap> {
             ? latlng.LatLng(stopLat, stopLng)
             : null;
 
-        return StreamBuilder<DataSnapshot>(
+        return StreamBuilder<Map<String, dynamic>?>(
           stream: firebaseService.streamBusLocation(_streamBusId ?? widget.busId),
           builder: (context, snapshot) {
             print('DEBUG: Stream state=${snapshot.connectionState}, hasData=${snapshot.hasData}, hasError=${snapshot.hasError}, busId=${_streamBusId ?? widget.busId}');
@@ -1840,7 +1839,7 @@ class _LiveBusMapState extends State<_LiveBusMap> {
               }
             }
 
-            final raw = snapshot.data?.value;
+            final raw = snapshot.data;
             print('DEBUG: Raw snapshot value: $raw, type=${raw.runtimeType}');
 
             Map<String, dynamic> data;

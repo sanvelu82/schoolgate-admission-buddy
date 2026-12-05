@@ -1,4 +1,5 @@
 import '../widgets/polyline_decoder.dart';
+import '../utils/location_freshness.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
@@ -7,7 +8,6 @@ import 'package:marquee/marquee.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' as latlng;
 import 'package:provider/provider.dart';
@@ -23,7 +23,10 @@ class BusTrackingScreen extends StatefulWidget {
   final String? targetBusId;
   final bool compactMapOnly;
   final ValueChanged<String>? onBusNumberResolved;
-  const BusTrackingScreen({Key? key, this.targetStudentId, this.targetBusId, this.compactMapOnly = false, this.onBusNumberResolved}) : super(key: key);
+  const BusTrackingScreen({Key? key, this.targetStudentId, this.targetBusId, this.compactMapOnly = false, this.onBusNumberResolved, this.onLocationStatus}) : super(key: key);
+
+  /// Reports "Live bus location" or "Last updated …" for a host screen.
+  final ValueChanged<String>? onLocationStatus;
 
   @override
   State<BusTrackingScreen> createState() => _BusTrackingScreenState();
@@ -210,7 +213,6 @@ class _BusTrackingScreenState extends State<BusTrackingScreen> {
   Future<(String, String, String, String)?> _fetchBusIdFromFirebase(String parentId) async {
     try {
       final firebaseService = context.read<FirebaseService>();
-      // Run bus resolution + realtime key lookup in parallel
       final resolvedBusId = await firebaseService.resolveParentBusId(parentId, targetStudentId: widget.targetStudentId);
       
       if (widget.targetStudentId != null) {
@@ -266,18 +268,12 @@ class _BusTrackingScreenState extends State<BusTrackingScreen> {
 
       if (resolvedBusId == null || resolvedBusId.isEmpty) return null;
 
-      final results = await Future.wait([
-        firebaseService.resolveLiveBusStreamKey(resolvedBusId),
-        firebaseService.buses.doc(resolvedBusId).get(),
-      ]);
+      final busDoc = await firebaseService.buses.doc(resolvedBusId).get();
+      final busData = busDoc.data() as Map<String, dynamic>?;
 
-      final realtimeBusId = results[0] as String?;
-      final busDoc = results[1] as dynamic;
-      final busData = busDoc?.data() as Map<String, dynamic>?;
-
-      final activeBusId = (realtimeBusId != null && realtimeBusId.isNotEmpty)
-          ? realtimeBusId
-          : resolvedBusId;
+      // The record ID finds routes and drivers. The live-location stream works
+      // out which location key to read from it.
+      final activeBusId = resolvedBusId;
 
       final busNumber = busData?['busNumber']?.toString() ??
           busData?['number']?.toString() ??
@@ -388,7 +384,7 @@ class _BusTrackingScreenState extends State<BusTrackingScreen> {
     final firebaseService = context.read<FirebaseService>();
     print('DEBUG: _trackSelectedBus input value=$value');
     
-    final normalizedBusId = await firebaseService.resolveLiveBusStreamKey(value);
+    final normalizedBusId = await firebaseService.resolveTrackedBusId(value);
     print('DEBUG: _trackSelectedBus normalized result=$normalizedBusId');
     
     if (!mounted) {
@@ -413,7 +409,7 @@ class _BusTrackingScreenState extends State<BusTrackingScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    final Widget screen = Scaffold(
       backgroundColor: Theme.of(context).extension<AppPalette>()?.surface,
       body: _activeBusId == null
         ? Center(
@@ -444,7 +440,14 @@ class _BusTrackingScreenState extends State<BusTrackingScreen> {
             parentId: context.read<AuthService>().currentUser?.id,
             targetStopId: _targetStopId,
             compactMapOnly: widget.compactMapOnly,
+            onLocationStatus: widget.onLocationStatus,
           ),
+    );
+    // The home-card preview leaves the status bar to its parent screen.
+    if (widget.compactMapOnly || _activeBusId == null) return screen;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark.copyWith(statusBarColor: Colors.transparent),
+      child: screen,
     );
   }
 }
@@ -457,6 +460,7 @@ class _LiveBusMap extends StatefulWidget {
   final String? parentId;
   final String? targetStopId;
   final bool compactMapOnly;
+  final ValueChanged<String>? onLocationStatus;
 
   const _LiveBusMap({
     required this.busId,
@@ -466,6 +470,7 @@ class _LiveBusMap extends StatefulWidget {
     required this.parentId,
     this.targetStopId,
     this.compactMapOnly = false,
+    this.onLocationStatus,
   });
 
   @override
@@ -518,9 +523,17 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
   _RouteStopView? _selectedStop;
   double? _lastAlignedRouteProgressKm;
   latlng.LatLng? _lastAlignedRoutePoint;
-  String? _streamBusId;
-  bool _isResolvingStreamFallback = false;
-  Stream<DataSnapshot>? _busLocationStream;
+  Stream<Map<String, dynamic>?>? _busLocationStream;
+  Timer? _freshnessTimer;
+  String? _reportedStatus;
+
+  void _reportLocationStatus(String status) {
+    if (widget.onLocationStatus == null || status == _reportedStatus) return;
+    _reportedStatus = status;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onLocationStatus?.call(status);
+    });
+  }
   
   // Strict deduplication: track location fingerprint to prevent double-move
   String? _lastProcessedLocationFingerprint;
@@ -555,8 +568,11 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
   @override
   void initState() {
     super.initState();
-    _streamBusId = widget.busId;
     _trackingContextFuture = _createTrackingContextFuture();
+    // Re-check the age even when no new location arrives.
+    _freshnessTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (mounted) setState(() {});
+    });
     // Run cache load in parallel — route sync starts after cache is primed
     Future.wait([
       _loadCachedBusLocation(),
@@ -566,7 +582,7 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
   }
 
   void _refreshBusLocationStream(FirebaseService firebaseService) {
-    _busLocationStream = firebaseService.streamBusLocation(_streamBusId ?? widget.busId);
+    _busLocationStream = firebaseService.streamBusLocation(widget.busId);
   }
 
   @override
@@ -597,9 +613,7 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
       _lastIngestedPacketAt = null;
       _lastProcessedLocationFingerprint = null; // Reset strict dedup on bus change
       _packetIngestCount = 0;
-      _streamBusId = widget.busId;
       _busLocationStream = null; // Will be re-created on next build
-      _isResolvingStreamFallback = false;
       _reverseHoldKm = 0;
       _reverseHoldSince = null;
       _progressDirection = 0;
@@ -616,27 +630,6 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
       _loadCachedBusLocation();
       _syncAlertSelectionsWithRouteStops();
       _initRoutePolylineSync();
-    }
-  }
-
-  Future<void> _tryResolveStreamBusKeyFallback(FirebaseService firebaseService) async {
-    if (_isResolvingStreamFallback) {
-      return;
-    }
-    _isResolvingStreamFallback = true;
-    try {
-      final fallback = await firebaseService.resolveLiveBusStreamKey(_streamBusId ?? widget.busId);
-      if (!mounted || fallback == null || fallback.isEmpty) {
-        return;
-      }
-      if (fallback != (_streamBusId ?? widget.busId)) {
-        setState(() {
-          _streamBusId = fallback;
-          _busLocationStream = null; // Force stream recreation for the new bus ID
-        });
-      }
-    } finally {
-      _isResolvingStreamFallback = false;
     }
   }
 
@@ -777,6 +770,7 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
       sub.cancel();
     }
     _routeSubscriptions.clear();
+    _freshnessTimer?.cancel();
     _recenterTimer?.cancel();
     _busMarkerAnimationTimer?.cancel();
     super.dispose();
@@ -2026,7 +2020,7 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
     final firebaseService = context.read<FirebaseService>();
 
     // Cache the stream — recreating it on every build causes rapid ConnectionState.waiting loops.
-    _busLocationStream ??= firebaseService.streamBusLocation(_streamBusId ?? widget.busId);
+    _busLocationStream ??= firebaseService.streamBusLocation(widget.busId);
 
     return FutureBuilder<Map<String, dynamic>>(
       future: _trackingContextFuture,
@@ -2043,7 +2037,7 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
             ? latlng.LatLng(stopLat, stopLng)
             : null;
 
-        return StreamBuilder<DataSnapshot>(
+        return StreamBuilder<Map<String, dynamic>?>(
           stream: _busLocationStream,
           builder: (context, snapshot) {
             if (snapshot.hasError) {
@@ -2055,7 +2049,7 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
               }
             }
 
-            final raw = snapshot.data?.value;
+            final raw = snapshot.data;
 
             Map<String, dynamic> data;
             if (raw is Map) {
@@ -2071,15 +2065,11 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
               if (cacheAgeSec <= 120) {
                 data = cached;
               } else {
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  _tryResolveStreamBusKeyFallback(firebaseService);
-                });
+                _reportLocationStatus('Waiting for live location');
                 return const Center(child: Text('Waiting for fresh live location...'));
               }
             } else {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                _tryResolveStreamBusKeyFallback(firebaseService);
-              });
+              _reportLocationStatus('No live location yet');
               return const Center(child: Text('No live location data yet.'));
             }
 
@@ -2098,6 +2088,7 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
             final speed = _toDouble(data['speed']);
             final alignedBusLatLng = _smoothAlignToRoute(busLatLng, _routePolylines);
             final packetAt = _parsePacketTimestamp(data['timestamp']);
+            _reportLocationStatus(locationStatusText(packetAt, DateTime.now()));
             final isOutOfOrderPacket = packetAt != null &&
                 _lastIngestedPacketAt != null &&
                 packetAt.isBefore(_lastIngestedPacketAt!);
@@ -2553,6 +2544,7 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
                     arrivalDistanceKm: arrivalRouteDistanceKm ?? arrivalDistanceKm,
                     viewportHeight: fullHeight,
                     collapsedSheetExtent: collapsedSheetExtent,
+                    lastUpdated: _parsePacketTimestamp(data['timestamp']),
                   ),
                 ),
                   ],
@@ -2562,6 +2554,41 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
           },
         );
       },
+    );
+  }
+
+  /// Shown instead of arrival details when the location is old.
+  Widget _buildLastUpdatedCard(DateTime? lastUpdated) {
+    final p = context.palette;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(18)),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ZestRingIcon(icon: Icons.history_rounded, color: p.accent, size: 48),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Last updated', style: TextStyle(fontSize: 13, color: p.textSecondary)),
+                const SizedBox(height: 2),
+                Text(
+                  describeUpdateTime(lastUpdated, DateTime.now()),
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: p.textPrimary),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'The map shows the last known position. Arrival time returns when live updates resume.',
+                  style: TextStyle(fontSize: 13, color: p.textSecondary, height: 1.35),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -2577,7 +2604,9 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
     required double? arrivalDistanceKm,
     required double viewportHeight,
     required double collapsedSheetExtent,
+    required DateTime? lastUpdated,
   }) {
+    final isLive = isLocationLive(lastUpdated, DateTime.now());
     final busLabel = (widget.busNumber ?? widget.busId).toUpperCase();
     final routeText = _routeName.isNotEmpty ? _routeName : 'Route $busLabel';
     final requestedExpandedExtent = min(0.86, max(0.63, 1 - 112 / viewportHeight));
@@ -2680,7 +2709,10 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
                                       ),
                                     ),
                                     const SizedBox(width: 8),
-                                    ZestChip(label: 'LIVE', color: p.accent),
+                                    ZestChip(
+                                      label: isLive ? 'LIVE' : 'NOT LIVE',
+                                      color: isLive ? p.accent : p.textSecondary,
+                                    ),
                                   ],
                                 ),
                                 const SizedBox(height: 2),
@@ -2712,6 +2744,9 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
                       Divider(height: 1, color: p.border),
                       const SizedBox(height: 12),
 
+                      if (!isLive)
+                        _buildLastUpdatedCard(lastUpdated)
+                      else ...[
                       // ── Nearest stop row ─────────────────────────────────────────────
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -2771,12 +2806,14 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
                           // Remaining stops on the route
                           Expanded(
                             child: Container(
-                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              height: 108,
+                              padding: const EdgeInsets.symmetric(horizontal: 6),
                               decoration: BoxDecoration(
                                 color: p.surface,
                                 borderRadius: BorderRadius.circular(18),
                               ),
                               child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
                                   Text(
                                     stopsAhead.toString().padLeft(2, '0'),
@@ -2803,12 +2840,14 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
                           // Arrival estimate to the selected stop
                           Expanded(
                             child: Container(
-                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              height: 108,
+                              padding: const EdgeInsets.symmetric(horizontal: 6),
                               decoration: BoxDecoration(
                                 color: arrivalColor,
                                 borderRadius: BorderRadius.circular(18),
                               ),
                               child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
                                   Text(
                                     isBoardNow ? 'Board Now' : isCloser ? 'Closer to your stop' : eta.etaLabel,
@@ -2970,6 +3009,8 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
                               }),
                           ),
                         ),
+
+                      ],
 
                       const SizedBox(height: 20),
                     ],

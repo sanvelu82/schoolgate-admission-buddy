@@ -263,7 +263,7 @@ class _ExamMarksTabState extends State<ExamMarksTab> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Text('Exam Marks', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
+            Text('Exam Marks', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: p.textPrimary, letterSpacing: -0.4)),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(
@@ -300,7 +300,7 @@ class _ExamMarksTabState extends State<ExamMarksTab> {
         ),
 
         const SizedBox(height: 32),
-        Text('Previous Weeks', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: p.textTertiary)),
+        Text('Previous Weeks', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: p.textPrimary)),
         const SizedBox(height: 12),
         
         if (_historyTitles.isEmpty)

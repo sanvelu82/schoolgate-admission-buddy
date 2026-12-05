@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Cinzel:wght@600;700;800&display=swap');
 
 @tailwind base;
 @tailwind components;
@@ -357,6 +357,65 @@
     linear-gradient(hsl(var(--canvas-grid) / 0.7) 1px, transparent 1px),
     linear-gradient(90deg, hsl(var(--canvas-grid) / 0.7) 1px, transparent 1px);
   background-size: 44px 44px;
+}
+
+/* ═══════════════════════════════════════════
+   SCHOOL HEADER (crest navy + gold, theme-aware)
+   ═══════════════════════════════════════════ */
+
+:root {
+  --brand-navy: 222 52% 24%;
+  --brand-gold: 40 58% 40%;
+}
+.dark {
+  --brand-navy: 220 40% 92%;
+  --brand-gold: 42 68% 62%;
+}
+
+.school-header {
+  background:
+    radial-gradient(600px 120px at 0% 0%, hsl(var(--brand-gold) / 0.10), transparent 70%),
+    hsl(var(--card) / 0.86);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: 0 1px 0 hsl(var(--border)), 0 8px 24px -18px hsl(var(--brand-navy) / 0.35);
+}
+/* Gold hairline along the bottom edge */
+.school-header::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 2px;
+  background: linear-gradient(90deg,
+    transparent,
+    hsl(var(--brand-gold) / 0.85) 18%,
+    hsl(var(--primary) / 0.7) 50%,
+    hsl(var(--brand-gold) / 0.85) 82%,
+    transparent);
+  pointer-events: none;
+}
+
+.school-crest {
+  background: radial-gradient(circle at 35% 30%, #ffffff, #f6f1e4);
+  box-shadow:
+    0 0 0 2px hsl(var(--brand-gold) / 0.75),
+    0 0 0 4px hsl(var(--card)),
+    0 6px 16px -4px hsl(var(--brand-navy) / 0.35);
+}
+
+.school-rule {
+  background: linear-gradient(180deg, transparent, hsl(var(--brand-gold) / 0.8), transparent);
+}
+
+.school-title {
+  font-family: 'Cinzel', 'Times New Roman', serif;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: hsl(var(--brand-navy));
+}
+
+.school-subtitle {
+  color: hsl(var(--brand-gold));
 }
 
 /* Soft card used across the redesign */

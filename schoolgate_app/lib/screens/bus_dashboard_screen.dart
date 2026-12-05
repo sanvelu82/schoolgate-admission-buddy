@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../services/auth_service.dart';
 import 'bus_tracking_screen.dart';
 import 'bus_student_list_screen.dart';
+import 'bus_scan_screen.dart';
 import 'view_fuel_bills_screen.dart';
 import '../theme/app_theme.dart';
 import '../widgets/zest.dart';
@@ -222,7 +223,7 @@ class BusDashboardScreen extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       child: Row(
         children: [
-          ZestRingIcon(icon: icon, color: p.textPrimary, size: 42),
+          ZestRingIcon(icon: icon, color: p.accent, size: 42),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -268,6 +269,17 @@ class BusDashboardScreen extends StatelessWidget {
               Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => BusTrackingScreen(targetBusId: busId)),
+              );
+            },
+          ),
+          const SizedBox(height: 10),
+          ZestPillButton(
+            label: 'Scan students',
+            icon: Icons.qr_code_scanner_rounded,
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => BusScanScreen(busId: busId, busNumber: busNumber)),
               );
             },
           ),

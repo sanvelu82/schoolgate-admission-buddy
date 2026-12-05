@@ -7,6 +7,7 @@ import { subscribeStaff, type StaffMember } from "@/lib/facultyService";
 import { subscribeAllFeeBills, type FeeBill } from "@/lib/feeService";
 import type { StudentFormData } from "@/lib/admissionTypes";
 import { Link } from "react-router-dom";
+import { fetchTodayHeadline } from "@/lib/attendanceService";
 
 // Shortcut pills — they only link to pages that already exist.
 const quickLinks = [
@@ -23,6 +24,12 @@ const Dashboard = () => {
   const [students, setStudents] = useState<any[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [bills, setBills] = useState<FeeBill[]>([]);
+  const [attendance, setAttendance] = useState<{ present: number; tracked: number } | null>(null);
+
+  // Today's bus-scan attendance: one read of the daily summary document.
+  useEffect(() => {
+    fetchTodayHeadline().then(setAttendance).catch(() => setAttendance(null));
+  }, []);
 
   useEffect(() => {
     const unsubStudents = subscribeStudents(setStudents);
@@ -112,11 +119,11 @@ const Dashboard = () => {
     },
     {
       title: "Attendance Today",
-      value: "—",
+      value: attendance?.tracked ? `${Math.round((attendance.present / attendance.tracked) * 100)}%` : "—",
       icon: ClipboardCheck,
-      change: "Coming soon",
+      change: attendance ? `${attendance.present} of ${attendance.tracked} bus students scanned` : "No bus scans yet today",
       gradient: "from-amber-500 to-orange-500",
-      trend: "N/A",
+      trend: "Today",
       shadow: "rgba(245, 158, 11, 0.2)",
     },
   ];

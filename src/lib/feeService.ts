@@ -1,11 +1,16 @@
-import { createSharedSubscription } from "./sharedSubscription";
+import { createSharedSubscription, createSharedQuery } from "./sharedSubscription";
 
 import {
-  collection, addDoc, doc, updateDoc,
-  query, orderBy, where, limit, getDocs, serverTimestamp, onSnapshot, runTransaction, type Unsubscribe,
+  collection, addDoc, doc, getDoc, updateDoc,
+  query, orderBy, where, limit, getDocs, serverTimestamp, onSnapshot, runTransaction, type Unsubscribe, type DocumentReference,
 } from "firebase/firestore";
-import { db } from "./firebase";
+import { httpsCallable } from "firebase/functions";
+import { cloudFunctions, db } from "./firebase";
 import type { StudentFormData } from "./admissionTypes";
+import { sharedStudentsQuery } from "./firestoreService";
+import {
+  billNumberKey, billNumberQueryValues, autoBillNumberFloor, nextFreeBillNumber, AUTO_BILL_NUMBER_MAX_SKIP,
+} from "./feeBillLogic";
 
 export interface StopFee {
   stopId: string;
@@ -39,12 +44,25 @@ export interface FeeBill {
   notes?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
+  lastEditedBy?: string;
+  editCount?: number;
 }
 
 const COLLECTION = "feeStructure";
 const BILL_COLLECTION = "feeBills";
 const BILL_COUNTER_COLLECTION = "feeBillCounters";
-const BILL_COUNTER_DOC = "sequence";
+// Next automatic bill number ({ nextNumber }). Only automatic numbers move it.
+const AUTO_BILL_COUNTER_DOC = "autoBillNumber";
+// One doc per bill number (id = billNumberKey). Created in the same transaction
+// as the bill, so two bills can never get the same number.
+const BILL_NUMBER_COLLECTION = "feeBillNumbers";
+
+export class DuplicateBillNumberError extends Error {
+  constructor(billNumber: string | number) {
+    super(`Bill number ${billNumber} has already been used.`);
+    this.name = "DuplicateBillNumberError";
+  }
+}
 
 export async function saveFeeStructure(data: Omit<FeeStructure, "id">): Promise<string> {
   const ref = await addDoc(collection(db, COLLECTION), { ...data, updatedAt: serverTimestamp() });
@@ -55,10 +73,11 @@ export async function updateFeeStructure(id: string, data: Partial<FeeStructure>
   await updateDoc(doc(db, COLLECTION, id), { ...data, updatedAt: serverTimestamp() });
 }
 
+// One listener shared by every page that shows this list (see sharedSubscription.ts).
+const sharedFeeStructuresQuery = createSharedQuery(() => query(collection(db, COLLECTION), orderBy("updatedAt", "desc")));
+
 export function subscribeFeeStructures(callback: (structures: FeeStructure[]) => void, onError?: (error: unknown) => void): Unsubscribe {
-  const q = query(collection(db, COLLECTION), orderBy("updatedAt", "desc"));
-  return onSnapshot(
-    q,
+  return sharedFeeStructuresQuery.listen(
     (snap) => {
       callback(
         snap.docs.map((d) => {
@@ -109,41 +128,173 @@ export async function getFeeStructureByGrade(grade: string): Promise<FeeStructur
 }
 
 export async function checkBillNumberExists(billNumber: string | number): Promise<boolean> {
-  const q = query(collection(db, BILL_COLLECTION), where("billNumber", "==", billNumber));
+  const key = billNumberKey(billNumber);
+  if (key) {
+    const reserved = await getDoc(doc(db, BILL_NUMBER_COLLECTION, key));
+    if (reserved.exists()) return true;
+  }
+  // Bills saved before reservations existed (stored as text or as a number).
+  const q = query(collection(db, BILL_COLLECTION), where("billNumber", "in", billNumberQueryValues(String(billNumber))), limit(1));
   const snap = await getDocs(q);
   return !snap.empty;
 }
 
-export async function saveFeeBill(data: Omit<FeeBill, "id" | "createdAt" | "updatedAt">): Promise<string> {
-  const payload: Omit<FeeBill, "id"> = {
-    ...data,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  };
+export interface SaveFeeBillResult {
+  id: string;
+  /** True when this attempt had already been saved (e.g. a retry or double click). */
+  alreadySaved: boolean;
+  /** The bill number the bill was saved with. */
+  billNumber: string | number;
+}
+
+export interface SaveFeeBillOptions {
+  /**
+   * Give the bill the next automatic number (from 10015 up) inside the
+   * transaction, instead of `data.billNumber`. Numbers already used by a bill
+   * are skipped, so two people paying at once never get the same number.
+   */
+  autoNumber?: boolean;
+  /** billNumberKey of every bill already loaded, so older bills are skipped too. */
+  usedBillNumberKeys?: ReadonlySet<string>;
+}
+
+/**
+ * The number the next automatic bill would get right now, to pre-fill the
+ * form. The real number is fixed when the bill is saved (see saveFeeBill).
+ */
+export async function getSuggestedBillNumber(usedKeys: ReadonlySet<string>): Promise<number> {
+  const counter = await getDoc(doc(db, BILL_COUNTER_COLLECTION, AUTO_BILL_COUNTER_DOC));
+  return nextFreeBillNumber(autoBillNumberFloor(counter.exists() ? counter.data().nextNumber : undefined), usedKeys);
+}
+
+/**
+ * Save a bill exactly once.
+ *
+ * `attemptKey` identifies one Pay attempt and becomes the bill's document id:
+ * if the same attempt is sent twice (double click, network retry) the second
+ * call finds the bill already there and returns it instead of adding another.
+ * The bill number is reserved in `feeBillNumbers` inside the same transaction,
+ * so two different attempts can't use the same number either.
+ *
+ * With `autoNumber` the number is taken from the auto counter
+ * (`feeBillCounters/autoBillNumber`). A typed number never moves that counter,
+ * so entering an old paper bill's number can't push auto numbers back.
+ */
+export async function saveFeeBill(
+  data: Omit<FeeBill, "id" | "createdAt" | "updatedAt">,
+  attemptKey?: string,
+  options: SaveFeeBillOptions = {},
+): Promise<SaveFeeBillResult> {
+  const billRef = attemptKey ? doc(db, BILL_COLLECTION, attemptKey) : doc(collection(db, BILL_COLLECTION));
+  const usedKeys = options.usedBillNumberKeys ?? new Set<string>();
 
   return runTransaction(db, async (transaction) => {
-    let nextBillNumber = data.billNumber;
-
-    if (!nextBillNumber) {
-      const counterRef = doc(db, BILL_COUNTER_COLLECTION, BILL_COUNTER_DOC);
-      const counterSnap = await transaction.get(counterRef);
-      const currentNumber = counterSnap.exists() ? Number(counterSnap.data().currentNumber ?? 3999) : 3999;
-      nextBillNumber = currentNumber + 1;
-
-      transaction.set(counterRef, {
-        currentNumber: nextBillNumber,
-        updatedAt: serverTimestamp(),
-      }, { merge: true });
+    // Reads first (Firestore transactions require all reads before writes).
+    const existing = await transaction.get(billRef);
+    if (existing.exists()) {
+      return { id: billRef.id, alreadySaved: true, billNumber: existing.data().billNumber };
     }
 
-    const billRef = doc(collection(db, BILL_COLLECTION));
+    const counterRef = doc(db, BILL_COUNTER_COLLECTION, AUTO_BILL_COUNTER_DOC);
+    let billNumber: string | number | undefined = data.billNumber;
+    let numberRef: DocumentReference | null = null;
+
+    if (options.autoNumber) {
+      const counterSnap = await transaction.get(counterRef);
+      let candidate = autoBillNumberFloor(counterSnap.exists() ? counterSnap.data().nextNumber : undefined);
+      for (let tries = 0; ; tries++) {
+        if (tries > AUTO_BILL_NUMBER_MAX_SKIP) throw new Error("Couldn't find a free bill number. Please type one.");
+        candidate = nextFreeBillNumber(candidate, usedKeys);
+        const ref = doc(db, BILL_NUMBER_COLLECTION, billNumberKey(candidate)!);
+        const reserved = await transaction.get(ref);
+        if (!reserved.exists()) {
+          numberRef = ref;
+          break;
+        }
+        candidate += 1;
+      }
+      billNumber = String(candidate);
+    } else {
+      if (!billNumber) throw new Error("Bill number is required.");
+      const key = billNumberKey(billNumber);
+      numberRef = key ? doc(db, BILL_NUMBER_COLLECTION, key) : null;
+      if (numberRef) {
+        const reserved = await transaction.get(numberRef);
+        if (reserved.exists() && reserved.data().billId !== billRef.id) {
+          throw new DuplicateBillNumberError(billNumber);
+        }
+      }
+    }
+
+    // Writes.
+    if (options.autoNumber) {
+      transaction.set(counterRef, { nextNumber: Number(billNumber) + 1, updatedAt: serverTimestamp() }, { merge: true });
+    }
+    if (numberRef) {
+      transaction.set(numberRef, { billId: billRef.id, billNumber, createdAt: serverTimestamp() });
+    }
     transaction.set(billRef, {
-      ...payload,
-      billNumber: nextBillNumber,
+      ...data,
+      billNumber,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
 
-    return billRef.id;
+    return { id: billRef.id, alreadySaved: false, billNumber };
   });
+}
+
+// ─── Edit / delete with emailed OTP (verified by Cloud Functions) ───────────
+
+export type FeeBillChangeAction = "edit" | "delete";
+
+export interface FeeBillEditChanges {
+  billNumber: string;
+  billDate: string;
+  academicPaid: number;
+  busPaid: number;
+  paymentMode: FeeBill["paymentMode"];
+  notes: string;
+}
+
+export async function requestFeeBillOtp(
+  billId: string,
+  action: FeeBillChangeAction,
+  actor: string,
+): Promise<{ otpId: string; ttlSeconds: number }> {
+  const callable = httpsCallable<
+    { billId: string; action: FeeBillChangeAction; actor: string },
+    { otpId: string; ttlSeconds: number }
+  >(cloudFunctions, "requestFeeBillOtp");
+  const res = await callable({ billId, action, actor });
+  return res.data;
+}
+
+export async function confirmFeeBillChange(params: {
+  otpId: string;
+  otp: string;
+  billId: string;
+  action: FeeBillChangeAction;
+  actor: string;
+  reason?: string;
+  changes?: FeeBillEditChanges;
+}): Promise<void> {
+  const callable = httpsCallable<typeof params, { ok: boolean }>(cloudFunctions, "confirmFeeBillChange");
+  await callable(params);
+}
+
+/** Readable message from a callable / Firestore error. */
+export function describeFeeError(error: unknown, fallback: string): string {
+  const e = error as { code?: string; message?: string } | undefined;
+  if (e?.code === "functions/not-found" && /^not[- ]found$/i.test(e.message ?? "")) {
+    return "The OTP service is not deployed yet. Deploy the Cloud Functions first.";
+  }
+  if (e?.code === "functions/internal" && (e.message ?? "").toLowerCase() === "internal") {
+    // What the browser reports when the function isn't deployed (CORS/404) or the network failed.
+    return "Can't reach the OTP service. If the Cloud Functions requestFeeBillOtp / confirmFeeBillChange haven't been deployed yet, deploy them (see FEE_BILL_OTP_SETUP.md); otherwise check your internet connection.";
+  }
+  if (e?.message && (e.code?.startsWith("functions/") || error instanceof DuplicateBillNumberError)) return e.message;
+  return fallback;
 }
 
 export async function getFeeBillsByRegNo(regNo: string): Promise<FeeBill[]> {
@@ -163,10 +314,11 @@ export async function getFeeBillsByRegNo(regNo: string): Promise<FeeBill[]> {
   return rows;
 }
 
+// One listener shared by every page that shows this list (see sharedSubscription.ts).
+const sharedFeeBillsQuery = createSharedQuery(() => query(collection(db, BILL_COLLECTION), orderBy("createdAt", "desc")));
+
 export function subscribeAllFeeBills(callback: (bills: FeeBill[]) => void, onError?: (error: unknown) => void): Unsubscribe {
-  const q = query(collection(db, BILL_COLLECTION), orderBy("createdAt", "desc"));
-  return onSnapshot(
-    q,
+  return sharedFeeBillsQuery.listen(
     (snap) => {
       const bills = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FeeBill, "id">) }));
       callback(bills);
@@ -190,7 +342,9 @@ export async function searchStudentsForFeeCollection(searchTerm: string): Promis
   snap = await getDocs(q);
   if (!snap.empty) return [{ id: snap.docs[0].id, ...(snap.docs[0].data() as StudentFormData) }];
 
-  const allSnap = await getDocs(collection(db, "students"));
+  // Same documents as getDocs(collection(db, "students")); answered without
+  // reads when the students list is already loaded in this browser tab.
+  const allSnap = await sharedStudentsQuery.getOnce();
   const lowerSearch = normalized.toLowerCase();
   const matches = allSnap.docs
     .map(d => ({ id: d.id, ...(d.data() as StudentFormData) }))

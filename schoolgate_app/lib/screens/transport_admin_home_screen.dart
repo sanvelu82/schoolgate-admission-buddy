@@ -294,7 +294,7 @@ class _TransportAdminHomeScreenState extends State<TransportAdminHomeScreen> {
                   
                   final isActive = data['isActive'] == true || data['status'] == 'active';
 
-                  final colors = [p.textPrimary];
+                  final colors = [p.accent];
                   final cardColor = colors[index % colors.length];
 
                   final gpsBlocked = data['stopLocationUpload'] == true;

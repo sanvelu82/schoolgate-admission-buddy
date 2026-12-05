@@ -5,7 +5,6 @@ import "leaflet/dist/leaflet.css";
 import { Maximize2, Minimize2, Bus as BusIcon, Map as MapIcon, LayoutGrid, Phone, Clock, Navigation } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   subscribeBuses,
   subscribeStops,
@@ -97,25 +96,14 @@ function MapResizeHandler() {
   return null;
 }
 
+// Google map tiles, the same ones the mobile app's tracking screen uses.
 function RouteMapTiles() {
-  const [useFallbackTiles, setUseFallbackTiles] = useState(false);
-
-  if (!useFallbackTiles) {
-    return (
-      <TileLayer
-        url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
-        eventHandlers={{
-          tileerror: () => setUseFallbackTiles(true),
-        }}
-      />
-    );
-  }
-
   return (
     <TileLayer
-      url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-      attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+      url="https://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}"
+      subdomains={["mt0", "mt1", "mt2", "mt3"]}
+      attribution="Map data &copy; Google"
+      maxZoom={20}
     />
   );
 }
@@ -215,24 +203,32 @@ function FitLiveBounds({ buses }: { buses: LiveBus[] }) {
   return null;
 }
 
+// Same bus picture as the mobile app's tracking marker (schoolgate_app/assets/images/bus_marker_body.png,
+// a smaller copy in public/map). Front of the bus points up, so it is turned by the bus heading.
+const BUS_MARKER_IMAGE = "/map/bus_marker_body.png";
+const BUS_IMAGE_SIZE = 64;
+const BUS_LABEL_HEIGHT = 20;
+
+const escapeHtml = (text: string) =>
+  text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
+
 function createBusMarkerIcon(busNumber: string, color: string, heading = 0): L.DivIcon {
   const angle = Number.isFinite(heading) ? heading : 0;
+  const width = 72;
   return L.divIcon({
     className: "",
     html: `
-      <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; width: 60px; height: 60px;">
-        <div style="background-color: ${color}; color: white; padding: 2px 6px; border-radius: 12px; font-size: 10px; font-weight: 800; letter-spacing: 0.5px; box-shadow: 0 2px 6px rgba(0,0,0,0.2); margin-bottom: 2px; white-space: nowrap; border: 1.5px solid white;">
-          ${busNumber.toUpperCase()}
+      <div style="display:flex;flex-direction:column;align-items:center;width:${width}px;">
+        <div style="height:${BUS_LABEL_HEIGHT - 2}px;margin-bottom:2px;background:${color};color:#fff;padding:0 7px;border-radius:9px;font-size:10px;line-height:${BUS_LABEL_HEIGHT - 2}px;font-weight:800;letter-spacing:0.4px;white-space:nowrap;border:1.5px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.25);">
+          ${escapeHtml(busNumber.toUpperCase())}
         </div>
-        <div style="width: 36px; height: 36px; border-radius: 50%; background: #ffffff; box-shadow: 0 4px 12px rgba(0,0,0,0.2); display: flex; align-items: center; justify-content: center; transform: rotate(${angle}deg); border: 2.5px solid ${color};">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="${color}" stroke="${color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z" />
-          </svg>
-        </div>
+        <img src="${BUS_MARKER_IMAGE}" alt="" draggable="false"
+          style="width:${BUS_IMAGE_SIZE}px;height:${BUS_IMAGE_SIZE}px;transform:rotate(${angle}deg);transform-origin:50% 50%;filter:drop-shadow(0 3px 4px rgba(0,0,0,0.35));" />
       </div>
     `,
-    iconSize: [60, 60],
-    iconAnchor: [30, 45],
+    iconSize: [width, BUS_LABEL_HEIGHT + BUS_IMAGE_SIZE],
+    // The map point is the centre of the bus picture.
+    iconAnchor: [width / 2, BUS_LABEL_HEIGHT + BUS_IMAGE_SIZE / 2],
   });
 }
 
@@ -300,17 +296,17 @@ function FloatingBusOverlay({ item, onClose }: { item: LiveBus, onClose?: () => 
   const getInitials = (name: string) => name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
   
   return (
-    <div className="absolute bottom-6 left-1/2 -translate-x-1/2 w-[90%] max-w-[340px] z-[1000]">
-      <div className="bg-white/80 backdrop-blur-xl border border-white/40 shadow-[0_8px_30px_rgb(0,0,0,0.12)] rounded-3xl p-3 flex flex-col gap-3">
+    <div className="absolute bottom-3 left-1/2 -translate-x-1/2 w-[92%] max-w-[300px] z-[1000]">
+      <div className="relative bg-white/85 backdrop-blur-xl border border-white/40 shadow-[0_8px_30px_rgb(0,0,0,0.12)] rounded-2xl p-2.5 flex flex-col gap-2">
         {onClose && (
-          <button onClick={onClose} className="absolute -top-2 -right-2 bg-white text-slate-500 shadow-sm border rounded-full p-1 hover:text-slate-800 transition-colors z-10">
+          <button onClick={onClose} aria-label="Close" className="absolute -top-2 -right-2 bg-white text-slate-500 shadow-sm border rounded-full p-1 hover:text-slate-800 transition-colors z-10">
             <Minimize2 className="h-4 w-4" />
           </button>
         )}
         
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Avatar className="h-12 w-12 border-2 border-white shadow-sm">
+            <Avatar className="h-9 w-9 border-2 border-white shadow-sm">
               <AvatarImage src={item.driver?.photo} />
               <AvatarFallback className="bg-gradient-to-br from-blue-500 to-indigo-600 text-white font-bold">
                 {getInitials(item.driver?.name ?? "UD")}
@@ -325,7 +321,8 @@ function FloatingBusOverlay({ item, onClose }: { item: LiveBus, onClose?: () => 
           {item.driver?.phone && (
             <button 
               onClick={(e) => { e.stopPropagation(); window.open(`tel:${item.driver?.phone}`); }}
-              className="h-10 w-10 bg-green-500 hover:bg-green-600 text-white rounded-full flex items-center justify-center shadow-sm transition-colors"
+              aria-label={`Call ${item.driver?.name ?? "driver"}`}
+              className="h-9 w-9 bg-green-500 hover:bg-green-600 text-white rounded-full flex items-center justify-center shadow-sm transition-colors"
             >
               <Phone className="h-4 w-4" fill="currentColor" />
             </button>
@@ -333,8 +330,8 @@ function FloatingBusOverlay({ item, onClose }: { item: LiveBus, onClose?: () => 
         </div>
 
         {item.nextStop && (
-          <div className="bg-white/60 rounded-2xl p-3 flex items-center gap-3 border border-white/50">
-            <div className="h-8 w-8 rounded-full bg-blue-100 flex items-center justify-center shrink-0">
+          <div className="bg-white/60 rounded-xl px-2.5 py-2 flex items-center gap-2.5 border border-white/50">
+            <div className="h-7 w-7 rounded-full bg-blue-100 flex items-center justify-center shrink-0">
               <Navigation className="h-4 w-4 text-blue-600" />
             </div>
             <div className="min-w-0 flex-1">
@@ -356,7 +353,7 @@ function SingleBusMapCard({ item }: { item: LiveBus }) {
   const markerIcon = createBusMarkerIcon(item.bus.busNumber || "BUS", "#2563eb", item.location.heading ?? 0);
 
   return (
-    <div className="relative w-full h-[400px] sm:h-[500px] rounded-3xl overflow-hidden border shadow-sm bg-slate-100">
+    <div className="relative isolate w-full h-[300px] sm:h-[340px] rounded-2xl overflow-hidden border shadow-sm bg-slate-100">
       <MapContainer
         center={center}
         zoom={15}
@@ -383,10 +380,10 @@ function SingleBusMapCard({ item }: { item: LiveBus }) {
         <Marker position={center} icon={markerIcon} />
       </MapContainer>
       
-      <div className="absolute top-4 left-4 z-[1000] flex flex-col gap-2">
+      <div className="absolute top-3 left-[52px] right-3 z-[1000] flex flex-col items-start gap-1.5 pointer-events-none">
         {item.routes && item.routes.length > 0 ? (
           item.routes.map(r => (
-            <Badge key={r.id} variant="secondary" className="bg-white/90 backdrop-blur shadow-sm text-slate-800 border-none px-3 py-1 text-xs font-bold w-fit">
+            <Badge key={r.id} variant="secondary" className="bg-white/90 backdrop-blur shadow-sm text-slate-800 border-none px-2.5 py-0.5 text-[11px] font-bold max-w-full truncate block">
               {r.routeName}
             </Badge>
           ))
@@ -407,8 +404,8 @@ function AllBusesMap({ buses, isFullscreen }: { buses: LiveBus[]; isFullscreen: 
   const selectedBus = buses.find(b => b.bus.id === selectedBusId);
 
   return (
-    <div className={isFullscreen ? "fixed inset-0 z-[80] bg-white p-4" : "h-[72vh] relative"}>
-      <div className="h-full rounded-3xl overflow-hidden border shadow-sm bg-slate-100">
+    <div className={isFullscreen ? "fixed inset-0 z-[80] bg-white p-4" : "relative h-[calc(100vh-260px)] min-h-[380px] max-h-[720px]"}>
+      <div className="relative isolate h-full rounded-2xl overflow-hidden border shadow-sm bg-slate-100">
         <MapContainer
           center={DEFAULT_CENTER}
           zoom={13}
@@ -610,7 +607,7 @@ export function LiveTracking({ staff = [] }: { staff?: StaffMember[] }) {
           driver = {
             name: assignedStaff.name,
             phone: assignedStaff.phone,
-            photo: assignedStaff.photoUrl,
+            photo: assignedStaff.photo,
           };
         } else if (bus.driverName) {
           driver = {
@@ -682,11 +679,12 @@ export function LiveTracking({ staff = [] }: { staff?: StaffMember[] }) {
         return busIdMatch || busNumberMatch;
       });
 
+      const busRoutes = route ? [route] : [];
       return {
         bus: pseudoBus,
         location,
-        route,
-        routeStops: mapRouteStops(route),
+        routes: busRoutes,
+        routeStops: mapRouteStops(busRoutes),
       };
     });
   }, [buses, locations, routes, stops]);
@@ -780,47 +778,48 @@ export function LiveTracking({ staff = [] }: { staff?: StaffMember[] }) {
 
   return (
     <div className="space-y-4">
-      <Card>
-        <CardHeader>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <CardTitle className="text-lg">Live Track</CardTitle>
-            <div className="flex items-center gap-2">
-              <Badge variant="outline">{renderedLiveBuses.length} buses live</Badge>
-              <Badge variant="secondary">{Object.keys(locations).length} RTDB entries</Badge>
-              {streamError && <Badge variant="destructive">RTDB read error</Badge>}
-              <Button
-                variant={mode === "split" ? "default" : "outline"}
-                size="sm"
-                onClick={() => setMode("split")}
-                className="gap-2"
-              >
-                <LayoutGrid className="h-4 w-4" />
-                Separate Maps
-              </Button>
-              <Button
-                variant={mode === "all" ? "default" : "outline"}
-                size="sm"
-                onClick={() => setMode("all")}
-                className="gap-2"
-              >
-                <MapIcon className="h-4 w-4" />
-                Single Map
-              </Button>
-              {mode === "all" && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleToggleFullscreen}
-                  className="gap-2"
-                >
-                  {fullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-                  {fullscreen ? "Exit Fullscreen" : "Fullscreen"}
-                </Button>
-              )}
-            </div>
+      {/* Toolbar: status on the left, view options on the right. */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="outline" className="gap-1.5 bg-card py-1">
+            <span className={`h-2 w-2 rounded-full ${renderedLiveBuses.length > 0 ? "bg-emerald-500" : "bg-slate-300"}`} />
+            {renderedLiveBuses.length} {renderedLiveBuses.length === 1 ? "bus" : "buses"} live
+          </Badge>
+          {streamError && <Badge variant="destructive">Live data error</Badge>}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg border bg-card p-0.5" role="group" aria-label="Map view">
+            <Button
+              variant={mode === "split" ? "default" : "ghost"}
+              size="sm"
+              onClick={() => setMode("split")}
+              className="h-8 gap-1.5"
+              aria-pressed={mode === "split"}
+            >
+              <LayoutGrid className="h-4 w-4" />
+              Separate Maps
+            </Button>
+            <Button
+              variant={mode === "all" ? "default" : "ghost"}
+              size="sm"
+              onClick={() => setMode("all")}
+              className="h-8 gap-1.5"
+              aria-pressed={mode === "all"}
+            >
+              <MapIcon className="h-4 w-4" />
+              Single Map
+            </Button>
           </div>
-        </CardHeader>
-        <CardContent>
+          {mode === "all" && (
+            <Button variant="outline" size="sm" onClick={handleToggleFullscreen} className="h-9 gap-1.5">
+              {fullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              {fullscreen ? "Exit Fullscreen" : "Fullscreen"}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <div>
           {streamError && (
             <div className="mb-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
               Live tracking failed to read Realtime DB: {streamError}
@@ -828,13 +827,17 @@ export function LiveTracking({ staff = [] }: { staff?: StaffMember[] }) {
           )}
 
           {renderedLiveBuses.length === 0 && (
-            <div className="h-64 border rounded-lg grid place-items-center text-sm text-muted-foreground">
-              Live location not available yet.
+            <div className="flex h-64 flex-col items-center justify-center gap-3 rounded-2xl border bg-card text-center">
+              <div className="flex h-14 w-14 items-center justify-center rounded-full bg-muted">
+                <BusIcon className="h-7 w-7 text-muted-foreground/50" />
+              </div>
+              <p className="text-sm font-medium text-muted-foreground">No bus is sharing its location right now.</p>
+              <p className="text-xs text-muted-foreground">Buses appear here when a driver starts a trip.</p>
             </div>
           )}
 
           {renderedLiveBuses.length > 0 && mode === "split" && (
-            <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4">
               {renderedLiveBuses.map((item) => (
                 <SingleBusMapCard key={item.bus.id} item={item} />
               ))}
@@ -844,15 +847,7 @@ export function LiveTracking({ staff = [] }: { staff?: StaffMember[] }) {
           {renderedLiveBuses.length > 0 && mode === "all" && (
             <AllBusesMap buses={renderedLiveBuses} isFullscreen={fullscreen} />
           )}
-        </CardContent>
-      </Card>
-
-      {!fullscreen && renderedLiveBuses.length > 0 && (
-        <div className="text-xs text-muted-foreground flex items-center gap-2">
-          <BusIcon className="h-3.5 w-3.5" />
-          Routes are visualized with the same layered style used in RouteMap.
-        </div>
-      )}
+      </div>
     </div>
   );
 }

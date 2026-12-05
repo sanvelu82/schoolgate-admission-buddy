@@ -114,6 +114,8 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
   String _searchQuery = '';
   String? _trackingStudentId;
   String? _trackingBusNumber;
+  String? _trackingStatusStudentId;
+  String? _trackingStatus;
   final TextEditingController _searchController = TextEditingController();
   final GlobalKey _attendanceSectionKey = GlobalKey();
 
@@ -749,6 +751,13 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
                       key: ValueKey('home-tracking-${student.id}'),
                       targetStudentId: student.id,
                       compactMapOnly: true,
+                      onLocationStatus: (status) {
+                        if (!mounted) return;
+                        setState(() {
+                          _trackingStatusStudentId = student.id;
+                          _trackingStatus = status;
+                        });
+                      },
                       onBusNumberResolved: (number) {
                         if (!mounted) return;
                         setState(() {
@@ -774,7 +783,12 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: p.textPrimary, letterSpacing: -0.2)),
                       const SizedBox(height: 2),
-                      Text('Live bus location', style: TextStyle(fontSize: 13, color: p.textSecondary)),
+                      Text(
+                          _trackingStatusStudentId == student?.id && _trackingStatus != null
+                              ? _trackingStatus!
+                              : 'Bus location',
+                          maxLines: 2,
+                          style: TextStyle(fontSize: 13, color: p.textSecondary)),
                     ],
                   ),
                 ),

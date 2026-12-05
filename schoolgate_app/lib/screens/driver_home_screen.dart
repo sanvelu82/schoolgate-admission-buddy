@@ -1264,7 +1264,7 @@ class _DriverLiveMapState extends State<_DriverLiveMap> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
-                color: p.surface.withOpacity(0.95),
+                color: p.background,
                 borderRadius: BorderRadius.circular(18),
               ),
               child: Row(

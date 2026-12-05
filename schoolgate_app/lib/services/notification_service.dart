@@ -62,6 +62,9 @@ class NotificationService {
 
   static const String _arrivalChannelId = 'bus_arrival_alerts_v3';
   static const String _parentAlertChannelId = 'parent_bus_alert_v4';
+  // Fee receipts: phone's normal sound, never the bus-stop sound.
+  // Must match FEE_NOTIFICATION_CHANNEL_ID in functions/src/feeLogic.ts.
+  static const String _feeChannelId = 'fee_updates';
 
   /// Returns a stable integer notification ID from a string key so that
   /// Android *replaces* the existing notification instead of stacking a new one.
@@ -96,6 +99,15 @@ class NotificationService {
     enableVibration: true,
   );
 
+  static const AndroidNotificationChannel _feeChannel =
+      AndroidNotificationChannel(
+    _feeChannelId,
+    'Fee Updates',
+    description: 'Fee payment receipts.',
+    importance: Importance.high,
+    playSound: true, // default notification sound
+  );
+
   Future<void> initialize() async {
     const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
     const settings = InitializationSettings(android: androidInit);
@@ -112,6 +124,7 @@ class NotificationService {
     // Create fresh channels with correct sound
     await androidPlugin?.createNotificationChannel(_arrivalChannel);
     await androidPlugin?.createNotificationChannel(_parentAlertChannel);
+    await androidPlugin?.createNotificationChannel(_feeChannel);
 
     // Request permission for Android 13+ (POST_NOTIFICATIONS)
     await androidPlugin?.requestNotificationsPermission();
@@ -175,6 +188,17 @@ class NotificationService {
       return;
     }
 
+    // ── FEE PAYMENT ──────────────────────────────────────────────────────────
+    // Own channel and normal sound; never treated as a bus arrival.
+    if (message.data['type'] == 'fee_payment') {
+      await _showFeeNotification(
+        title: title,
+        body: body,
+        stableKey: 'fee_${message.data['billId'] ?? title}',
+      );
+      return;
+    }
+
     // ── FOREGROUND NOTIFICATION ──────────────────────────────────────────────
     // On Android, FCM messages with a `notification` payload are NOT displayed
     // automatically when the app is in the foreground.  Only the `onMessage`
@@ -187,10 +211,15 @@ class NotificationService {
     //  2. A stable notification ID so Android replaces the existing notification
     //     in the tray instead of adding a new one every time.
 
-    final isBusArrival = message.data['type'] == 'bus_arrival' ||
-        title.toLowerCase().contains('reached') ||
-        title.toLowerCase().contains('arriv') ||
-        body.toLowerCase().contains('arriv');
+    // Only the real bus-stop alert plays the bus-stop sound. The word check is
+    // kept just for old messages that carry no type; typed messages such as
+    // attendance scans ("Child Reached School") use the normal sound.
+    final messageType = message.data['type']?.toString() ?? '';
+    final isBusArrival = messageType == 'bus_arrival' ||
+        (messageType.isEmpty &&
+            (title.toLowerCase().contains('reached') ||
+                title.toLowerCase().contains('arriv') ||
+                body.toLowerCase().contains('arriv')));
 
     if (isBusArrival) {
       final stopName = message.data['stopName']?.toString() ?? 'Stop';
@@ -240,6 +269,29 @@ class NotificationService {
       body: 'Bus is near your selected stop ($distanceMeters m).',
       isBusArrival: true,
       stableKey: stopName,
+    );
+  }
+
+  Future<void> _showFeeNotification({
+    required String title,
+    required String body,
+    required String stableKey,
+  }) async {
+    final androidDetails = AndroidNotificationDetails(
+      _feeChannelId,
+      'Fee Updates',
+      channelDescription: 'Fee payment receipts.',
+      importance: Importance.high,
+      priority: Priority.high,
+      playSound: true, // default sound, not the bus-stop sound
+      styleInformation: BigTextStyleInformation(body), // show every line of the receipt
+      ticker: 'schoolgate-fee',
+    );
+    await _localNotifications.show(
+      _stableId(stableKey),
+      title,
+      body,
+      NotificationDetails(android: androidDetails),
     );
   }
 

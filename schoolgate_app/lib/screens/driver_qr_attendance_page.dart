@@ -5,11 +5,13 @@ import 'package:geolocator/geolocator.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:audioplayers/audioplayers.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/auth_service.dart';
 import '../services/firebase_service.dart';
 import '../services/local_storage_service.dart';
 import '../services/connectivity_service.dart';
+import '../utils/bus_match.dart';
 import '../theme/app_theme.dart';
 import '../widgets/zest.dart';
 
@@ -44,6 +46,10 @@ class _DriverQrAttendancePageState extends State<DriverQrAttendancePage> {
   
   List<Map<String, dynamic>> _allStudentsCache = [];
 
+  /// The bus's current number, which can differ from its record ID.
+  String? _busNumber;
+  late Future<void> _busNumberLoad;
+
   @override
   void initState() {
     super.initState();
@@ -53,6 +59,34 @@ class _DriverQrAttendancePageState extends State<DriverQrAttendancePage> {
     
     _initTts();
     _preloadStudents();
+    _busNumberLoad = _loadBusNumber();
+  }
+
+  /// Reads the bus's current number and keeps a copy for offline scans.
+  Future<void> _loadBusNumber() async {
+    final busId = (widget.busId ?? '').trim();
+    if (busId.isEmpty) return;
+
+    SharedPreferences? prefs;
+    final cacheKey = 'bus_number_$busId';
+    try {
+      prefs = await SharedPreferences.getInstance();
+      _busNumber ??= prefs.getString(cacheKey);
+    } catch (e) {
+      debugPrint('Bus number cache unavailable: $e');
+    }
+
+    try {
+      final doc = await _firebaseService.buses.doc(busId).get().timeout(const Duration(seconds: 4));
+      final data = doc.data() as Map<String, dynamic>?;
+      final number = data?['busNumber']?.toString().trim();
+      if (number != null && number.isNotEmpty) {
+        _busNumber = number;
+        await prefs?.setString(cacheKey, number);
+      }
+    } catch (e) {
+      debugPrint('Failed to load bus number (offline?): $e');
+    }
   }
   
   Future<void> _initTts() async {
@@ -152,17 +186,18 @@ class _DriverQrAttendancePageState extends State<DriverQrAttendancePage> {
     }
     
     final studentName = studentData?['studentFullName']?.toString() ?? 'Student';
-    final studentVan = (studentData?['vanNumber']?.toString() ?? '').toLowerCase().trim();
-    final currentBusId = (widget.busId ?? '').toLowerCase().trim();
-    
-    bool belongsToBus = false;
-    if (studentVan.isNotEmpty && currentBusId.isNotEmpty) {
-      belongsToBus = studentVan == currentBusId || studentVan.contains(currentBusId) || currentBusId.contains(studentVan);
-    } else {
-      // If we can't verify (e.g. offline and no cache), assume they belong to avoid blocking, 
-      // or we can prompt. Let's assume belongs for safety, or we could strict check.
-      belongsToBus = true; // Fallback
+    final studentVan = studentData?['vanNumber']?.toString();
+    bool matchesThisBus() => studentBelongsToBus(studentBus: studentVan, busKeys: [widget.busId, _busNumber]);
+
+    await _busNumberLoad;
+    bool belongsToBus = matchesThisBus();
+    if (!belongsToBus) {
+      // Re-read once before alerting: the first read may have failed, or the
+      // bus may have been renamed while the scanner was open.
+      await _loadBusNumber();
+      belongsToBus = matchesThisBus();
     }
+    if (!mounted) return;
 
     if (!belongsToBus) {
       final gradeSection = '${studentData?['classApplyingFor'] ?? ''} - ${studentData?['section'] ?? ''}'.trim();

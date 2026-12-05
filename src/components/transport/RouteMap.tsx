@@ -387,7 +387,6 @@ export function RouteMap({
   compareWithRoutes = [],
 }: Props) {
   const hasStops = stops.length > 0;
-  const [useFallbackTiles, setUseFallbackTiles] = useState(false);
   const [roadCoordinates, setRoadCoordinates] = useState<Array<[number, number]>>([]);
   const [overlapSegments, setOverlapSegments] = useState<Array<[[number, number], [number, number]]>>([]);
   const [routingFailed, setRoutingFailed] = useState(false);
@@ -570,20 +569,11 @@ export function RouteMap({
       >
         <MapResizeHandler />
         <MapClickHandler enabled={Boolean(editable && activeCheckpointSegment)} onMapClick={onMapClickForCheckpoint} />
-        {!useFallbackTiles ? (
-          <TileLayer
-            url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
-            eventHandlers={{
-              tileerror: () => setUseFallbackTiles(true),
-            }}
-          />
-        ) : (
-          <TileLayer
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-          />
-        )}
+        <TileLayer
+          url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+          maxZoom={19}
+        />
         {hasStops && <FitBounds points={fitPoints} />}
 
         {/* Route casing for map contrast */}

@@ -172,14 +172,15 @@ class _HomeworkTabState extends State<HomeworkTab> {
         children: [
           Row(
             children: [
-              ZestRingIcon(icon: Icons.menu_book_rounded, color: p.info, size: 48),
+              ZestRingIcon(icon: Icons.menu_book_rounded, color: p.accent, size: 48),
               const SizedBox(width: 12),
-              const Text('Post Homework', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
+              Text('Post Homework', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: p.textPrimary, letterSpacing: -0.4)),
             ],
           ),
           const SizedBox(height: 16),
           
           Container(
+            width: double.infinity,
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: p.surface,

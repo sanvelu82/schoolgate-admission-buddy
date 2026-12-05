@@ -88,7 +88,13 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
             title: _currentHomeTitle,
             onBack: () => setState(() => _currentHomeView = null),
           ),
-          Expanded(child: ZestFormTheme(child: _currentHomeView!)),
+          Expanded(
+            child: MediaQuery.removePadding(
+              context: context,
+              removeTop: true,
+              child: ZestFormTheme(child: _currentHomeView!),
+            ),
+          ),
         ],
       );
     }
@@ -156,6 +162,8 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
         GridView.count(
           crossAxisCount: 2,
           shrinkWrap: true,
+          // The charcoal header already covers the status bar.
+          padding: EdgeInsets.zero,
           physics: const NeverScrollableScrollPhysics(),
           crossAxisSpacing: 10,
           mainAxisSpacing: 10,
@@ -175,7 +183,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
       padding: const EdgeInsets.all(12),
       child: Row(
         children: [
-          ZestRingIcon(icon: icon, color: p.textPrimary, size: 42),
+          ZestRingIcon(icon: icon, color: p.accent, size: 42),
           const SizedBox(width: 10),
           Expanded(
             child: Column(

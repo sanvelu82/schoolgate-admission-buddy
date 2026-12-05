@@ -1,11 +1,13 @@
-import { createSharedSubscription } from "./sharedSubscription";
+import { createSharedSubscription, createSharedQuery } from "./sharedSubscription";
 
 import {
   collection, addDoc, getDocs, doc, updateDoc, deleteDoc,
-  query, orderBy, serverTimestamp, onSnapshot, type Unsubscribe, setDoc
+  query, orderBy, serverTimestamp, onSnapshot, type Unsubscribe, setDoc,
+  getDocsFromServer, writeBatch
 } from "firebase/firestore";
 import { onValue, ref } from "firebase/database";
 import { db, rtdb } from "./firebase";
+import { planBusRename, type BusRenameData, type BusRenamePlan } from "./busRename";
 
 export interface Bus {
   id?: string;
@@ -16,6 +18,8 @@ export interface Bus {
   driverPhone?: string;
   capacity: number;
   isActive: boolean;
+  /** Numbers this bus had before; its record ID never changes. */
+  previousNumbers?: string[];
 }
 
 export interface BusStop {
@@ -133,14 +137,50 @@ export async function updateBus(id: string, bus: Partial<Bus>): Promise<void> {
   await updateDoc(doc(db, BUSES, id), bus);
 }
 
+async function readBusRenameData(): Promise<BusRenameData> {
+  // Read from the server so the plan is never based on a stale local cache.
+  const read = async (name: string) =>
+    (await getDocsFromServer(collection(db, name))).docs.map((d) => ({ ...d.data(), id: d.id }));
+  const [buses, students, assignments, routes, stops, staff] = await Promise.all(
+    [BUSES, "students", BUS_STOP_ASSIGNMENTS, ROUTES, STOPS, "staff"].map(read),
+  );
+  return { buses, students, assignments, routes, stops, staff };
+}
+
+/** Works out what a rename would change. Reads only. */
+export async function previewBusRename(id: string, newNumber: string): Promise<BusRenamePlan> {
+  return planBusRename(id, newNumber, await readBusRenameData());
+}
+
+/** Saves the bus and the new number on every record in the plan. */
+export async function applyBusRename(id: string, bus: Partial<Bus>, plan: BusRenamePlan): Promise<void> {
+  // A batch holds at most 500 writes. The bus record goes in the last one, so
+  // if an earlier batch fails the bus keeps its old number and Save can be retried.
+  const BATCH_LIMIT = 450;
+  let batch = writeBatch(db);
+  let size = 0;
+  for (const update of plan.updates) {
+    batch.update(doc(db, update.collection, update.id), { [update.field]: update.value });
+    size += 1;
+    if (size === BATCH_LIMIT) {
+      await batch.commit();
+      batch = writeBatch(db);
+      size = 0;
+    }
+  }
+  batch.update(doc(db, BUSES, id), { ...bus, previousNumbers: plan.previousNumbers });
+  await batch.commit();
+}
+
 export async function deleteBus(id: string): Promise<void> {
   await deleteDoc(doc(db, BUSES, id));
 }
 
+// One listener shared by every page that shows this list (see sharedSubscription.ts).
+const sharedBusesQuery = createSharedQuery(() => query(collection(db, BUSES), orderBy("createdAt", "asc")));
+
 export function subscribeBuses(callback: (buses: Bus[]) => void, onError?: (error: unknown) => void): Unsubscribe {
-  const q = query(collection(db, BUSES), orderBy("createdAt", "asc"));
-  return onSnapshot(
-    q,
+  return sharedBusesQuery.listen(
     (snap) => {
       callback(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Bus, "id">) })));
     },
@@ -183,10 +223,11 @@ export async function deleteStop(id: string): Promise<void> {
   await deleteDoc(doc(db, STOPS, id));
 }
 
+// One listener shared by every page that shows this list (see sharedSubscription.ts).
+const sharedStopsQuery = createSharedQuery(() => query(collection(db, STOPS), orderBy("createdAt", "asc")));
+
 export function subscribeStops(callback: (stops: BusStop[]) => void, onError?: (error: unknown) => void): Unsubscribe {
-  const q = query(collection(db, STOPS), orderBy("createdAt", "asc"));
-  return onSnapshot(
-    q,
+  return sharedStopsQuery.listen(
     (snap) => {
       callback(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BusStop, "id">) })));
     },
@@ -221,10 +262,11 @@ export async function deleteBusStopAssignment(id: string): Promise<void> {
   await deleteDoc(doc(db, BUS_STOP_ASSIGNMENTS, id));
 }
 
+// One listener shared by every page that shows this list (see sharedSubscription.ts).
+const sharedAssignmentsQuery = createSharedQuery(() => query(collection(db, BUS_STOP_ASSIGNMENTS), orderBy("createdAt", "asc")));
+
 export function subscribeBusStopAssignments(callback: (assignments: BusStopAssignment[]) => void, onError?: (error: unknown) => void): Unsubscribe {
-  const q = query(collection(db, BUS_STOP_ASSIGNMENTS), orderBy("createdAt", "asc"));
-  return onSnapshot(
-    q,
+  return sharedAssignmentsQuery.listen(
     (snap) => {
       callback(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BusStopAssignment, "id">) })));
     },
@@ -267,10 +309,11 @@ export async function deleteRoute(id: string): Promise<void> {
   await deleteDoc(doc(db, ROUTES, id));
 }
 
+// One listener shared by every page that shows this list (see sharedSubscription.ts).
+const sharedRoutesQuery = createSharedQuery(() => query(collection(db, ROUTES), orderBy("createdAt", "asc")));
+
 export function subscribeRoutes(callback: (routes: Route[]) => void, onError?: (error: unknown) => void): Unsubscribe {
-  const q = query(collection(db, ROUTES), orderBy("createdAt", "asc"));
-  return onSnapshot(
-    q,
+  return sharedRoutesQuery.listen(
     (snap) => {
       callback(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Route, "id">) })));
     },
@@ -316,10 +359,11 @@ export async function deleteStopAlertGroup(id: string): Promise<void> {
   await deleteDoc(doc(db, STOP_ALERT_GROUPS, id));
 }
 
+// One listener shared by every page that shows this list (see sharedSubscription.ts).
+const sharedStopAlertGroupsQuery = createSharedQuery(() => query(collection(db, STOP_ALERT_GROUPS), orderBy("createdAt", "asc")));
+
 export function subscribeStopAlertGroups(callback: (groups: StopAlertGroup[]) => void, onError?: (error: unknown) => void): Unsubscribe {
-  const q = query(collection(db, STOP_ALERT_GROUPS), orderBy("createdAt", "asc"));
-  return onSnapshot(
-    q,
+  return sharedStopAlertGroupsQuery.listen(
     (snap) => {
       callback(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StopAlertGroup, "id">) })));
     },

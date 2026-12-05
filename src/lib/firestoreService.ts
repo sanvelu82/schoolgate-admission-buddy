@@ -1,4 +1,4 @@
-import { createSharedSubscription } from "./sharedSubscription";
+import { createSharedSubscription, createSharedQuery } from "./sharedSubscription";
 
 import {
   collection,
@@ -906,9 +906,16 @@ export async function saveStudent(data: StudentFormData): Promise<StudentFormDat
   };
 }
 
+/**
+ * The whole students collection, shared by subscribeStudents(), fetchStudents()
+ * and the fee-collection name search, so it is downloaded once per visit
+ * instead of once per page (see sharedSubscription.ts).
+ */
+export const sharedStudentsQuery = createSharedQuery(() => query(collection(db, STUDENTS_COLLECTION)));
+
 // Fetch all students once (used for initial load).
 export async function fetchStudents(): Promise<(StudentFormData & { id: string; status: string })[]> {
-  const snapshot = await getDocs(collection(db, STUDENTS_COLLECTION));
+  const snapshot = await sharedStudentsQuery.getOnce();
   const rows = snapshot.docs.map((d) => ({
     id: d.id,
     status: "Active",
@@ -929,9 +936,7 @@ export function subscribeStudents(
   callback: (students: (StudentFormData & { id: string; status: string })[]) => void,
   onError?: (error: unknown) => void,
 ): Unsubscribe {
-  const q = query(collection(db, STUDENTS_COLLECTION));
-  return onSnapshot(
-    q,
+  return sharedStudentsQuery.listen(
     (snapshot) => {
       const students = snapshot.docs.map((d) => ({
         id: d.id,
