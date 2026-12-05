@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 import { CalendarDays } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { ParentMessagesBell } from "@/components/notifications/ParentMessagesBell";
 
 /**
  * Full-width school header: crest medallion followed by the two-line school name.
@@ -49,6 +50,7 @@ export function SchoolHeader({ leading }: { leading?: ReactNode }) {
             <CalendarDays className="h-3.5 w-3.5 text-[hsl(var(--brand-gold))]" />
             {today}
           </span>
+          <ParentMessagesBell />
           <ThemeToggle compact />
         </div>
       </div>

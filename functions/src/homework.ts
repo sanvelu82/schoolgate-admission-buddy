@@ -23,6 +23,7 @@ import {
 } from "./homeworkLogic.js";
 import { pushToTokens, sectionParentTokens } from "./parentPush.js";
 import { ANNOUNCEMENT_COLLECTION, ANNOUNCEMENT_KEEP_DAYS } from "./announcementLogic.js";
+import { FEEDBACK_COLLECTION, feedbackCutoff } from "./feedbackLogic.js";
 
 const REGION = "asia-southeast1";
 
@@ -137,6 +138,18 @@ export const purgeOldHomework = onSchedule(
       adminAlertsDeleted += snap.size;
       if (snap.size < 400) break;
     }
-    logger.info("purgeOldHomework: done", { cutoff, deleted, announcementsDeleted, adminAlertsDeleted });
+    // Parent messages ("Share with School"): kept FEEDBACK_KEEP_DAYS.
+    const feedbackBefore = Timestamp.fromDate(feedbackCutoff(new Date()));
+    let feedbackDeleted = 0;
+    for (;;) {
+      const snap = await db.collection(FEEDBACK_COLLECTION).where("createdAt", "<", feedbackBefore).limit(400).get();
+      if (snap.empty) break;
+      const batch = db.batch();
+      snap.docs.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+      feedbackDeleted += snap.size;
+      if (snap.size < 400) break;
+    }
+    logger.info("purgeOldHomework: done", { cutoff, deleted, announcementsDeleted, adminAlertsDeleted, feedbackDeleted });
   },
 );

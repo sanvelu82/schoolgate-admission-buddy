@@ -15,6 +15,7 @@ import { logger } from "firebase-functions";
 import { buildHomeworkNotification, HOMEWORK_COLLECTION, HOMEWORK_NOTIFICATION_CHANNEL_ID, homeworkCutoffDay, istIsoString, parsePostHomework, } from "./homeworkLogic.js";
 import { pushToTokens, sectionParentTokens } from "./parentPush.js";
 import { ANNOUNCEMENT_COLLECTION, ANNOUNCEMENT_KEEP_DAYS } from "./announcementLogic.js";
+import { FEEDBACK_COLLECTION, feedbackCutoff } from "./feedbackLogic.js";
 const REGION = "asia-southeast1";
 async function pushToSection(className, section, subjects, dayKey) {
     const tokens = await sectionParentTokens(className, section);
@@ -128,5 +129,19 @@ export const purgeOldHomework = onSchedule({ schedule: "0 1 * * *", timeZone: "A
         if (snap.size < 400)
             break;
     }
-    logger.info("purgeOldHomework: done", { cutoff, deleted, announcementsDeleted, adminAlertsDeleted });
+    // Parent messages ("Share with School"): kept FEEDBACK_KEEP_DAYS.
+    const feedbackBefore = Timestamp.fromDate(feedbackCutoff(new Date()));
+    let feedbackDeleted = 0;
+    for (;;) {
+        const snap = await db.collection(FEEDBACK_COLLECTION).where("createdAt", "<", feedbackBefore).limit(400).get();
+        if (snap.empty)
+            break;
+        const batch = db.batch();
+        snap.docs.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+        feedbackDeleted += snap.size;
+        if (snap.size < 400)
+            break;
+    }
+    logger.info("purgeOldHomework: done", { cutoff, deleted, announcementsDeleted, adminAlertsDeleted, feedbackDeleted });
 });
