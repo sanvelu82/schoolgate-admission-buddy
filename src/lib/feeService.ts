@@ -23,6 +23,8 @@ export interface FeeStructure {
   grade: string;
   academicFee: number;
   stopFees: StopFee[];
+  /** Extra fee parts for the class (books, exam …), set when a new academic year is started. */
+  additionalFees?: { name: string; amount: number }[];
 }
 
 export interface FeeBill {
@@ -46,6 +48,8 @@ export interface FeeBill {
   updatedAt?: unknown;
   lastEditedBy?: string;
   editCount?: number;
+  /** Academic year of the student's fee when paid ("2027-28"); missing = before the first promotion. */
+  academicYear?: string;
 }
 
 const COLLECTION = "feeStructure";
@@ -87,6 +91,7 @@ export function subscribeFeeStructures(callback: (structures: FeeStructure[]) =>
             grade: row.grade ?? row.academicYear ?? "",
             academicFee: row.academicFee ?? 0,
             stopFees: row.stopFees ?? [],
+            additionalFees: Array.isArray(row.additionalFees) ? row.additionalFees : [],
           };
         }),
       );
@@ -156,6 +161,21 @@ export interface SaveFeeBillOptions {
   autoNumber?: boolean;
   /** billNumberKey of every bill already loaded, so older bills are skipped too. */
   usedBillNumberKeys?: ReadonlySet<string>;
+  /**
+   * The student record the bill is for. Read inside the transaction: the bill
+   * gets the student's academic year, and if the student was promoted since
+   * the dues were worked out (`expectedYearKey` differs) nothing is saved.
+   * The record is also touched (lastPaymentAt), so a promotion running at the
+   * same moment retries and counts this payment.
+   */
+  student?: { collection: "students" | "leavingStudents"; id: string; expectedYearKey: string };
+}
+
+export class StudentYearChangedError extends Error {
+  constructor() {
+    super("This student was just promoted or moved. Search for the student again and re-enter the payment.");
+    this.name = "StudentYearChangedError";
+  }
 }
 
 /**
@@ -193,6 +213,15 @@ export async function saveFeeBill(
     const existing = await transaction.get(billRef);
     if (existing.exists()) {
       return { id: billRef.id, alreadySaved: true, billNumber: existing.data().billNumber };
+    }
+
+    let academicYear = "";
+    const studentRef = options.student ? doc(db, options.student.collection, options.student.id) : null;
+    if (studentRef && options.student) {
+      const studentSnap = await transaction.get(studentRef);
+      if (!studentSnap.exists()) throw new StudentYearChangedError();
+      academicYear = String(studentSnap.get("academicYear") ?? "").trim();
+      if (academicYear !== options.student.expectedYearKey) throw new StudentYearChangedError();
     }
 
     const counterRef = doc(db, BILL_COUNTER_COLLECTION, AUTO_BILL_COUNTER_DOC);
@@ -236,9 +265,11 @@ export async function saveFeeBill(
     transaction.set(billRef, {
       ...data,
       billNumber,
+      ...(academicYear ? { academicYear } : {}),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    if (studentRef) transaction.update(studentRef, { lastPaymentAt: serverTimestamp() });
 
     return { id: billRef.id, alreadySaved: false, billNumber };
   });
@@ -293,7 +324,7 @@ export function describeFeeError(error: unknown, fallback: string): string {
     // What the browser reports when the function isn't deployed (CORS/404) or the network failed.
     return "Can't reach the OTP service. If the Cloud Functions requestFeeBillOtp / confirmFeeBillChange haven't been deployed yet, deploy them (see FEE_BILL_OTP_SETUP.md); otherwise check your internet connection.";
   }
-  if (e?.message && (e.code?.startsWith("functions/") || error instanceof DuplicateBillNumberError)) return e.message;
+  if (e?.message && (e.code?.startsWith("functions/") || error instanceof DuplicateBillNumberError || error instanceof StudentYearChangedError)) return e.message;
   return fallback;
 }
 

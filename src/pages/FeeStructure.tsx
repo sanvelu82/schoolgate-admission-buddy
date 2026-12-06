@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { Fragment, useState, useEffect, useMemo, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,13 @@ import FeeConfiguration from "@/components/fees/FeeConfiguration";
 import { matchStudents } from "@/lib/studentSearch";
 import { fetchStudents } from "@/lib/firestoreService";
 import { type StudentFormData } from "@/lib/admissionTypes";
+import {
+  billsOfCurrentYear, billsOfEarlierYears, feeYearKey, yearLabelOf, studentRegKeys,
+  fetchLeavingStudents, getStudentRecord, subscribeAcademicYearSettings, type AcademicYearSettings,
+} from "@/lib/academicYearService";
+
+/** A student on this page; `leaving` = on the Ready to Leave list (finished school, fee may still be due). */
+type FeeStudent = StudentFormData & { id: string; leaving?: boolean; leavingYearLabel?: string };
 
 // Sections of this page, opened from the sidebar with /fees?tab=<value>.
 const FEE_TAB_INFO = {
@@ -42,7 +49,10 @@ const FeeStructurePage = () => {
   const activeTab: FeeTab = tabParam && tabParam in FEE_TAB_INFO ? (tabParam as FeeTab) : "collect";
   const [structures, setStructures] = useState<FeeStructure[]>([]);
   const [bills, setBills] = useState<FeeBill[]>([]);
-  const [allStudents, setAllStudents] = useState<(StudentFormData & { id: string })[]>([]);
+  const [allStudents, setAllStudents] = useState<FeeStudent[]>([]);
+  const [yearSettings, setYearSettings] = useState<AcademicYearSettings | null>(null);
+  // Edit Student Fee and the Pending report cover students still in school.
+  const activeStudents = useMemo(() => allStudents.filter((s) => !s.leaving), [allStudents]);
   const [isFetchingData, setIsFetchingData] = useState(true);
   const [studentsLoaded, setStudentsLoaded] = useState(false);
 
@@ -57,7 +67,7 @@ const FeeStructurePage = () => {
   // Tab 1: Collection State
   const [searchRegNo, setSearchRegNo] = useState("");
   const [searchingStudent, setSearchingStudent] = useState(false);
-  const [foundStudent, setFoundStudent] = useState<(StudentFormData & { id: string }) | null>(null);
+  const [foundStudent, setFoundStudent] = useState<FeeStudent | null>(null);
   const [matchingStudents, setMatchingStudents] = useState<any[]>([]);
   
   const [academicTotalDue, setAcademicTotalDue] = useState(0);
@@ -83,10 +93,31 @@ const FeeStructurePage = () => {
     setChangeAction(action);
   };
 
-  // Load students once on mount
+  // Load students once on mount: students in school plus the Ready to Leave
+  // list, whose pending fee can still be collected before the TC is issued.
   useEffect(() => {
-    fetchStudents().then(setAllStudents).catch(() => {}).finally(() => setStudentsLoaded(true));
+    Promise.all([fetchStudents(), fetchLeavingStudents().catch(() => [])])
+      .then(([active, leaving]) => setAllStudents([
+        ...active,
+        ...leaving.map((l) => ({ ...(l as unknown as StudentFormData), id: l.id, leaving: true, leavingYearLabel: l.leavingYearLabel })),
+      ]))
+      .catch(() => {})
+      .finally(() => setStudentsLoaded(true));
   }, []);
+
+  useEffect(() => subscribeAcademicYearSettings(setYearSettings), []);
+
+  // Opened with ?student=<id> (e.g. "Collect" on the Ready to Leave list): show that student.
+  const studentParam = searchParams.get("student");
+  const openedStudentParam = useRef<string | null>(null);
+  useEffect(() => {
+    if (!studentsLoaded || !studentParam || openedStudentParam.current === studentParam) return;
+    openedStudentParam.current = studentParam;
+    const target = allStudents.find((s) => s.id === studentParam);
+    if (target) void pickStudent(target);
+    else toast.error("That student was not found.");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [studentsLoaded, studentParam, allStudents]);
 
   // Subscribe to saved fee structures
   useEffect(() => {
@@ -114,10 +145,11 @@ const FeeStructurePage = () => {
 
   // Paid-so-far comes from the live bill list, so it updates by itself after
   // a payment, an edit or a delete (same rule as the mobile app's Fees tab).
+  // Only bills of the student's current academic year count: what was left
+  // unpaid in earlier years is already in the old balance.
   const { academic: academicPreviouslyPaid, bus: busPreviouslyPaid } = useMemo(() => {
     if (!foundStudent) return { academic: 0, bus: 0 };
-    const keys = [foundStudent.registrationNumber, foundStudent.admissionNumber].filter(Boolean);
-    return sumPaid(bills.filter((b) => keys.includes(b.regNo)));
+    return sumPaid(billsOfCurrentYear(foundStudent, bills));
   }, [bills, foundStudent]);
 
   // Any change to the payment form starts a new attempt.
@@ -211,7 +243,7 @@ const FeeStructurePage = () => {
     setMatchingStudents(studentsLoaded ? matchStudents(allStudents, value) : []);
   };
 
-  const pickStudent = async (student: StudentFormData & { id: string }) => {
+  const pickStudent = async (student: FeeStudent) => {
     if (foundStudent?.id !== student.id) resetPaymentForm();
     setSearchRegNo("");
     await selectStudentForFee(student);
@@ -283,8 +315,26 @@ const FeeStructurePage = () => {
     try {
       const regNo = foundStudent.registrationNumber || foundStudent.admissionNumber || "UNKNOWN";
 
-      // Use the latest bills from the server for the dues on this receipt.
-      const previousBills = await getFeeBillsByRegNo(regNo);
+      // Re-read the student: if the fee or the academic year changed since the
+      // student was opened (e.g. promoted on another computer), show it first.
+      const fresh = await getStudentRecord(foundStudent.id, !!foundStudent.leaving);
+      if (!fresh) {
+        toast.error("This student was moved or removed. Search for the student again.");
+        return;
+      }
+      const freshSplit = studentFeeSplit(fresh);
+      if (feeYearKey(fresh) !== feeYearKey(foundStudent) || freshSplit.academicFee !== academicTotalDue || freshSplit.busFee !== busTotalDue) {
+        setFoundStudent({ ...foundStudent, ...(fresh as Partial<FeeStudent>) });
+        setAcademicTotalDue(freshSplit.academicFee);
+        setBusTotalDue(freshSplit.busFee);
+        toast.warning("This student's fee was just changed. Check the balance and press Pay again.");
+        return;
+      }
+
+      // Use the latest bills from the server for the dues on this receipt
+      // (bills may be saved under the registration or the admission number).
+      const regKeys = studentRegKeys(fresh);
+      const previousBills = (await Promise.all((regKeys.length ? regKeys : [regNo]).map((k) => getFeeBillsByRegNo(k)))).flat();
       if (previousBills.some((b) => b.id === attemptKey)) {
         // This exact attempt already went through (e.g. a retry after a timeout).
         toast.success("Payment was already saved.");
@@ -294,7 +344,7 @@ const FeeStructurePage = () => {
           return;
         }
 
-        const paidBefore = sumPaid(previousBills.filter((b) => b.id !== attemptKey));
+        const paidBefore = sumPaid(billsOfCurrentYear(fresh, previousBills).filter((b) => b.id !== attemptKey));
         const academicBalanceBeforeThis = Math.max(0, academicTotalDue - paidBefore.academic);
         const busBalanceBeforeThis = Math.max(0, busTotalDue - paidBefore.bus);
 
@@ -320,7 +370,12 @@ const FeeStructurePage = () => {
           notes: paymentNotes
         };
 
-        const result = await saveFeeBill(billData, attemptKey, { autoNumber: useAutoNumber, usedBillNumberKeys: usedNumberKeys });
+        const result = await saveFeeBill(billData, attemptKey, {
+          autoNumber: useAutoNumber,
+          usedBillNumberKeys: usedNumberKeys,
+          // The bill gets the student's academic year; refused if the student was promoted meanwhile.
+          student: { collection: foundStudent.leaving ? "leavingStudents" : "students", id: foundStudent.id, expectedYearKey: feeYearKey(fresh) },
+        });
         if (result.alreadySaved) {
           toast.success("Payment was already saved.");
         } else if (billNumberKey(result.billNumber) !== billNumberKey(billNumberInput)) {
@@ -635,7 +690,10 @@ const FeeStructurePage = () => {
                       className="justify-start h-auto py-3 px-4 flex flex-col items-start gap-1"
                       onClick={() => pickStudent(s)}
                     >
-                      <div className="font-semibold text-slate-800">{s.studentFullName}</div>
+                      <div className="font-semibold text-slate-800">
+                        {s.studentFullName}
+                        {s.leaving && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">Ready to leave</span>}
+                      </div>
                       <div className="text-xs text-slate-500 flex flex-wrap gap-x-2 gap-y-0.5">
                         <span>Reg: {s.registrationNumber || "N/A"}</span>
                         <span>•</span>
@@ -660,6 +718,11 @@ const FeeStructurePage = () => {
                     Father: {foundStudent.fatherName || "—"}
                     <br/>
                     Class: {foundStudent.classApplyingFor} {foundStudent.section ? ` - ${foundStudent.section}` : ""}
+                    <br/>
+                    Academic year: {yearLabelOf(feeYearKey(foundStudent), yearSettings)}
+                    {foundStudent.leaving && (
+                      <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">Ready to leave</span>
+                    )}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
@@ -830,18 +893,22 @@ const FeeStructurePage = () => {
                       </thead>
                       <tbody>
                         {(() => {
-                          const studentBills = bills
-                            .filter(b => b.regNo === foundStudent.registrationNumber || b.regNo === foundStudent.admissionNumber)
-                            .sort((a, b) => {
+                          const newestFirst = (a: FeeBill, b: FeeBill) => {
                                const aDate = a.billDate || "";
                                const bDate = b.billDate || "";
                                if (aDate !== bDate) return bDate.localeCompare(aDate);
-                               const ta = a.createdAt?.seconds || 0;
-                               const tb = b.createdAt?.seconds || 0;
+                               const ta = (a.createdAt as { seconds?: number } | undefined)?.seconds || 0;
+                               const tb = (b.createdAt as { seconds?: number } | undefined)?.seconds || 0;
                                return tb - ta;
-                            });
-                            
-                          if (studentBills.length === 0) {
+                            };
+                          // This academic year's bills, then earlier years' bills (their
+                          // balance is the one stored on the bill; what stayed unpaid
+                          // is now part of the old balance).
+                          const studentBills = billsOfCurrentYear(foundStudent, bills).sort(newestFirst);
+                          const earlierBills = billsOfEarlierYears(foundStudent, bills).sort((a, b) =>
+                            feeYearKey(b).localeCompare(feeYearKey(a)) || newestFirst(a, b));
+
+                          if (studentBills.length === 0 && earlierBills.length === 0) {
                             return <tr><td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">No previous payments found.</td></tr>;
                           }
 
@@ -849,18 +916,37 @@ const FeeStructurePage = () => {
                           let runningBalance = (academicTotalDue + busTotalDue) - (academicPreviouslyPaid + busPreviouslyPaid);
                           runningBalance = Math.max(0, runningBalance);
 
-                          return studentBills.map((bill, index) => {
+                          const rows = [
+                            ...studentBills.map((bill) => {
+                              const displayBalance = runningBalance;
+                              // Add this payment back for the next older bill in the iteration
+                              runningBalance += Math.max(0, Number(bill.totalPaid || 0));
+                              return { bill, displayBalance, year: "" };
+                            }),
+                            ...earlierBills.map((bill) => ({
+                              bill,
+                              displayBalance: Math.max(0, Number(bill.balanceAmount || 0)),
+                              year: yearLabelOf(feeYearKey(bill), yearSettings),
+                            })),
+                          ];
+
+                          return rows.map(({ bill, displayBalance, year }, index) => {
                             const { date } = formatBillDateTime(bill);
                             const billNumber = bill.billNumber ? `BL-${String(bill.billNumber).padStart(4, "0")}` : "N/A";
                             const modeLabel = bill.paymentMode ? bill.paymentMode.charAt(0).toUpperCase() + bill.paymentMode.slice(1).replace("-", " ") : "N/A";
                             const paidThisTime = Math.max(0, Number(bill.totalPaid || 0));
-                            
-                            const displayBalance = runningBalance;
-                            // Add this payment back for the next older bill in the iteration
-                            runningBalance += paidThisTime;
+                            const firstOfYear = !!year && (index === 0 || rows[index - 1].year !== year);
 
                             return (
-                              <tr key={bill.id} className="border-b last:border-0 hover:bg-muted/20">
+                              <Fragment key={bill.id}>
+                              {firstOfYear && (
+                                <tr className="bg-muted/40 border-b">
+                                  <td colSpan={6} className="px-4 py-2 text-xs font-semibold text-muted-foreground">
+                                    Academic year {year} (closed; any unpaid amount was carried to the old balance)
+                                  </td>
+                                </tr>
+                              )}
+                              <tr className="border-b last:border-0 hover:bg-muted/20">
                                 <td className="px-4 py-3 font-semibold text-slate-900">{billNumber}</td>
                                 <td className="px-4 py-3">{date}</td>
                                 <td className="px-4 py-3"><span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">{modeLabel}</span></td>
@@ -880,6 +966,7 @@ const FeeStructurePage = () => {
                                   </div>
                                 </td>
                               </tr>
+                              </Fragment>
                             );
                           });
                         })()}
@@ -897,14 +984,14 @@ const FeeStructurePage = () => {
         {/* TAB: EDIT STUDENT FEE (fee parts + old balance) */}
         {/* ========================================================= */}
         <TabsContent value="edit-fee" className="space-y-4 outline-none">
-          <StudentFeeEditor students={allStudents} bills={bills} loading={!studentsLoaded} onSaved={handleStudentFeeSaved} />
+          <StudentFeeEditor students={activeStudents} bills={bills} loading={!studentsLoaded} onSaved={handleStudentFeeSaved} />
         </TabsContent>
 
         {/* ========================================================= */}
         {/* TAB: PENDING FEES REPORT */}
         {/* ========================================================= */}
         <TabsContent value="pending" className="space-y-4 outline-none">
-          <PendingFeeReportCard students={allStudents} bills={bills} loading={isFetchingData || !studentsLoaded} />
+          <PendingFeeReportCard students={activeStudents} bills={bills} loading={isFetchingData || !studentsLoaded} />
         </TabsContent>
 
         {/* ========================================================= */}
@@ -1021,13 +1108,13 @@ const FeeStructurePage = () => {
                             let displayBalance = Math.max(0, Number(bill.balanceAmount || 0)); // fallback
                             
                             const student = allStudents.find(s => s.registrationNumber === bill.regNo || s.admissionNumber === bill.regNo);
-                            if (student) {
-                               const baseBusFee = Number(student.vanFee || 0);
-                               const totalFinalFee = Number(student.finalFee || student.totalFee || 0);
-                               const baseAcademicFee = Math.max(0, totalFinalFee - baseBusFee);
-                               const currentTotalDue = baseAcademicFee + baseBusFee;
-                               
-                               const allTheirBills = bills.filter(b => b.regNo === bill.regNo).sort((a, b) => {
+                            // Live balance only for bills of the student's current academic
+                            // year; an earlier year's bill shows the balance stored on it.
+                            if (student && feeYearKey(student) === feeYearKey(bill)) {
+                               const split = studentFeeSplit(student); // includes old balance
+                               const currentTotalDue = split.academicFee + split.busFee;
+
+                               const allTheirBills = billsOfCurrentYear(student, bills).sort((a, b) => {
                                   const aDate = a.billDate || "";
                                const bDate = b.billDate || "";
                                if (aDate !== bDate) return bDate.localeCompare(aDate);

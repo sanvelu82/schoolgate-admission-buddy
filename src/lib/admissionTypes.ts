@@ -82,6 +82,12 @@ export interface StudentFormData {
   // collected as part of the academic fee.
   oldBalance?: number;
   oldBalanceNote?: string;
+  // Academic year the fee above belongs to ("2027-28"); missing = the year
+  // before the first promotion. Bills of other years don't count (see academicYearLogic).
+  academicYear?: string;
+  // Fee figures of each finished year, written when the student is promoted.
+  yearHistory?: unknown[];
+  lastPromotionBatchId?: string;
 
   // Step 10 - Certificates
   birthCertificateNumber: string;

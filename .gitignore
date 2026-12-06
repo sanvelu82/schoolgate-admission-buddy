@@ -28,6 +28,7 @@ dist-ssr
 
 schoolgate_app/*.apk
 *.mjs
+!functions/test/*.mjs
 *.apk
 
 # Local test secrets for the Firebase emulator (never commit)

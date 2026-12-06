@@ -26,6 +26,7 @@ import Pickup from "./pages/Pickup";
 import Notifications from "./pages/Notifications";
 import AcademicCalendar from "./pages/AcademicCalendar";
 import AppPinReset from "./pages/AppPinReset";
+import Promotion from "./pages/Promotion";
 
 const queryClient = new QueryClient();
 
@@ -57,6 +58,7 @@ const App = () => (
               <Route path="/" element={<Dashboard />} />
               <Route path="/admission" element={<Admission />} />
               <Route path="/students" element={<Students />} />
+              <Route path="/promotion" element={<Promotion />} />
               <Route path="/pickup" element={<Pickup />} />
               <Route path="/fees" element={<FeeStructure />} />
               <Route path="/fee-structure" element={<FeeStructure />} />

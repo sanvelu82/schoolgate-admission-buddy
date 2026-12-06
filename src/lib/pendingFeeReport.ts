@@ -1,11 +1,12 @@
 // Pending-fee report (class / section wise) and its CSV.
 // Fees and paid amounts are worked out exactly like the Collect Fee screen:
-// fee split from the student record (studentFeeSplit), paid = sum of all the
-// student's bills (matched by registration or admission number), balance =
-// fee − paid, never below 0.
+// fee split from the student record (studentFeeSplit), paid = sum of the
+// student's bills of the student's current academic year (matched by
+// registration or admission number), balance = fee − paid, never below 0.
 
 import { CLASS_OPTIONS } from "./admissionTypes";
 import { studentFeeSplit, sumPaid, toAmount } from "./feeBillLogic";
+import { feeYearKey } from "../../functions/src/academicYearLogic";
 
 export interface ReportStudent {
   id?: string;
@@ -18,6 +19,8 @@ export interface ReportStudent {
   totalFee?: unknown;
   vanFee?: unknown;
   oldBalance?: unknown;
+  /** Academic year of the fee (missing = before the first promotion). */
+  academicYear?: unknown;
 }
 
 export interface ReportBill {
@@ -30,6 +33,7 @@ export interface ReportBill {
   totalPaid?: unknown;
   paymentMode?: string;
   createdAt?: unknown;
+  academicYear?: unknown;
 }
 
 export interface PendingFeeRow {
@@ -113,7 +117,12 @@ export function buildPendingFeeRows(students: ReportStudent[], bills: ReportBill
 
     // Same matching as Collect Fee: bills saved under either number.
     const keys = [...new Set([s.registrationNumber, s.admissionNumber].map((k) => (k ?? "").trim()).filter(Boolean))];
-    const studentBills = keys.flatMap((k) => billsByRegNo.get(k) ?? []).sort(compareBillsOldestFirst);
+    // Only bills of the student's current academic year (earlier years' dues are in the old balance).
+    const year = feeYearKey(s);
+    const studentBills = keys
+      .flatMap((k) => billsByRegNo.get(k) ?? [])
+      .filter((b) => feeYearKey(b) === year)
+      .sort(compareBillsOldestFirst);
 
     // academicDue includes old balance, exactly as on Collect Fee.
     const { academicFee: academicDue, busFee } = studentFeeSplit(s);

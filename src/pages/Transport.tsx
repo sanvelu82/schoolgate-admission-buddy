@@ -38,6 +38,8 @@ import { RouteMap, type RouteStop } from "@/components/transport/RouteMap";
 import { LiveTracking } from "@/components/transport/LiveTracking";
 import { TransportStaff } from "@/components/transport/TransportStaff";
 import { cn } from "@/lib/utils";
+import StopFeeApplyDialog from "@/components/fees/StopFeeApplyDialog";
+import type { StopFeeChange } from "@/lib/academicYearService";
 import {
   Th, SearchInput, StatusPill, Chip, TimePair, Avatar, EmptyMessage,
 } from "@/components/transport/TransportUI";
@@ -85,6 +87,7 @@ const Transport = () => {
 
   // Stop dialog
   const [stopDialogOpen, setStopDialogOpen] = useState(false);
+  const [stopFeeChanges, setStopFeeChanges] = useState<StopFeeChange[] | null>(null);
   const [stopForm, setStopForm] = useState<Omit<BusStop, "id">>(EMPTY_STOP);
   const [editingStopId, setEditingStopId] = useState<string | null>(null);
   const [stopLoading, setStopLoading] = useState(false);
@@ -347,8 +350,14 @@ const Transport = () => {
     setStopLoading(true);
     try {
       if (editingStopId) {
+        const before = stops.find((s) => s.id === editingStopId);
         await updateStop(editingStopId, stopForm);
         toast.success("Stop updated");
+        const oldFee = before?.busFee ?? 0;
+        const newFee = stopForm.busFee ?? 0;
+        if (before && oldFee !== newFee) {
+          setStopFeeChanges([{ stopId: editingStopId, stopName: before.name, oldFee, newFee }]);
+        }
       } else {
         await addStop(stopForm);
         toast.success("Stop added");
@@ -2428,6 +2437,9 @@ const Transport = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Bus fee of a stop changed → offer to update the students at that stop. */}
+      <StopFeeApplyDialog changes={stopFeeChanges} onClose={() => setStopFeeChanges(null)} />
     </div>
   );
 };

@@ -2,7 +2,7 @@ import {
   UserPlus, Users, IndianRupee, Bus, Boxes, PackagePlus, ScanLine, Send, GraduationCap,
   HeartHandshake, LayoutDashboard, ShieldCheck, CheckCircle2, ClipboardCheck,
   Wallet, History, FileSpreadsheet, UserPen, Settings2, UserCog, MapPin, Route, Navigation,
-  Bell, BookOpen, Megaphone, MessageSquareHeart, School, CalendarDays, KeyRound,
+  Bell, BookOpen, Megaphone, MessageSquareHeart, School, CalendarDays, KeyRound, ArrowUpCircle, DoorOpen,
   type LucideIcon,
 } from "lucide-react";
 
@@ -23,6 +23,8 @@ export const navGroups: NavGroup[] = [
       { title: "Student List", url: "/students", icon: Users },
       { title: "Emergency Pickup", url: "/pickup", icon: ShieldCheck },
       { title: "Daily Attendance", url: "/attendance", icon: ClipboardCheck },
+      { title: "Promote Students", url: "/promotion?tab=promote", icon: ArrowUpCircle },
+      { title: "Ready to Leave", url: "/promotion?tab=leaving", icon: DoorOpen },
     ],
   },
   {
@@ -111,7 +113,7 @@ export const navGroups: NavGroup[] = [
 ];
 
 /** Tab a page shows when its URL has no `?tab=`. */
-const DEFAULT_TAB: Record<string, string> = { "/fees": "collect", "/notifications": "homework" };
+const DEFAULT_TAB: Record<string, string> = { "/fees": "collect", "/notifications": "homework", "/promotion": "promote" };
 
 /** Active check that understands `?tab=` sub-pages (same rules as the old nav). */
 export function isItemActive(url: string, pathname: string, search: string) {

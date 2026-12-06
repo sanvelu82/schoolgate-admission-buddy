@@ -8,12 +8,17 @@
 //                            audit record with the old values, and recalculates
 //                            the stored balances of the student's later bills.
 //
+// Bills are grouped by academic year (`academicYear`, see academicYearLogic.ts):
+// recalculation only touches bills of the changed bill's year. If that year is
+// already closed (the student was promoted), the amount carried into the
+// current year (`oldBalance`) is corrected by the same difference.
+//
 // Deleted bills are removed from `feeBills` (so every balance — website and
 // mobile app, including older app versions — updates immediately) and a full
 // copy is kept in `feeBillAudit`.
 
 import * as crypto from "crypto";
-import { FieldValue, getFirestore, type DocumentData, type DocumentSnapshot } from "firebase-admin/firestore";
+import { FieldValue, getFirestore, type DocumentData, type DocumentReference, type DocumentSnapshot } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { defineSecret } from "firebase-functions/params";
 import { logger } from "firebase-functions";
@@ -30,10 +35,12 @@ import {
   otpMatches,
   recalcBillsFrom,
   studentFeeSplit,
+  toAmount,
   validateBillEdit,
   type BillEdit,
   type BillForBalance,
 } from "./feeLogic.js";
+import { LEAVING_STUDENTS_COLLECTION, feeYearKey, oldBalanceAfterClosedBillChange, type YearHistoryEntry } from "./academicYearLogic.js";
 
 // Set with: npx firebase-tools functions:secrets:set FEE_OTP_GMAIL_USER (etc.)
 const GMAIL_USER = defineSecret("FEE_OTP_GMAIL_USER");
@@ -236,24 +243,57 @@ export const confirmFeeBillChange = onCall({ region: REGION, maxInstances: 3 }, 
     const bill = billSnap.data()!;
     const regNo = String(bill.regNo ?? "");
 
-    // Student + all their bills (bills may be stored under reg no or admission no).
+    // Student (in school, or on the Ready to Leave list) + their bills of the
+    // same academic year as this bill (bills may be stored under reg no or admission no).
     let student: DocumentData | null = null;
+    let studentRef: DocumentReference | null = null;
     if (regNo) {
-      const byReg = await tx.get(db.collection(STUDENTS).where("registrationNumber", "==", regNo).limit(1));
-      const byAdm = byReg.empty ? await tx.get(db.collection(STUDENTS).where("admissionNumber", "==", regNo).limit(1)) : null;
-      student = byReg.docs[0]?.data() ?? byAdm?.docs[0]?.data() ?? null;
+      for (const col of [STUDENTS, LEAVING_STUDENTS_COLLECTION]) {
+        const byReg = await tx.get(db.collection(col).where("registrationNumber", "==", regNo).limit(1));
+        const byAdm = byReg.empty ? await tx.get(db.collection(col).where("admissionNumber", "==", regNo).limit(1)) : null;
+        const hit = byReg.docs[0] ?? byAdm?.docs[0];
+        if (hit) {
+          student = hit.data();
+          studentRef = hit.ref;
+          break;
+        }
+      }
     }
     const regKeys = Array.from(
       new Set([regNo, student?.registrationNumber, student?.admissionNumber].map((v) => String(v ?? "").trim()).filter(Boolean)),
     );
+    const billYear = feeYearKey(bill);
     const studentBillSnaps = regKeys.length
-      ? (await tx.get(db.collection(BILLS).where("regNo", "in", regKeys))).docs
+      ? (await tx.get(db.collection(BILLS).where("regNo", "in", regKeys))).docs.filter((d) => feeYearKey(d.data()) === billYear)
       : [billSnap];
     const billsBefore = studentBillSnaps.map(toBalanceBill);
     if (!billsBefore.some((b) => b.id === billId)) billsBefore.push(toBalanceBill(billSnap));
     const target = billsBefore.find((b) => b.id === billId)!;
-    const fees = student ? studentFeeSplit(student) : null;
+    // A bill of a year the student has already been promoted out of.
+    const closedYear = !!student && feeYearKey(student) !== billYear;
+    const fees = student && !closedYear ? studentFeeSplit(student) : null;
     const startDues = duesBefore(target, billsBefore, fees);
+
+    // Closed year: what stayed unpaid was carried into the current old balance,
+    // so a change to this bill changes that carried amount by the same difference.
+    let oldBalanceFix: { before: number; after: number; delta: number; history: YearHistoryEntry[] } | null = null;
+    if (closedYear && student && studentRef) {
+      const paidBefore = toAmount(bill.academicPaid) + toAmount(bill.busPaid);
+      const paidAfter = edit ? edit.totalPaid : 0;
+      const fix = oldBalanceAfterClosedBillChange(student, billYear, paidBefore, paidAfter);
+      if (!fix.ok) throw new HttpsError("failed-precondition", fix.message);
+      if (fix.delta !== 0) {
+        const history = [...(student.yearHistory as YearHistoryEntry[])];
+        const last = history[history.length - 1];
+        history[history.length - 1] = {
+          ...last,
+          academicPaid: Math.max(0, toAmount(last.academicPaid) - toAmount(bill.academicPaid) + (edit ? edit.academicPaid : 0)),
+          busPaid: Math.max(0, toAmount(last.busPaid) - toAmount(bill.busPaid) + (edit ? edit.busPaid : 0)),
+          pendingCarried: Math.max(0, toAmount(last.pendingCarried) + fix.delta),
+        };
+        oldBalanceFix = { before: toAmount(student.oldBalance), after: fix.oldBalance, delta: fix.delta, history };
+      }
+    }
 
     const oldKey = billNumberKey(bill.billNumber);
     const oldNumberRef = oldKey ? db.collection(BILL_NUMBERS).doc(oldKey) : null;
@@ -283,6 +323,17 @@ export const confirmFeeBillChange = onCall({ region: REGION, maxInstances: 3 }, 
     // ── writes ──
     const auditRef = db.collection(AUDIT).doc();
     const oldValues = { ...bill };
+    if (oldBalanceFix && studentRef) {
+      tx.update(studentRef, {
+        oldBalance: oldBalanceFix.after,
+        yearHistory: oldBalanceFix.history,
+        feeUpdatedAt: FieldValue.serverTimestamp(),
+        feeUpdatedBy: actor,
+      });
+    }
+    const oldBalanceAdjustment = oldBalanceFix
+      ? { before: oldBalanceFix.before, after: oldBalanceFix.after, delta: oldBalanceFix.delta, billYear: billYear || null }
+      : null;
 
     if (edit) {
       const billsAfter = billsBefore.map((b) =>
@@ -326,6 +377,7 @@ export const confirmFeeBillChange = onCall({ region: REGION, maxInstances: 3 }, 
         studentName: bill.studentName ?? "",
         oldValues,
         newValues: edit,
+        oldBalanceAdjustment,
         reason,
         performedBy: actor,
         otpId,
@@ -349,6 +401,7 @@ export const confirmFeeBillChange = onCall({ region: REGION, maxInstances: 3 }, 
         regNo,
         studentName: bill.studentName ?? "",
         oldValues,
+        oldBalanceAdjustment,
         reason,
         performedBy: actor,
         otpId,

@@ -20,6 +20,9 @@ import {
 import { httpsCallable } from "firebase/functions";
 import { db, cloudFunctions } from "./firebase";
 import type { StudentFormData } from "./admissionTypes";
+import {
+  ACADEMIC_YEAR_SETTINGS_COLLECTION, ACADEMIC_YEAR_SETTINGS_DOC, currentYearKey, type AcademicYearSettings,
+} from "../../functions/src/academicYearLogic";
 
 const STUDENTS_COLLECTION = "students";
 // Separate collection that stores parent photos keyed by phone number
@@ -883,6 +886,10 @@ export async function saveStudent(data: StudentFormData): Promise<StudentFormDat
     }
   }
 
+  // New students join the current academic year (none before the first promotion).
+  const yearSnap = await getDoc(doc(db, ACADEMIC_YEAR_SETTINGS_COLLECTION, ACADEMIC_YEAR_SETTINGS_DOC));
+  const academicYear = currentYearKey(yearSnap.exists() ? (yearSnap.data() as AcademicYearSettings) : null);
+
   const payload: StudentFormData = {
     ...data,
     registrationNumber,
@@ -890,6 +897,7 @@ export async function saveStudent(data: StudentFormData): Promise<StudentFormDat
     fatherPhoto: fatherPhotoUrl,
     motherPhoto: motherPhotoUrl,
     parentIdNumber: data.parentIdNumber,
+    ...(academicYear ? { academicYear } : {}),
   };
 
   const saved = await registerStudentViaCallable(payload);
@@ -1103,7 +1111,29 @@ export async function deleteStudent(id: string): Promise<void> {
       throw new Error(`Student ${id} not found`);
     }
 
-    const student = { ...studentDocSnap.data(), id: studentDocSnap.id } as StudentFormData & { id: string };
+    await cleanupRemovedStudent(id, studentDocSnap.data() as Partial<StudentFormData>);
+
+    // Step 3: Delete the student document itself
+    await deleteDoc(studentDocRef);
+
+    console.log(`Student ${id} deleted successfully with all related data cleaned up`);
+  } catch (err) {
+    console.error(`Error deleting student ${id}:`, err);
+    throw err;
+  }
+}
+
+/** Students who finished school and wait for their TC (see academicYearService). */
+const LEAVING_STUDENTS_COLLECTION = "leavingStudents";
+
+/**
+ * Clean up after a student record is removed for good (from the student list
+ * or from the Ready to Leave list): delete the student's photo and drop the
+ * student from the parent record, deleting the parent when no child is left
+ * (children on the Ready to Leave list still count). Fee bills are kept.
+ */
+export async function cleanupRemovedStudent(id: string, data: Partial<StudentFormData>): Promise<void> {
+    const student = { ...data, id } as StudentFormData & { id: string };
 
     // Step 1: Delete student photos from Cloudinary
     if (student.registrationNumber) {
@@ -1142,19 +1172,19 @@ export async function deleteStudent(id: string): Promise<void> {
         continue;
       }
 
-      // Legacy parent docs without studentIds: derive children from students collection.
-      const [fatherStudents, motherStudents] = await Promise.all([
-        getDocs(query(collection(db, STUDENTS_COLLECTION), where("fatherMobile", "==", phone))),
-        getDocs(query(collection(db, STUDENTS_COLLECTION), where("motherMobile", "==", phone))),
-      ]);
+      // Legacy parent docs without studentIds: derive children from the students
+      // collection and the Ready to Leave list.
+      const linked = await Promise.all(
+        [STUDENTS_COLLECTION, LEAVING_STUDENTS_COLLECTION].flatMap((col) => [
+          getDocs(query(collection(db, col), where("fatherMobile", "==", phone))),
+          getDocs(query(collection(db, col), where("motherMobile", "==", phone))),
+        ]),
+      );
 
       const linkedStudentIds = new Set<string>();
-      fatherStudents.docs.forEach((docSnap) => {
+      linked.forEach((snap) => snap.docs.forEach((docSnap) => {
         if (docSnap.id !== id) linkedStudentIds.add(docSnap.id);
-      });
-      motherStudents.docs.forEach((docSnap) => {
-        if (docSnap.id !== id) linkedStudentIds.add(docSnap.id);
-      });
+      }));
 
       if (linkedStudentIds.size === 0) {
         await deleteFromCloudinary(`${phone}_father`);
@@ -1167,15 +1197,6 @@ export async function deleteStudent(id: string): Promise<void> {
         });
       }
     }
-
-    // Step 3: Delete the student document itself
-    await deleteDoc(studentDocRef);
-
-    console.log(`Student ${id} deleted successfully with all related data cleaned up`);
-  } catch (err) {
-    console.error(`Error deleting student ${id}:`, err);
-    throw err;
-  }
 }
 
 // Legacy — kept for backward compat.

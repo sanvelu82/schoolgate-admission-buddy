@@ -676,7 +676,7 @@ const Students = () => {
               <Step5Address data={editDraft} onChange={handleDraftChange} />
               <Step6Photos data={editDraft} onChange={handleDraftChange} />
               <Step7Transport data={editDraft} onChange={handleDraftChange} />
-              <Step8Fees data={editDraft} onChange={handleDraftChange} />
+              <Step8Fees data={editDraft} onChange={handleDraftChange} keepStoredFee />
               <Step9RTE data={editDraft} onChange={handleDraftChange} />
               <Step10Certificate data={editDraft} onChange={handleDraftChange} />
 

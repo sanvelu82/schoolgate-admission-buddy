@@ -9,6 +9,8 @@ import { CLASS_OPTIONS } from "@/lib/admissionTypes";
 import { saveFeeStructure, updateFeeStructure, type FeeStructure } from "@/lib/feeService";
 import { subscribeStops, updateStop, type BusStop } from "@/lib/transportService";
 import { compareClasses } from "@/lib/pendingFeeReport";
+import StopFeeApplyDialog from "@/components/fees/StopFeeApplyDialog";
+import type { StopFeeChange } from "@/lib/academicYearService";
 
 interface Props {
   structures: FeeStructure[];
@@ -29,8 +31,9 @@ function parseFee(text: string): number | null {
  * Fees page → Configuration.
  *  • Academic fee per class (feeStructure): pre-fills the academic fee on new admissions.
  *  • Bus fee per stop (the stop's busFee, same value as Transport → Manage Stops):
- *    used as the bus fee when a stop is picked on a new admission.
- * Changing these doesn't change students already admitted; use Edit Student Fee for them.
+ *    used as the bus fee when a stop is picked on a new admission. After a change
+ *    the students at that stop (current academic year) can be updated in one go.
+ * Academic fee changes don't change students already admitted; use Edit Student Fee for them.
  * Unsaved typing is kept even if the saved data refreshes in the background.
  */
 export default function FeeConfiguration({ structures, loading }: Props) {
@@ -112,13 +115,23 @@ export default function FeeConfiguration({ structures, loading }: Props) {
   });
   const busInvalid = Object.values(busDraft).some((t) => parseFee(t) === null);
 
+  // After saving, offer to update the students at the changed stops.
+  const [stopFeeChanges, setStopFeeChanges] = useState<StopFeeChange[] | null>(null);
+
   const saveBus = async () => {
     if (busInvalid) return toast.error("Enter whole rupee amounts only.");
     setSavingBus(true);
     try {
-      await Promise.all(busChanges.map(([id, text]) => updateStop(id, { busFee: parseFee(text)! })));
+      const changes: StopFeeChange[] = busChanges.map(([id, text]) => ({
+        stopId: id,
+        stopName: sortedStops.find((s) => s.id === id)?.name ?? "",
+        oldFee: savedBus(id),
+        newFee: parseFee(text)!,
+      }));
+      await Promise.all(changes.map((c) => updateStop(c.stopId, { busFee: c.newFee })));
       toast.success(`Bus fee saved for ${busChanges.length} ${busChanges.length === 1 ? "stop" : "stops"}.`);
       setBusDraft({});
+      setStopFeeChanges(changes);
     } catch {
       toast.error("Couldn't save the bus fees. Please try again.");
     } finally {
@@ -277,8 +290,11 @@ export default function FeeConfiguration({ structures, loading }: Props) {
       </Card>
 
       <p className="xl:col-span-2 text-xs text-muted-foreground">
-        These fees apply to new admissions. Students already admitted keep their fee; change it for a student in Fee Management → Edit Student Fee.
+        These fees apply to new admissions and to students when they are promoted to the next academic year.
+        When you change a stop's bus fee you can update the students at that stop at once; to change one student's fee use Fee Management → Edit Student Fee.
       </p>
+
+      <StopFeeApplyDialog changes={stopFeeChanges} onClose={() => setStopFeeChanges(null)} />
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { StudentFormData } from "@/lib/admissionTypes";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -10,23 +10,38 @@ import { getFeeStructureByGrade } from "@/lib/feeService";
 interface Props {
   data: StudentFormData;
   onChange: (updates: Partial<StudentFormData>) => void;
+  /**
+   * Editing a saved student: keep the stored fee when the form opens and only
+   * fill in the class's configured fee if the class is changed. (The configured
+   * fee may already be next academic year's while the student is still in this one.)
+   */
+  keepStoredFee?: boolean;
 }
 
-export const Step8Fees = ({ data, onChange }: Props) => {
+export const Step8Fees = ({ data, onChange, keepStoredFee = false }: Props) => {
+  // Class the stored fee belongs to (edit mode): no refill while the class stays the same.
+  const storedFeeClass = useRef(keepStoredFee ? data.classApplyingFor : null);
   const calcTotal = (acadFee: number, vanFee: number, addFees: { name: string; amount: number }[]) => {
     return acadFee + vanFee + addFees.reduce((sum, f) => sum + f.amount, 0);
   };
 
   useEffect(() => {
+    if (storedFeeClass.current !== null && data.classApplyingFor === storedFeeClass.current) return;
     if (!data.classApplyingFor) return;
 
     let active = true;
     getFeeStructureByGrade(data.classApplyingFor)
       .then((structure) => {
         if (!active || !structure) return;
-        const total = calcTotal(structure.academicFee ?? 0, data.vanFee, data.additionalFees);
+        // Fee parts set for the class (books, exam …) fill an empty list; typed ones are kept.
+        const classParts = (Array.isArray(structure.additionalFees) ? structure.additionalFees : [])
+          .filter((p) => p && String(p.name ?? "").trim() && Number(p.amount) > 0)
+          .map((p) => ({ name: String(p.name).trim(), amount: Number(p.amount) }));
+        const additionalFees = data.additionalFees.length === 0 && classParts.length ? classParts : data.additionalFees;
+        const total = calcTotal(structure.academicFee ?? 0, data.vanFee, additionalFees);
         onChange({
           academicFee: structure.academicFee ?? 0,
+          ...(additionalFees !== data.additionalFees ? { additionalFees } : {}),
           totalFee: total,
           finalFee: total - data.rteAmount - (data.scholarshipAmount || 0),
         });

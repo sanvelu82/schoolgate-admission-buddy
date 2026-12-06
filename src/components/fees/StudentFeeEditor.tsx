@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { authService } from "@/lib/authService";
 import { studentFeeSplit, sumPaid } from "@/lib/feeBillLogic";
 import { matchStudents } from "@/lib/studentSearch";
+import { billsOfCurrentYear } from "../../../functions/src/academicYearLogic";
 import {
   computeFeeTotals, prepareFeeUpdate, readFeeDetails, saveStudentFeeDetails, storedTotalsDiffer,
   type StoredStudentFee, type StudentFeeDetails,
@@ -103,8 +104,8 @@ export default function StudentFeeEditor({ students, bills, loading, onSaved }: 
   const before = useMemo(() => (student ? readFeeDetails(student) : null), [student]);
   const paid = useMemo(() => {
     if (!student) return { academic: 0, bus: 0 };
-    const keys = [student.registrationNumber, student.admissionNumber].filter(Boolean);
-    return sumPaid(bills.filter((b) => keys.includes(b.regNo)));
+    // Only this academic year's bills (earlier years' dues are in the old balance).
+    return sumPaid(billsOfCurrentYear(student, bills));
   }, [bills, student]);
 
   const after = form ? fromForm(form) : null;

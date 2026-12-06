@@ -144,3 +144,16 @@ describe("CSV", () => {
     expect(pendingFeeFileName({ className: ALL, section: ALL }, d)).toBe("Pending_Fees_All-Classes_All-Sections_04-12-2026.csv");
   });
 });
+
+describe("pending fee report across academic years", () => {
+  it("counts only bills of the student's current academic year", () => {
+    const promoted = [{ registrationNumber: "R1", studentFullName: "Promoted", classApplyingFor: "I", section: "A", finalFee: 20000, vanFee: 0, oldBalance: 3000, academicYear: "2027-28" }];
+    const yearBills = [
+      { regNo: "R1", academicPaid: 17000, busPaid: 0, billDate: "2027-01-10" }, // 2026-27 (legacy): already settled into the old balance
+      { regNo: "R1", academicPaid: 5000, busPaid: 0, billDate: "2027-06-10", academicYear: "2027-28" },
+    ];
+    const [row] = buildPendingFeeRows(promoted, yearBills, { className: ALL, section: ALL });
+    expect(row).toMatchObject({ academicFee: 20000, oldBalance: 3000, academicPaid: 5000, totalBalance: 18000 });
+    expect(row.bills).toHaveLength(1);
+  });
+});
