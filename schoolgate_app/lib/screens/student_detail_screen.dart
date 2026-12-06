@@ -602,12 +602,20 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
               return _buildEmptyState('Could not load payments', message: 'Check your internet connection and try again.', icon: Icons.cloud_off_rounded);
             }
 
-            final docs = feeSnapshot.data?.docs ?? [];
-            docs.sort((a, b) {
+            // Only bills of the student's current academic year count. What was
+            // left unpaid in earlier years is already in the old balance (the
+            // website carries it over when the student is promoted).
+            final String studentYear = (studentData['academicYear'] ?? '').toString().trim();
+            String yearOf(QueryDocumentSnapshot d) => ((d.data() as Map<String, dynamic>)['academicYear'] ?? '').toString().trim();
+            int newestFirst(QueryDocumentSnapshot a, QueryDocumentSnapshot b) {
               final da = _parseDate((a.data() as Map<String, dynamic>)['createdAt'] ?? (a.data() as Map<String, dynamic>)['updatedAt']);
               final db = _parseDate((b.data() as Map<String, dynamic>)['createdAt'] ?? (b.data() as Map<String, dynamic>)['updatedAt']);
               return db.compareTo(da);
-            });
+            }
+            final allDocs = feeSnapshot.data?.docs ?? [];
+            final docs = allDocs.where((d) => yearOf(d) == studentYear).toList()..sort(newestFirst);
+            final earlierDocs = allDocs.where((d) => yearOf(d) != studentYear).toList()
+              ..sort((a, b) => yearOf(b).compareTo(yearOf(a)) != 0 ? yearOf(b).compareTo(yearOf(a)) : newestFirst(a, b));
 
             double totalAcademicPaid = 0;
             double totalBusPaid = 0;
@@ -681,7 +689,8 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                 // Detailed Breakdown Cards
                 Row(
                   children: [
-                    Expanded(child: _buildBalanceCard('School fee due', academicBalance, totalAcademicFee, totalAcademicPaid, Icons.school)),
+                    Expanded(child: _buildBalanceCard('School fee due', academicBalance, totalAcademicFee, totalAcademicPaid, Icons.school,
+                        note: oldBalance > 0 ? 'Includes old balance ${formatRupees(oldBalance)}' : null)),
                     const SizedBox(width: 16),
                     Expanded(child: _buildBalanceCard('Bus fee due', busBalance, totalBusFee, totalBusPaid, Icons.directions_bus)),
                   ],
@@ -692,23 +701,45 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                 const SizedBox(height: 12),
 
                 if (docs.isEmpty)
-                  const ZestEmptyState(compact: true, icon: Icons.receipt_long_rounded, title: 'No payments yet', message: 'Receipts appear here after each payment at the school office.'),
-                
+                  ZestEmptyState(compact: true, icon: Icons.receipt_long_rounded, title: earlierDocs.isEmpty ? 'No payments yet' : 'No payments this year yet', message: 'Receipts appear here after each payment at the school office.'),
+
                 ...(() {
                   double runningBalance = totalBalance;
                   final List<Widget> transactionCards = [];
-                  for (var i = 0; i < docs.length; i++) {
-                    final d = docs[i];
+                  // This year's receipts (with the running balance), then earlier years' receipts.
+                  final entries = <MapEntry<QueryDocumentSnapshot, String?>>[
+                    for (final d in docs) MapEntry(d, null),
+                    for (final d in earlierDocs) MapEntry(d, yearOf(d)),
+                  ];
+                  String? lastEarlierYear;
+                  bool earlierHeadingShown = false;
+                  for (var i = 0; i < entries.length; i++) {
+                    final d = entries[i].key;
+                    final earlierYear = entries[i].value;
                     final data = d.data() as Map<String, dynamic>;
                     final acadPaid = _toDouble(data['academicPaid']);
                     final bPaid = _toDouble(data['busPaid']);
                     final totPaid = _toDouble(data['totalPaid']);
                     final date = _parseDate(data['createdAt'] ?? data['updatedAt']);
                     final billNo = data['billNumber']?.toString() ?? '';
-                    
-                    final double displayBalance = runningBalance;
-                    // Add this payment back for the next older receipt
-                    runningBalance += totPaid.toDouble();
+
+                    final String balanceText;
+                    if (earlierYear == null) {
+                      balanceText = 'Balance ${formatRupees(runningBalance)}';
+                      // Add this payment back for the next older receipt
+                      runningBalance += totPaid.toDouble();
+                    } else {
+                      balanceText = earlierYear.isEmpty ? 'Earlier year' : 'Year $earlierYear';
+                      if (!earlierHeadingShown || earlierYear != lastEarlierYear) {
+                        transactionCards.add(Padding(
+                          padding: const EdgeInsets.only(top: 8, bottom: 10),
+                          child: Text(earlierYear.isEmpty ? 'Earlier academic years' : 'Academic year $earlierYear',
+                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: p.textSecondary)),
+                        ));
+                        earlierHeadingShown = true;
+                        lastEarlierYear = earlierYear;
+                      }
+                    }
 
                     transactionCards.add(
                       Container(
@@ -740,7 +771,7 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                                 crossAxisAlignment: CrossAxisAlignment.end,
                                 children: [
                                   Text(formatRupees(totPaid), style: TextStyle(color: p.success, fontWeight: FontWeight.w700, fontSize: 16)),
-                                  Text('Balance ${formatRupees(displayBalance)}', style: TextStyle(color: p.textTertiary, fontWeight: FontWeight.w600, fontSize: 12)),
+                                  Text(balanceText, style: TextStyle(color: p.textTertiary, fontWeight: FontWeight.w600, fontSize: 12)),
                                 ],
                               ),
                             ),
@@ -843,7 +874,7 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
     return d == d.roundToDouble() ? d.toStringAsFixed(0) : d.toString();
   }
 
-  Widget _buildBalanceCard(String title, double balance, double total, double paid, IconData icon) {
+  Widget _buildBalanceCard(String title, double balance, double total, double paid, IconData icon, {String? note}) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -870,6 +901,10 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
           ),
           const SizedBox(height: 6),
           Text('of ${formatRupees(total)}', style: TextStyle(color: p.textTertiary, fontSize: 11.5)),
+          if (note != null) ...[
+            const SizedBox(height: 4),
+            Text(note, style: TextStyle(color: p.warning, fontSize: 11.5, fontWeight: FontWeight.w600)),
+          ],
         ],
       ),
     );
