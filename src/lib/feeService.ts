@@ -44,6 +44,8 @@ export interface FeeBill {
   balanceAmount: number;
   paymentMode: "cash" | "upi" | "card" | "bank-transfer";
   notes?: string;
+  /** Office user who took the payment, printed on the receipt. Missing on older bills. */
+  receivedBy?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
   lastEditedBy?: string;
@@ -292,10 +294,10 @@ export async function requestFeeBillOtp(
   billId: string,
   action: FeeBillChangeAction,
   actor: string,
-): Promise<{ otpId: string; ttlSeconds: number }> {
+): Promise<{ otpId: string; ttlSeconds: number; sentTo?: string }> {
   const callable = httpsCallable<
     { billId: string; action: FeeBillChangeAction; actor: string },
-    { otpId: string; ttlSeconds: number }
+    { otpId: string; ttlSeconds: number; sentTo?: string }
   >(cloudFunctions, "requestFeeBillOtp");
   const res = await callable({ billId, action, actor });
   return res.data;

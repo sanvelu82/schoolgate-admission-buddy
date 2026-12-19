@@ -18,6 +18,8 @@ import {
 import {
   newPaymentAttemptKey, studentFeeSplit, sumPaid, toAmount, billNumberKey, billNumberMatches, usedBillNumberKeys,
 } from "@/lib/feeBillLogic";
+import { describeReceiptError, printFeeReceipt } from "@/lib/feeReceiptService";
+import { authService } from "@/lib/authService";
 import FeeBillChangeDialog from "@/components/fees/FeeBillChangeDialog";
 import PendingFeeReportCard from "@/components/fees/PendingFeeReportCard";
 import StudentFeeEditor from "@/components/fees/StudentFeeEditor";
@@ -42,6 +44,12 @@ const FEE_TAB_INFO = {
   config: { title: "Configuration", description: "Academic and bus stop fees for each class." },
 } as const;
 type FeeTab = keyof typeof FEE_TAB_INFO;
+
+/** Who is taking the payment, for the receipt ("" until the user has entered a name). */
+const officeUserName = () => {
+  const name = authService.getUser()?.displayName?.trim() ?? "";
+  return name === "School User" ? "" : name;
+};
 
 const FeeStructurePage = () => {
   const [searchParams] = useSearchParams();
@@ -82,6 +90,7 @@ const FeeStructurePage = () => {
   const [submittingPayment, setSubmittingPayment] = useState(false);
   // Guards against double clicks (state updates are async, a ref is not).
   const submittingRef = useRef(false);
+  const printingRef = useRef(false);
   // One key per Pay attempt; a retry of the same attempt can't create a second bill.
   const paymentAttemptKeyRef = useRef<string | null>(null);
 
@@ -367,7 +376,8 @@ const FeeStructurePage = () => {
           totalDue: totalDueBeforeThis,
           balanceAmount: balanceAfterThis,
           paymentMode,
-          notes: paymentNotes
+          notes: paymentNotes,
+          receivedBy: officeUserName(),
         };
 
         const result = await saveFeeBill(billData, attemptKey, {
@@ -545,86 +555,20 @@ const FeeStructurePage = () => {
     toast.success("Export successful!");
   };
 
-  const handlePrintReceipt = (bill: FeeBill) => {
-    const billNumber = bill.billNumber ? String(bill.billNumber).padStart(4, "0") : "N/A";
-    const { date, time } = formatBillDateTime(bill);
-    const printWindow = window.open("", "", "height=650,width=850");
-
-    if (!printWindow) {
-      toast.error("Failed to open print window");
-      return;
+  // The receipt is made on the server (its code and QR can't be made here).
+  const handlePrintReceipt = async (bill: FeeBill) => {
+    if (!bill.id || printingRef.current) return;
+    printingRef.current = true;
+    const preparing = toast.loading("Preparing the receipt...");
+    try {
+      await printFeeReceipt(bill.id);
+      toast.dismiss(preparing);
+    } catch (err) {
+      console.error("[handlePrintReceipt]", err);
+      toast.error(`Receipt not printed. ${describeReceiptError(err)} The payment is saved; use the print button in the list to print it.`, { id: preparing });
+    } finally {
+      printingRef.current = false;
     }
-
-    const paymentMode = bill.paymentMode ? bill.paymentMode.replace("-", " ") : "N/A";
-    const receiptHtml = `
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>Receipt ${billNumber}</title>
-          <style>
-            body { font-family: Arial, sans-serif; padding: 24px; color: #111827; }
-            .sheet { max-width: 720px; margin: 0 auto; border: 1px solid #d1d5db; border-radius: 16px; overflow: hidden; }
-            .head { padding: 18px 20px; background: #f8fafc; border-bottom: 1px solid #e5e7eb; }
-            .head h1 { margin: 0; font-size: 20px; }
-            .sub { margin-top: 4px; font-size: 12px; color: #6b7280; }
-            .body { padding: 20px; }
-            .row { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 10px; font-size: 13px; }
-            .box { border: 1px solid #e5e7eb; border-radius: 12px; padding: 12px; margin-top: 14px; }
-            table { width: 100%; border-collapse: collapse; margin-top: 12px; }
-            th, td { border: 1px solid #e5e7eb; padding: 10px; font-size: 13px; }
-            th { background: #f9fafb; text-align: left; }
-            .totals { margin-top: 14px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
-            .total-card { border: 1px solid #e5e7eb; border-radius: 12px; padding: 12px; }
-            .label { font-size: 11px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.06em; }
-            .value { font-size: 15px; font-weight: 700; margin-top: 4px; }
-            .footer { margin-top: 18px; font-size: 11px; color: #6b7280; text-align: center; }
-          </style>
-        </head>
-        <body>
-          <div class="sheet">
-            <div class="head">
-              <h1>Fee Receipt</h1>
-              <div class="sub">Bill No: BL-${billNumber}</div>
-            </div>
-            <div class="body">
-              <div class="row"><span><strong>Student:</strong> ${bill.studentName}</span><span><strong>Reg No:</strong> ${bill.regNo}</span></div>
-              <div class="row"><span><strong>Class:</strong> ${bill.className}</span><span><strong>Section:</strong> ${bill.section || "N/A"}</span></div>
-              <div class="row"><span><strong>Date:</strong> ${date}</span><span><strong>Time:</strong> ${time}</span></div>
-
-              <div class="box">
-                <table>
-                  <thead>
-                    <tr><th>Fee Type</th><th>Due Before Payment (₹)</th><th>Paid (₹)</th></tr>
-                  </thead>
-                  <tbody>
-                    <tr><td>Academic Fee</td><td>${Math.max(0, Number(bill.academicDue || 0)).toLocaleString("en-IN")}</td><td>${Math.max(0, Number(bill.academicPaid || 0)).toLocaleString("en-IN")}</td></tr>
-                    <tr><td>Bus Fee</td><td>${Math.max(0, Number(bill.busDue || 0)).toLocaleString("en-IN")}</td><td>${Math.max(0, Number(bill.busPaid || 0)).toLocaleString("en-IN")}</td></tr>
-                  </tbody>
-                </table>
-
-                <div class="totals">
-                  <div class="total-card"><div class="label">Total Paid</div><div class="value">₹${Math.max(0, Number(bill.totalPaid || 0)).toLocaleString("en-IN")}</div></div>
-                  <div class="total-card"><div class="label">Remaining Balance</div><div class="value">₹${Math.max(0, Number(bill.balanceAmount || 0)).toLocaleString("en-IN")}</div></div>
-                  <div class="total-card"><div class="label">Mode</div><div class="value">${paymentMode}</div></div>
-                </div>
-              </div>
-
-              ${bill.notes ? `<div class="box"><div class="label">Notes</div><div class="value" style="font-size: 13px; font-weight: 500;">${bill.notes}</div></div>` : ""}
-
-              <div class="footer">Generated automatically by Schoolgate Admission Buddy</div>
-            </div>
-          </div>
-          <script>
-            window.print();
-            setTimeout(() => window.close(), 300);
-          </script>
-        </body>
-      </html>
-    `;
-
-    printWindow.document.open();
-    printWindow.document.write(receiptHtml);
-    printWindow.document.close();
   };
 
   return (

@@ -8,6 +8,7 @@ import {
 import { onValue, ref } from "firebase/database";
 import { db, rtdb } from "./firebase";
 import { planBusRename, type BusRenameData, type BusRenamePlan } from "./busRename";
+import { formatId, getIdPrefix, parseIdSerial, routeIdPrefix, stopIdPrefix } from "./schoolProfileService";
 
 export interface Bus {
   id?: string;
@@ -194,23 +195,21 @@ export function subscribeBuses(callback: (buses: Bus[]) => void, onError?: (erro
 // ── Stop CRUD ─────────────────────────────────────────────────────────────────
 
 export async function addStop(stop: Omit<BusStop, "id">): Promise<string> {
-  // Generate sequential ID like SVVSP001, SVVSP002, …
-  const snap = await getDocs(collection(db, STOPS));
+  // Generate sequential ID like SVVSP001, SVVSP002, … (<prefix>SP)
+  const [snap, idPrefix] = await Promise.all([getDocs(collection(db, STOPS)), getIdPrefix()]);
+  const prefix = stopIdPrefix(idPrefix);
   let maxNum = 0;
   snap.forEach((docSnap) => {
     const data = docSnap.data();
     if (typeof data.serialNumber === 'number') {
       if (data.serialNumber > maxNum) maxNum = data.serialNumber;
     } else {
-      const match = docSnap.id.match(/^SVVSP(\d+)$/);
-      if (match) {
-        const num = parseInt(match[1], 10);
-        if (num > maxNum) maxNum = num;
-      }
+      const num = parseIdSerial(docSnap.id, prefix);
+      if (num > maxNum) maxNum = num;
     }
   });
   const nextNum = maxNum + 1;
-  const docId = `SVVSP${String(nextNum).padStart(3, '0')}`;
+  const docId = formatId(prefix, nextNum, 3);
   await setDoc(doc(db, STOPS, docId), { ...stop, serialNumber: nextNum, createdAt: serverTimestamp() });
   return docId;
 }
@@ -280,23 +279,21 @@ export function subscribeBusStopAssignments(callback: (assignments: BusStopAssig
 // ── Route CRUD ──────────────────────────────────────────────────────────────────
 
 export async function addRoute(route: Omit<Route, "id">): Promise<string> {
-  // Generate sequential ID like SVVR001, SVVR002, …
-  const snap = await getDocs(collection(db, ROUTES));
+  // Generate sequential ID like SVVR001, SVVR002, … (<prefix>R)
+  const [snap, idPrefix] = await Promise.all([getDocs(collection(db, ROUTES)), getIdPrefix()]);
+  const prefix = routeIdPrefix(idPrefix);
   let maxNum = 0;
   snap.forEach((docSnap) => {
     const data = docSnap.data();
     if (typeof data.serialNumber === 'number') {
       if (data.serialNumber > maxNum) maxNum = data.serialNumber;
     } else {
-      const match = docSnap.id.match(/^SVVR(\d+)$/);
-      if (match) {
-        const num = parseInt(match[1], 10);
-        if (num > maxNum) maxNum = num;
-      }
+      const num = parseIdSerial(docSnap.id, prefix);
+      if (num > maxNum) maxNum = num;
     }
   });
   const nextNum = maxNum + 1;
-  const docId = `SVVR${String(nextNum).padStart(3, '0')}`;
+  const docId = formatId(prefix, nextNum, 3);
   await setDoc(doc(db, ROUTES, docId), { ...route, serialNumber: nextNum, createdAt: serverTimestamp() });
   return docId;
 }

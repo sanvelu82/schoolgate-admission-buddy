@@ -85,12 +85,17 @@ vi.mock("../../functions/node_modules/firebase-admin/lib/esm/firestore/index.js"
   };
 });
 
+// School license: active unless a test pauses it.
+const license = vi.hoisted(() => ({ on: true }));
+vi.mock("../../functions/src/license", () => ({ serviceIsOn: async () => license.on, assertServiceOn: async () => {} }));
+
 const { notifyParentOnFeePayment } = await import("../../functions/src/feeNotifications");
 const run = notifyParentOnFeePayment as unknown as (e: unknown) => Promise<void>;
 const event = (billId: string, data: Doc) => ({ params: { billId }, data: { data: () => data } });
 
 describe("notifyParentOnFeePayment", () => {
   beforeEach(() => {
+    license.on = true;
     store.clear();
     sendEachForMulticast.mockReset().mockResolvedValue({
       successCount: 1, failureCount: 1,
@@ -122,5 +127,12 @@ describe("notifyParentOnFeePayment", () => {
     expect(sendEachForMulticast).not.toHaveBeenCalled();
     expect(store.get("feeBillNotices/bill2")).toMatchObject({ status: "skipped", reason: "no parent linked" });
     expect(store.get("feeBillNotices/bill3")).toMatchObject({ status: "skipped", reason: "parent has no app devices" });
+  });
+
+  it("sends nothing while the school is paused", async () => {
+    license.on = false;
+    await run(event("bill4", { ...bill, regNo: "TEST-001" }));
+    expect(sendEachForMulticast).not.toHaveBeenCalled();
+    expect(store.get("feeBillNotices/bill4")).toBeUndefined();
   });
 });

@@ -13,6 +13,7 @@ import { getMessaging } from "firebase-admin/messaging";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { logger } from "firebase-functions";
 import { buildFeePaidNotification, FEE_NOTIFICATION_CHANNEL_ID } from "./feeLogic.js";
+import { serviceIsOn } from "./license.js";
 
 const STUDENTS = "students";
 const PARENTS = "parents";
@@ -59,6 +60,7 @@ async function getParentTokens(parentId: string): Promise<Map<string, FirebaseFi
 export const notifyParentOnFeePayment = onDocumentCreated(
   { document: "feeBills/{billId}", region: "asia-southeast1", maxInstances: 5 },
   async (event) => {
+    if (!(await serviceIsOn())) return; // paused school: no pushes (license.ts)
     const bill = event.data?.data();
     const billId = event.params.billId;
     if (!bill) return;

@@ -16,7 +16,8 @@ vi.mock("@/lib/firebase", async () => {
   const db = initializeFirestore(app, { experimentalForceLongPolling: true });
   if (EMULATOR) {
     const [host, port] = EMULATOR.split(":");
-    connectFirestoreEmulator(db, host, Number(port));
+    // Signed in as the school office: only the office may add bills (firestore.rules).
+    connectFirestoreEmulator(db, host, Number(port), { mockUserToken: { sub: "office", role: "admin" } as never });
   }
   return { db, cloudFunctions: {} };
 });

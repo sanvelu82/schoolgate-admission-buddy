@@ -27,6 +27,8 @@ import Notifications from "./pages/Notifications";
 import AcademicCalendar from "./pages/AcademicCalendar";
 import AppPinReset from "./pages/AppPinReset";
 import Promotion from "./pages/Promotion";
+import SchoolProfile from "./pages/SchoolProfile";
+import VerifyReceipt from "./pages/VerifyReceipt";
 
 const queryClient = new QueryClient();
 
@@ -46,6 +48,8 @@ const App = () => (
             {/* Public Routes */}
             <Route path="/login" element={<Login />} />
             <Route path="/forgot-password" element={<ForgotPassword />} />
+            {/* QR code on fee receipts: checks the login itself and shows "office use only" to others. */}
+            <Route path="/v/:code" element={<VerifyReceipt />} />
 
             {/* Protected Routes */}
             <Route
@@ -76,6 +80,7 @@ const App = () => (
               <Route path="/notifications" element={<Notifications />} />
               <Route path="/app-pin" element={<AppPinReset />} />
               <Route path="/settings" element={<Settings />} />
+              <Route path="/school-profile" element={<SchoolProfile />} />
             </Route>
 
             {/* Catch All */}

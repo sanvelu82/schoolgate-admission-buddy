@@ -28,16 +28,18 @@ import {
   type ResetLogEntry,
   type ResetResult,
 } from "@/lib/appPinService";
+import { staffIdPrefix, useSchoolProfile } from "@/lib/schoolProfileService";
 
 const ROLES: { key: AppAccountRole; label: string; hint: string }[] = [
   { key: "parent", label: "Parent", hint: "Parent's phone number (the login ID in the app)" },
-  { key: "staff", label: "Teacher / Driver / Staff", hint: "Staff ID (like SVVF03) or phone number" },
+  { key: "staff", label: "Teacher / Driver / Staff", hint: "Staff ID (like {staffId}) or phone number" },
 ];
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong");
 
 const AppPinReset = () => {
   const { user } = useAuth();
+  const school = useSchoolProfile();
   const [role, setRole] = useState<AppAccountRole>("parent");
   const [loginId, setLoginId] = useState("");
   const [searching, setSearching] = useState(false);
@@ -105,7 +107,7 @@ const AppPinReset = () => {
     }
   };
 
-  const hint = ROLES.find((r) => r.key === role)!.hint;
+  const hint = ROLES.find((r) => r.key === role)!.hint.replace("{staffId}", `${staffIdPrefix(school.idPrefix, "teacher")}03`);
 
   return (
     <div className="p-4 sm:p-6 space-y-6 max-w-3xl mx-auto w-full">

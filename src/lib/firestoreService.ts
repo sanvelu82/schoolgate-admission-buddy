@@ -20,6 +20,7 @@ import {
 import { httpsCallable } from "firebase/functions";
 import { db, cloudFunctions } from "./firebase";
 import type { StudentFormData } from "./admissionTypes";
+import { formatId, getIdPrefix, parentIdPrefix, parseIdSerial } from "./schoolProfileService";
 import {
   ACADEMIC_YEAR_SETTINGS_COLLECTION, ACADEMIC_YEAR_SETTINGS_DOC, currentYearKey, type AcademicYearSettings,
 } from "../../functions/src/academicYearLogic";
@@ -635,19 +636,9 @@ export async function lookupFullParentDetailsByPhone(phone: string): Promise<Par
   return null;
 }
 
-const PARENT_ID_PREFIX = "SVVP";
 const PARENT_ID_DIGITS = 4;
 
-function parseParentIdSerial(parentId: unknown): number {
-  if (typeof parentId !== "string") return 0;
-  const value = parentId.trim().toUpperCase();
-  if (!value.startsWith(PARENT_ID_PREFIX)) return 0;
-  const serialPart = value.slice(PARENT_ID_PREFIX.length);
-  if (!/^\d+$/.test(serialPart)) return 0;
-  return Number(serialPart);
-}
-
-// Generate next parent unique ID in format SVVP0001
+// Generate next parent unique ID in format <prefix>P0001 (SVV → SVVP0001)
 export async function getNextParentIdNumber(): Promise<string> {
   try {
     const response = await getParentMetaViaCallable();
@@ -658,26 +649,27 @@ export async function getNextParentIdNumber(): Promise<string> {
     // Fallback to direct query for environments where callable is unavailable.
   }
 
-  const [parentSnapshot, studentSnapshot] = await Promise.all([
+  const [parentSnapshot, studentSnapshot, idPrefix] = await Promise.all([
     getDocs(collection(db, PARENTS_COLLECTION)),
     getDocs(collection(db, STUDENTS_COLLECTION)),
+    getIdPrefix(),
   ]);
+  const prefix = parentIdPrefix(idPrefix);
 
   let maxSerial = 0;
   parentSnapshot.docs.forEach((docSnap) => {
     const row = docSnap.data() as Partial<ParentRecord>;
-    const serial = parseParentIdSerial(row.parentIdNumber);
+    const serial = parseIdSerial(row.parentIdNumber, prefix);
     if (serial > maxSerial) maxSerial = serial;
   });
 
   studentSnapshot.docs.forEach((docSnap) => {
     const row = docSnap.data() as Partial<StudentFormData>;
-    const serial = parseParentIdSerial(row.parentIdNumber);
+    const serial = parseIdSerial(row.parentIdNumber, prefix);
     if (serial > maxSerial) maxSerial = serial;
   });
 
-  const serial = String(maxSerial + 1).padStart(PARENT_ID_DIGITS, "0");
-  return `${PARENT_ID_PREFIX}${serial}`;
+  return formatId(prefix, maxSerial + 1, PARENT_ID_DIGITS);
 }
 
 // Get the next admission number starting from 700.

@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { sharedStudentsQuery } from "@/lib/firestoreService";
 import { subscribeRoutes, subscribeStops } from "@/lib/transportService";
 import { subscribeStaff } from "@/lib/facultyService";
+import { useSchoolProfile } from "@/lib/schoolProfileService";
 import {
   ANNOUNCEMENT_CATEGORIES, ANNOUNCEMENT_KEEP_DAYS, ANNOUNCEMENT_LIMITS, ANNOUNCEMENT_TEMPLATES, AUDIENCE_KINDS,
   audienceLabel, busKey, CATEGORY_INFO, deleteAnnouncement, sendAnnouncement, STAFF_ROLE_LABELS, STAFF_ROLES,
@@ -54,6 +55,7 @@ function useLazyList<T>(enabled: boolean, subscribe: (cb: (items: T[]) => void) 
 
 export default function AnnouncementsTab() {
   const { user } = useAuth();
+  const school = useSchoolProfile();
 
   // ── Form ──
   const [kind, setKind] = useState<AudienceKind>("school");
@@ -278,7 +280,7 @@ export default function AnnouncementsTab() {
             <div className="flex gap-3 rounded-xl bg-card p-3 shadow-sm">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-lg">{CATEGORY_INFO[category].emoji}</div>
               <div className="min-w-0">
-                <p className="text-[11px] text-muted-foreground">SVV eCampus · now</p>
+                <p className="text-[11px] text-muted-foreground">{school.appName} · now</p>
                 <p className="font-semibold leading-snug">{title}</p>
                 <p className="mt-0.5 line-clamp-4 whitespace-pre-wrap text-sm text-muted-foreground">{message}</p>
               </div>

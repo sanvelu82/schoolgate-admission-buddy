@@ -6,6 +6,7 @@ import {
 } from "firebase/firestore";
 import { db } from "./firebase";
 import { uploadToCloudinary, getHighWaterMark, updateHighWaterMark } from "./firestoreService";
+import { getIdPrefix, staffIdPrefix } from "./schoolProfileService";
 
 export type StaffRole = "teacher" | "driver" | "support" | "transport_admin" | "principal";
 
@@ -49,10 +50,8 @@ export async function uploadStaffPhoto(dataUrl: string | null, staffId: string):
 export async function addStaff(member: Omit<StaffMember, "id" | "staffId" | "pin">): Promise<string> {
   const normalizedPhone = (member.phone || "").replace(/\D/g, "").slice(-10);
   
-  let prefix = "SVVS";
-  if (member.role === "teacher" || member.role === "support") prefix = "SVVF";
-  else if (member.role === "transport_admin") prefix = "SVVT";
-  else if (member.role === "driver") prefix = "SVVD";
+  // SVV → SVVF (teacher/support), SVVT (transport admin), SVVD (driver), SVVS (others)
+  const prefix = staffIdPrefix(await getIdPrefix(), member.role);
 
   const counterRef = doc(db, "counters", "staff_counters");
   const counterDoc = await getDoc(counterRef);

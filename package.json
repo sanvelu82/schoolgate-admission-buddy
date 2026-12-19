@@ -10,7 +10,10 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "console:dev": "vite --config vite.console.config.ts",
+    "console:build": "vite build --config vite.console.config.ts",
+    "deploy:web": "node scripts/deploy-web.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",

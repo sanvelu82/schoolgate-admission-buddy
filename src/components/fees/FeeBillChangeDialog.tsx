@@ -16,7 +16,8 @@ import { billNumberKey } from "@/lib/feeBillLogic";
 
 // Must match OTP_RESEND_COOLDOWN_MS in functions/src/feeLogic.ts.
 const RESEND_COOLDOWN_S = 30;
-const OTP_EMAIL_HINT = "Svvh…@gmail.com";
+/** Shown until the server says where the OTP went (older function deployments do not). */
+const OTP_EMAIL_FALLBACK = "the school email";
 
 interface Props {
   bill: FeeBill | null;
@@ -53,6 +54,7 @@ const FeeBillChangeDialog = ({ bill, action, onClose }: Props) => {
   const [reason, setReason] = useState("");
 
   const [otpId, setOtpId] = useState<string | null>(null);
+  const [otpSentTo, setOtpSentTo] = useState(OTP_EMAIL_FALLBACK);
   const [otp, setOtp] = useState("");
   const [deadline, setDeadline] = useState(0);
   const [resendAt, setResendAt] = useState(0);
@@ -151,11 +153,12 @@ const FeeBillChangeDialog = ({ bill, action, onClose }: Props) => {
     try {
       const res = await requestFeeBillOtp(bill.id!, action, currentActor());
       setOtpId(res.otpId);
+      setOtpSentTo(res.sentTo || OTP_EMAIL_FALLBACK);
       setOtp("");
       setDeadline(startedAt + res.ttlSeconds * 1000);
       setResendAt(startedAt + RESEND_COOLDOWN_S * 1000);
       setNow(Date.now());
-      toast.success(`OTP sent to ${OTP_EMAIL_HINT}. Enter it within ${res.ttlSeconds} seconds.`);
+      toast.success(`OTP sent to ${res.sentTo || OTP_EMAIL_FALLBACK}. Enter it within ${res.ttlSeconds} seconds.`);
     } catch (e) {
       toast.error(describeFeeError(e, "Could not send OTP. Please try again."));
     } finally {
@@ -278,7 +281,7 @@ const FeeBillChangeDialog = ({ bill, action, onClose }: Props) => {
         {otpId && (
           <div className="rounded-lg border bg-muted/30 p-4 space-y-3">
             <div className="flex items-center justify-between text-sm">
-              <span className="flex items-center gap-1.5"><Mail className="h-4 w-4" /> OTP sent to {OTP_EMAIL_HINT}</span>
+              <span className="flex items-center gap-1.5"><Mail className="h-4 w-4" /> OTP sent to {otpSentTo}</span>
               <span className={expired ? "font-semibold text-red-600" : secondsLeft <= 10 ? "font-semibold text-amber-600" : "text-muted-foreground"}>
                 {expired ? "Expired" : `${secondsLeft}s left`}
               </span>

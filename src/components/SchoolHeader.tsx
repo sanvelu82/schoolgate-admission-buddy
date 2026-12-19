@@ -3,6 +3,7 @@ import { NavLink } from "react-router-dom";
 import { CalendarDays } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ParentMessagesBell } from "@/components/notifications/ParentMessagesBell";
+import { useSchoolProfile } from "@/lib/schoolProfileService";
 
 /**
  * Full-width school header: crest medallion followed by the two-line school name.
@@ -10,6 +11,7 @@ import { ParentMessagesBell } from "@/components/notifications/ParentMessagesBel
  * to light and dark mode. `leading` holds the mobile menu button.
  */
 export function SchoolHeader({ leading }: { leading?: ReactNode }) {
+  const school = useSchoolProfile();
   const today = new Date().toLocaleDateString("en-IN", {
     weekday: "long",
     day: "numeric",
@@ -22,12 +24,12 @@ export function SchoolHeader({ leading }: { leading?: ReactNode }) {
       <div className="flex h-full items-center gap-3 px-3 sm:px-4 lg:gap-4 lg:px-6">
         {leading}
 
-        <NavLink to="/" className="group flex min-w-0 flex-1 items-center gap-3 lg:gap-4" aria-label="SVV Hi-Tech home">
+        <NavLink to="/" className="group flex min-w-0 flex-1 items-center gap-3 lg:gap-4" aria-label={`${school.shortName} home`}>
           {/* Crest medallion — light disc keeps the navy crest readable in dark mode */}
           <span className="school-crest relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full lg:h-[54px] lg:w-[54px]">
             <img
-              src="/school-logo.png"
-              alt="SVV Hi-Tech school logo"
+              src={school.logoUrl}
+              alt={`${school.name} logo`}
               className="h-full w-full scale-[1.28] object-contain transition-transform duration-300 group-hover:scale-[1.36]"
             />
           </span>
@@ -37,10 +39,10 @@ export function SchoolHeader({ leading }: { leading?: ReactNode }) {
 
           <span className="flex min-w-0 flex-col justify-center">
             <span className="school-title truncate text-[17px] leading-none sm:text-xl lg:text-[23px]">
-              SVV HI-TECH
+              {school.shortName}
             </span>
             <span className="school-subtitle mt-1 truncate text-[9.5px] font-semibold uppercase leading-tight tracking-[0.14em] sm:text-[11px] sm:tracking-[0.22em] lg:mt-1.5 lg:text-xs">
-              Sri Vinayaga Vidyalaya School
+              {school.tagline}
             </span>
           </span>
         </NavLink>

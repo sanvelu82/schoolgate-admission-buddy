@@ -5,8 +5,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ArrowLeft, MailCheck, Shield, KeyRound } from "lucide-react";
 import { toast } from "sonner";
+import { useSchoolProfile } from "@/lib/schoolProfileService";
 
 const ForgotPassword = () => {
+  const school = useSchoolProfile();
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [submitted, setSubmitted] = useState(false);
@@ -74,12 +76,8 @@ const ForgotPassword = () => {
             </p>
             <div className="mb-6 p-4 rounded-xl bg-indigo-50/80 border border-indigo-100">
               <p className="text-xs font-semibold text-indigo-900 mb-1">School Contact</p>
-              <p className="text-xs text-indigo-700">
-                Email: svvhitech2014@gmail.com
-              </p>
-              <p className="text-xs text-indigo-700">
-                Phone: +91 9942127827
-              </p>
+              {school.contactEmail && <p className="text-xs text-indigo-700">Email: {school.contactEmail}</p>}
+              {school.contactPhone && <p className="text-xs text-indigo-700">Phone: {school.contactPhone}</p>}
             </div>
             <Button
               onClick={() => navigate("/login")}
@@ -172,12 +170,19 @@ const ForgotPassword = () => {
               </p>
             </div>
             <div className="rounded-xl bg-indigo-50/60 border border-indigo-100 p-4 space-y-1.5">
-              <p className="text-sm text-slate-700">
-                <span className="font-semibold">Email:</span> svvhitech2014@gmail.com
-              </p>
-              <p className="text-sm text-slate-700">
-                <span className="font-semibold">Phone:</span> +91 9942127827
-              </p>
+              {school.contactEmail && (
+                <p className="text-sm text-slate-700">
+                  <span className="font-semibold">Email:</span> {school.contactEmail}
+                </p>
+              )}
+              {school.contactPhone && (
+                <p className="text-sm text-slate-700">
+                  <span className="font-semibold">Phone:</span> {school.contactPhone}
+                </p>
+              )}
+              {!school.contactEmail && !school.contactPhone && (
+                <p className="text-sm text-slate-700">Please contact your school office.</p>
+              )}
             </div>
           </div>
         </div>

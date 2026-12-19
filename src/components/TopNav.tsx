@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/sheet";
 import ChangePasswordDialog from "./ChangePasswordDialog";
 import { cn } from "@/lib/utils";
+import { useSchoolProfile } from "@/lib/schoolProfileService";
 
 const studentItems = [
   { title: "Admission", url: "/admission", icon: UserPlus, desc: "Register & enroll new students", color: "bg-gradient-to-br from-pink-500 to-rose-500" },
@@ -111,6 +112,7 @@ function MobileNavLink({
 }
 
 export function TopNav() {
+  const school = useSchoolProfile();
   const location = useLocation();
   const { user } = useAuth();
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
@@ -140,14 +142,14 @@ export function TopNav() {
         <div className="relative">
           <div className="absolute inset-0 rounded-xl bg-indigo-400/20 blur-lg opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
           <img
-            src="/school-logo.png"
-            alt="SVV School Logo"
+            src={school.logoUrl}
+            alt={`${school.name} logo`}
             className="relative h-10 w-10 rounded-xl object-contain drop-shadow-sm sm:h-12 sm:w-12 transition-transform duration-300 group-hover:scale-105"
           />
         </div>
         <div className="flex min-w-0 flex-col justify-center">
-          <p className="truncate text-sm font-extrabold leading-tight tracking-tight text-slate-900 sm:text-base">SVV HI-TECH</p>
-          <p className="hidden text-[10px] font-bold leading-tight tracking-widest uppercase sm:block text-gradient bg-gradient-to-r from-indigo-600 to-violet-600" style={{ WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}>Sri Vinayaga Vidyalaya</p>
+          <p className="truncate text-sm font-extrabold leading-tight tracking-tight text-slate-900 sm:text-base">{school.shortName}</p>
+          <p className="hidden text-[10px] font-bold leading-tight tracking-widest uppercase sm:block text-gradient bg-gradient-to-r from-indigo-600 to-violet-600" style={{ WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}>{school.name}</p>
         </div>
       </NavLink>
 

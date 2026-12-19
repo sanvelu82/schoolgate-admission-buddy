@@ -6,6 +6,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Eye, EyeOff, Loader2, GraduationCap, Users, IndianRupee, ClipboardCheck, Shield } from "lucide-react";
 import { toast } from "sonner";
+import { useSchoolProfile } from "@/lib/schoolProfileService";
+import { isVerifyPath } from "@/lib/feeReceiptService";
+import { pausedCopy, useLicenseStatus } from "@/lib/licenseService";
 import {
   Dialog,
   DialogContent,
@@ -14,6 +17,12 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+
+/** Back to the scanned receipt when the login was opened from there, else the dashboard. */
+const afterLogin = () => {
+  const next = new URLSearchParams(window.location.search).get("next");
+  return isVerifyPath(next) ? next : "/";
+};
 
 const ROLE_OPTIONS = ["Admin", "Principal", "Accountant", "Receptionist", "Teacher", "Staff"];
 
@@ -25,6 +34,9 @@ const features = [
 ];
 
 const Login = () => {
+  const school = useSchoolProfile();
+  const { status: licenseState } = useLicenseStatus();
+  const paused = licenseState?.state === "paused" ? pausedCopy(licenseState) : null;
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -65,7 +77,7 @@ const Login = () => {
 
       toast.success("Login successful!");
       // Force page reload to update auth context
-      window.location.href = "/";
+      window.location.href = afterLogin();
     } catch (error) {
       const message = error instanceof Error ? error.message : "Login failed";
       toast.error(message);
@@ -105,7 +117,7 @@ const Login = () => {
     try {
       await authService.enrollUser(username.toLowerCase(), enrollName.trim(), enrollRole, adminPin);
       toast.success("Profile created successfully!");
-      window.location.href = "/";
+      window.location.href = afterLogin();
     } catch (error) {
       const message = error instanceof Error ? error.message : "Enrollment failed";
       toast.error(message);
@@ -242,14 +254,14 @@ const Login = () => {
                 <div className="rounded-2xl border border-white/15 bg-white/8 p-4 backdrop-blur-sm mt-6">
                   <div className="flex items-center gap-4">
                     <img
-                      src="/school-logo.png"
-                      alt="SRI VINAYAGA VIDYALAYA"
+                      src={school.logoUrl}
+                      alt={school.name}
                       className="h-12 w-auto object-contain drop-shadow-lg"
                       loading="lazy"
                       referrerPolicy="no-referrer"
                     />
                     <div>
-                      <p className="text-[11px] tracking-[0.16em] uppercase text-indigo-200 font-medium">SRI VINAYAGA VIDYALAYA</p>
+                      <p className="text-[11px] tracking-[0.16em] uppercase text-indigo-200 font-medium">{school.name}</p>
                       <p className="mt-0.5 text-sm text-white/90 font-medium">Education Management System</p>
                     </div>
                   </div>
@@ -265,21 +277,28 @@ const Login = () => {
                   <div className="relative">
                     <div className="absolute inset-0 rounded-2xl bg-indigo-100 blur-xl opacity-50" />
                     <img
-                      src="/school-logo.png"
-                      alt="SRI VINAYAGA VIDYALAYA Logo"
+                      src={school.logoUrl}
+                      alt={`${school.name} logo`}
                       className="relative h-20 w-auto max-w-[240px] object-contain"
                       loading="eager"
                       referrerPolicy="no-referrer"
                     />
                   </div>
                 </div>
-                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
-                  SRI VINAYAGA VIDYALAYA
+                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 uppercase">
+                  {school.name}
                 </h1>
                 <p className="text-sm text-slate-500 mt-1.5 font-medium">
                   Education Management Information System
                 </p>
               </div>
+
+              {paused && (
+                <div role="alert" className="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900">
+                  <p className="font-semibold">{paused.title}</p>
+                  <p className="mt-1">{paused.text}</p>
+                </div>
+              )}
 
               {/* Login Form */}
               <form onSubmit={handleLogin} className="space-y-5 animate-slide-up" style={{ opacity: 0, animationDelay: "200ms" }}>

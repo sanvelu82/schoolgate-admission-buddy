@@ -13,6 +13,7 @@ import { getChildrenByParentPhones, type ParentChildStudent } from "@/lib/firest
 import { ParentIdCardFront, ParentIdCardBack } from "@/components/id-cards/ParentIdCard";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { parentIdPrefix, useSchoolProfile } from "@/lib/schoolProfileService";
 
 interface Props {
 	data: StudentFormData;
@@ -82,6 +83,7 @@ const downloadPngBlob = (blob: Blob | null, filename: string) => {
 };
 
 export const Step12Print = ({ data, admissionPdf, admissionNumber, onNewRegistration }: Props) => {
+	const school = useSchoolProfile();
 	const [parentMode, setParentMode] = useState<"father" | "mother">(
 		data.fatherPhoto ? "father" : "mother"
 	);
@@ -290,7 +292,7 @@ export const Step12Print = ({ data, admissionPdf, admissionNumber, onNewRegistra
 						<div ref={frontPrintRef} className="flex flex-col items-center gap-2">
 							<span className="id-print-label text-xs font-semibold text-slate-500 uppercase tracking-wide">Front Side</span>
 							<ParentIdCardFront
-								parentId={data.parentIdNumber || "SVVP---"}
+								parentId={data.parentIdNumber || `${parentIdPrefix(school.idPrefix)}---`}
 								name={displayName}
 								gender={displayGender}
 								phone={displayPhone}

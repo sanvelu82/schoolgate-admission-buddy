@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   EMPTY_GUARD,
   HARD_LOCK_AFTER_LOCKOUTS,
+  IP_MAX_FAILS,
   LOCK_MS,
   MAX_FAILS,
   afterFailure,
@@ -100,7 +101,7 @@ describe("lockout", () => {
 
   it("limits failures per network address per hour", () => {
     let d: Record<string, unknown> | undefined;
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < IP_MAX_FAILS; i++) {
       expect(ipAllowed(d, now)).toBe(true);
       d = ipAfterFailure(d, now);
     }
