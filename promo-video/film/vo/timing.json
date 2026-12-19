@@ -1,0 +1,161 @@
+{
+ "voice": "kokoro:af_heart",
+ "lines": [
+  {
+   "id": "v1",
+   "start": 0.9,
+   "end": 3.959,
+   "text": "Every school day is made of a thousand little moments."
+  },
+  {
+   "id": "v2",
+   "start": 5.85,
+   "end": 6.825,
+   "text": "A new admission."
+  },
+  {
+   "id": "v3",
+   "start": 7.7,
+   "end": 8.647,
+   "text": "A fee, paid."
+  },
+  {
+   "id": "v4",
+   "start": 9.55,
+   "end": 11.07,
+   "text": "A bus, turning the corner."
+  },
+  {
+   "id": "v5",
+   "start": 11.4,
+   "end": 12.937,
+   "text": "Homework, waiting at home."
+  },
+  {
+   "id": "v6",
+   "start": 14.3,
+   "end": 16.236,
+   "text": "What if every one of them, just flowed?"
+  },
+  {
+   "id": "v7",
+   "start": 23.3,
+   "end": 24.593,
+   "text": "This is Danube."
+  },
+  {
+   "id": "v8",
+   "start": 26.6,
+   "end": 29.889,
+   "text": "One beautifully simple platform, for your entire school."
+  },
+  {
+   "id": "v9a",
+   "start": 34.2,
+   "end": 36.311,
+   "text": "Admissions take minutes, not days."
+  },
+  {
+   "id": "v9b",
+   "start": 36.7,
+   "end": 39.74,
+   "text": "Every form, every I.D., ready to print."
+  },
+  {
+   "id": "v10a",
+   "start": 41.7,
+   "end": 42.771,
+   "text": "Fees, handled."
+  },
+  {
+   "id": "v10b",
+   "start": 43.2,
+   "end": 45.241,
+   "text": "Every bill. [[slnc 160]] Every receipt."
+  },
+  {
+   "id": "v10c",
+   "start": 45.5,
+   "end": 47.242,
+   "text": "Every rupee, accounted for."
+  },
+  {
+   "id": "v11a",
+   "start": 49.3,
+   "end": 51.149,
+   "text": "Parents see the school bus, live."
+  },
+  {
+   "id": "v11b",
+   "start": 51.7,
+   "end": 54.145,
+   "text": "And get a gentle heads-up, before their stop."
+  },
+  {
+   "id": "v12",
+   "start": 58.6,
+   "end": 63.606,
+   "text": "One tap of an I.D. card, and they know their child is safely on board."
+  },
+  {
+   "id": "v13",
+   "start": 64.2,
+   "end": 67.593,
+   "text": "Homework, marks and news, right in every parent's pocket."
+  },
+  {
+   "id": "v14a",
+   "start": 69.8,
+   "end": 70.81,
+   "text": "Five apps."
+  },
+  {
+   "id": "v14b",
+   "start": 71.0,
+   "end": 73.794,
+   "text": "For parents, teachers, drivers, and the office."
+  },
+  {
+   "id": "v14c",
+   "start": 74.5,
+   "end": 75.464,
+   "text": "One flow."
+  },
+  {
+   "id": "v15a",
+   "start": 77.3,
+   "end": 78.202,
+   "text": "Your name."
+  },
+  {
+   "id": "v15b",
+   "start": 78.45,
+   "end": 79.441,
+   "text": "Your logo."
+  },
+  {
+   "id": "v15c",
+   "start": 79.6,
+   "end": 81.295,
+   "text": "Your data, kept private."
+  },
+  {
+   "id": "v16a",
+   "start": 83.2,
+   "end": 84.083,
+   "text": "Danube."
+  },
+  {
+   "id": "v16b",
+   "start": 84.4,
+   "end": 86.023,
+   "text": "One flow, for every school."
+  },
+  {
+   "id": "v17",
+   "start": 86.6,
+   "end": 88.163,
+   "text": "Book your free demo, today."
+  }
+ ]
+}

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Danube — brand</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@600;700&display=block" rel="stylesheet" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { width: 1920px; height: 1080px; background: #000; color: #f5f5f7; font-family: Inter, sans-serif; -webkit-font-smoothing: antialiased; position: relative; overflow: hidden; }
+  .glow { position: absolute; inset: 0; background: radial-gradient(40% 50% at 28% 42%, rgba(18,147,255,.28), transparent 70%); }
+  .wrap { position: relative; display: grid; grid-template-columns: 1fr 1fr; height: 100%; padding: 110px 120px; gap: 100px; }
+  h6 { font: 600 20px Inter; letter-spacing: .14em; text-transform: uppercase; color: #8e8e96; margin-bottom: 28px; }
+  .lock { display: flex; align-items: center; gap: 40px; margin-top: 30px; }
+  .lock img { width: 190px; height: 190px; filter: drop-shadow(0 30px 60px rgba(18,147,255,.4)); }
+  .word { font: 600 170px "Inter Tight"; letter-spacing: -0.045em; line-height: 1; padding-bottom: 12px; }
+  .tag { font: 600 54px "Inter Tight"; letter-spacing: -0.03em; margin-top: 46px; }
+  .grad { background: linear-gradient(92deg, #6f8fff, #2aa8ff 45%, #2ee6c3); -webkit-background-clip: text; color: transparent; }
+  .small { display: flex; gap: 40px; margin-top: 80px; align-items: flex-end; }
+  .small div { display: flex; flex-direction: column; align-items: center; gap: 14px; color: #8e8e96; font-size: 18px; }
+  .light { background: #f5f5f7; border-radius: 28px; padding: 26px 34px; display: flex; align-items: center; gap: 18px; color: #0b0b0e; font: 600 46px "Inter Tight"; letter-spacing: -0.04em; }
+  .light img { width: 64px; height: 64px; }
+  .sw { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+  .sw div { height: 150px; border-radius: 24px; padding: 18px 20px; display: flex; flex-direction: column; justify-content: flex-end; font-size: 18px; font-weight: 600; }
+  .sw span { font-weight: 400; opacity: .8; font-size: 16px; margin-top: 4px; }
+  .bar { height: 90px; border-radius: 24px; margin-top: 20px; background: linear-gradient(92deg, #3a5bff, #1293ff 52%, #19d6bd); display: flex; align-items: center; padding: 0 24px; font-weight: 600; font-size: 18px; }
+  .acc { display: flex; gap: 14px; margin-top: 20px; }
+  .acc i { flex: 1; height: 64px; border-radius: 18px; display: flex; align-items: flex-end; padding: 10px 12px; font-style: normal; font-size: 14px; font-weight: 600; color: #fff; }
+  .type { margin-top: 60px; }
+  .type .a { font: 600 72px "Inter Tight"; letter-spacing: -0.04em; }
+  .type .b { font: 400 26px Inter; color: #8e8e96; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div class="glow"></div>
+<div class="wrap">
+  <div>
+    <h6>Danube · brand</h6>
+    <div class="lock"><img src="danube-mark.svg" alt="" /><div class="word">Danube</div></div>
+    <div class="tag">One flow for <span class="grad">every school.</span></div>
+    <div class="small">
+      <div><img src="danube-mark.svg" width="120" height="120" alt="" />App icon</div>
+      <div><img src="danube-mark.svg" width="64" height="64" alt="" />64 px</div>
+      <div><img src="danube-mark.svg" width="32" height="32" alt="" />32 px</div>
+      <div><span class="light"><img src="danube-mark.svg" alt="" />Danube</span>On light</div>
+    </div>
+  </div>
+  <div>
+    <h6>Colour</h6>
+    <div class="sw">
+      <div style="background:#3a5bff">Danube Blue<span>#3A5BFF</span></div>
+      <div style="background:#1293ff">River<span>#1293FF</span></div>
+      <div style="background:#19d6bd;color:#03201c">Aqua<span>#19D6BD</span></div>
+      <div style="background:#000;border:1px solid #2a2a30">Night<span>#000000</span></div>
+      <div style="background:#1c1d22">Graphite<span>#1C1D22</span></div>
+      <div style="background:#f5f5f7;color:#0b0b0e">Cloud<span>#F5F5F7</span></div>
+    </div>
+    <div class="bar">Signature gradient</div>
+    <div class="acc">
+      <i style="background:#4f8cff">Admissions</i><i style="background:#22c55e">Fees</i><i style="background:#f59e0b">Transport</i><i style="background:#14b8a6">Attendance</i><i style="background:#8b5cf6">Parents</i>
+    </div>
+    <div class="type">
+      <h6>Type</h6>
+      <div class="a">Inter Tight, semibold</div>
+      <div class="b">Inter for text and app screens · tight tracking on headlines</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

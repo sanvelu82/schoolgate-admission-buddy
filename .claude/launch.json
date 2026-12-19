@@ -1,7 +1,72 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "web", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 8080 },
-    { "name": "web-alt", "runtimeExecutable": "node", "runtimeArgs": ["node_modules/vite/bin/vite.js", "--port", "8090", "--strictPort"], "port": 8090 }
+    {
+      "name": "web",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
+      "port": 8080
+    },
+    {
+      "name": "web-alt",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "node_modules/vite/bin/vite.js",
+        "--port",
+        "8090",
+        "--strictPort"
+      ],
+      "port": 8090
+    },
+    {
+      "name": "product-site",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8095",
+        "--directory",
+        "product-site"
+      ],
+      "port": 8095
+    },
+    {
+      "name": "console",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "node_modules/vite/bin/vite.js",
+        "--config",
+        "vite.console.config.ts"
+      ],
+      "port": 8091
+    },
+    {
+      "name": "promo",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8096",
+        "--directory",
+        "promo-video"
+      ],
+      "port": 8096
+    },
+    {
+      "name": "hosting",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "functions/node_modules/firebase-tools/lib/bin/firebase.js",
+        "emulators:start",
+        "--only",
+        "hosting",
+        "--project",
+        "agenticai-recuitment"
+      ],
+      "port": 5055
+    }
   ]
 }

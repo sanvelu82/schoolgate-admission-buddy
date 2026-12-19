@@ -10,6 +10,7 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+dist-console
 *.local
 
 # Editor directories and files
@@ -28,8 +29,20 @@ dist-ssr
 
 schoolgate_app/*.apk
 *.mjs
+!scripts/*.mjs
 !functions/test/*.mjs
 *.apk
 
 # Local test secrets for the Firebase emulator (never commit)
 functions/.secret.local
+
+# Promo video: rendered frames and outputs (rebuild with promo-video/README.md)
+promo-video/frames/
+promo-video/samples/
+promo-video/*.mp4
+promo-video/music.wav
+promo-video/film/frames/
+promo-video/film/samples/
+promo-video/film/*.mp4
+promo-video/film/*.wav
+promo-video/film/tts/

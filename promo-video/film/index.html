@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Danube — film</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@500;600;700&display=block" rel="stylesheet" />
+  <link rel="stylesheet" href="film.css" />
+</head>
+<body>
+<div id="stage">
+
+  <!-- ═════ 1 · open: "a thousand little moments" ═════ -->
+  <section class="scene" id="s-open">
+    <div class="glow" style="--c:#1d4ed8;--c2:#0f766e;--o:.38"></div>
+    <div id="dots"></div>
+    <div class="center col" id="open-text">
+      <div class="lead muted" id="open-a">Every school day is made of</div>
+      <h1 class="display h1" id="open-b"><span>a</span> <span>thousand</span> <span class="grad">little</span> <span class="grad">moments.</span></h1>
+    </div>
+  </section>
+
+  <!-- ═════ 2 · montage ═════ -->
+  <section class="scene" id="s-montage">
+    <div class="mword" id="m1" style="--a:#4f8cff;--b:#7c5cff">
+      <div class="tile"><i data-icon="user-plus"></i></div><div class="display mega">Admissions.</div>
+    </div>
+    <div class="mword" id="m2" style="--a:#2fd27a;--b:#14b8a6">
+      <div class="tile"><i data-icon="indian-rupee"></i></div><div class="display mega">Fees.</div>
+    </div>
+    <div class="mword" id="m3" style="--a:#ffb020;--b:#ff7a1a">
+      <div class="tile"><i data-icon="bus"></i></div><div class="display mega">The bus.</div>
+    </div>
+    <div class="mword" id="m4" style="--a:#a78bfa;--b:#ec4899">
+      <div class="tile"><i data-icon="book-open"></i></div><div class="display mega">Homework.</div>
+    </div>
+  </section>
+
+  <!-- ═════ 3 · flow: everything flows into one ═════ -->
+  <section class="scene" id="s-flow">
+    <div class="glow" style="--c:#0e7cff;--c2:#6d28d9;--o:.3"></div>
+    <svg id="river" viewBox="0 0 1920 1080"></svg>
+    <div id="chips">
+      <div class="chip" style="--a:#4f8cff;left:150px;top:150px"><i data-icon="user-plus"></i>Admissions</div>
+      <div class="chip" style="--a:#2fd27a;left:620px;top:96px"><i data-icon="indian-rupee"></i>Fees</div>
+      <div class="chip" style="--a:#ffb020;left:1130px;top:120px"><i data-icon="bus"></i>Transport</div>
+      <div class="chip" style="--a:#a78bfa;left:1540px;top:210px"><i data-icon="book-open"></i>Homework</div>
+      <div class="chip" style="--a:#2dd4bf;left:70px;top:640px"><i data-icon="circle-check"></i>Attendance</div>
+      <div class="chip" style="--a:#f472b6;left:1610px;top:640px"><i data-icon="award"></i>Exam marks</div>
+      <div class="chip" style="--a:#fb923c;left:230px;top:800px"><i data-icon="megaphone"></i>Notices</div>
+      <div class="chip" style="--a:#f87171;left:700px;top:900px"><i data-icon="calendar-days"></i>Calendar</div>
+      <div class="chip" style="--a:#38bdf8;left:1200px;top:880px"><i data-icon="id-card"></i>ID cards</div>
+      <div class="chip" style="--a:#fbbf24;left:1560px;top:780px"><i data-icon="package"></i>Stock</div>
+      <div class="chip" style="--a:#818cf8;left:420px;top:300px"><i data-icon="users"></i>Staff</div>
+      <div class="chip" style="--a:#4ade80;left:1290px;top:330px"><i data-icon="message-circle"></i>Messages</div>
+    </div>
+    <h2 class="display h2 center" id="flow-q">What if it all just <span class="grad">flowed?</span></h2>
+    <div id="core"></div>
+  </section>
+
+  <!-- ═════ 4 · logo ═════ -->
+  <section class="scene" id="s-logo">
+    <div class="glow" style="--c:#1293ff;--o:.45"></div>
+    <div class="ring" id="logo-ring"></div>
+    <div class="lockup" id="logo-lock">
+      <div class="mark" data-mark id="logo-mark"></div>
+      <div class="wordmark display" id="logo-word">Danube</div>
+    </div>
+  </section>
+
+  <!-- ═════ 5 · hero: the whole school ═════ -->
+  <section class="scene" id="s-hero">
+    <div class="glow" style="--c:#2563eb;--c2:#0891b2;--o:.36;--y:70%"></div>
+    <div class="titles top" id="hero-t">
+      <h2 class="display h2" id="hero-a">One platform.</h2>
+      <h2 class="display h2 grad" id="hero-b">Beautifully simple.</h2>
+    </div>
+    <div class="persp" id="hero-dev">
+      <div class="laptop" id="hero-laptop"><div class="lid reflect"><div class="screen" data-ui="dashboard"></div></div><div class="base"></div></div>
+      <div class="phone reflect" id="hero-ph1"><div class="screen" data-ui="parent-home"></div><i class="cam"></i></div>
+      <div class="phone reflect" id="hero-ph2"><div class="screen" data-ui="teacher"></div><i class="cam"></i></div>
+    </div>
+  </section>
+
+  <!-- ═════ 6 · admissions ═════ -->
+  <section class="scene" id="s-adm">
+    <div class="glow" style="--c:#4f6bff;--c2:#7c3aed;--o:.34;--x:70%;--x2:30%;--y2:20%"></div>
+    <div class="side left" id="adm-t">
+      <div class="eyebrow" style="--a:#6d8dff">Admissions</div>
+      <h2 class="display h2">Minutes,<br />not days.</h2>
+      <p class="sub muted">Every form and ID card,<br />ready to print.</p>
+    </div>
+    <div class="persp right-stage">
+      <div class="formcard" id="adm-form">
+        <div class="fc-head">
+          <div><b>New admission</b><span>Step 4 of 12 · Student details</span></div>
+          <div class="fc-steps" id="adm-steps"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+        <div class="fc-body">
+          <div class="fc-photo"><i data-icon="user"></i></div>
+          <div class="fc-fields">
+            <label>Student name<div class="fld" id="adm-f1b"><span id="adm-f1"></span></div></label>
+            <div class="row2">
+              <label>Class<div class="fld" id="adm-f2b"><span id="adm-f2"></span></div></label>
+              <label>Date of birth<div class="fld" id="adm-f3b"><span id="adm-f3"></span></div></label>
+            </div>
+            <label>Parent's name<div class="fld" id="adm-f4b"><span id="adm-f4"></span></div></label>
+            <label>Mobile<div class="fld" id="adm-f5b"><span id="adm-f5"></span></div></label>
+          </div>
+        </div>
+        <div class="fc-foot"><div class="btn ghost">Back</div><div class="btn" id="adm-save"><i data-icon="printer"></i>Save &amp; print</div></div>
+      </div>
+      <div class="paper" id="adm-print">
+        <div class="pp-head"><span class="av g">SVV</span><div><b>SVV HI-TECH</b><span>Admission form · 2026–27</span></div></div>
+        <div class="pp-photo"><i data-icon="user"></i></div>
+        <div class="pp-lines"><i></i><i></i><i style="width:70%"></i><i></i><i style="width:55%"></i><i></i><i style="width:80%"></i></div>
+        <div class="pp-sign"><span>Parent</span><span>Principal</span></div>
+      </div>
+      <div class="idpill" id="adm-id"><i data-icon="sparkles"></i>Admission No. <b>SVV0148</b></div>
+    </div>
+  </section>
+
+  <!-- ═════ 7 · fees ═════ -->
+  <section class="scene" id="s-fees">
+    <div class="glow" style="--c:#10b981;--c2:#0e7490;--o:.3;--x:32%"></div>
+    <div class="persp left-stage">
+      <div class="phone" id="fee-phone">
+        <div class="screen">
+          <div class="app">
+            <div class="status"><span>9:41</span><span class="st-ic"><i data-icon="signal"></i><i data-icon="wifi"></i><i data-icon="battery-full"></i></span></div>
+            <div class="app-top"><span class="av g">AK</span><div><b>Aarav Kumar</b><span>Grade 1 · A</span></div></div>
+            <div class="app-body">
+              <div class="card fee-total">
+                <span class="cap">School fee · 2026–27</span>
+                <div class="big" id="fee-amt">₹0</div>
+                <span class="due" id="fee-due">Due 10 Dec</span>
+              </div>
+              <div class="card list">
+                <div class="li"><span>Term 2 fee</span><b>₹18,500</b></div>
+                <div class="li"><span>Bus fee</span><b>₹6,000</b></div>
+                <div class="li"><span>Old balance</span><b>₹2,000</b></div>
+                <div class="li tot"><span>Total</span><b>₹26,500</b></div>
+                <div class="stamp" id="fee-stamp">PAID</div>
+              </div>
+            </div>
+            <div class="notif" id="fee-note"><span class="ni g"><i data-icon="circle-check"></i></span><div><b>Payment received</b><span>₹26,500 · Receipt sent to parent</span></div></div>
+          </div>
+        </div>
+        <i class="cam"></i>
+      </div>
+      <div class="rcpt" id="fee-rcpt">
+        <div class="rc-top"><i data-icon="receipt"></i><b>Receipt</b><span>SVV/2026/0412</span></div>
+        <div class="rc-amt">₹26,500</div>
+        <div class="rc-row"><span>Paid on</span><b>7 Dec 2026</b></div>
+        <div class="rc-row"><span>Mode</span><b>Cash</b></div>
+        <div class="rc-ok"><i data-icon="check"></i>Paid in full</div>
+      </div>
+    </div>
+    <div class="side right" id="fee-t">
+      <div class="eyebrow" style="--a:#34d399">Fees</div>
+      <h2 class="display h2">Every rupee.<br /><span class="grad g-green">Accounted for.</span></h2>
+      <p class="sub muted">Bills, receipts and old balances,<br />always right.</p>
+    </div>
+  </section>
+
+  <!-- ═════ 8 · live bus ═════ -->
+  <section class="scene" id="s-bus">
+    <div class="map-wrap" id="map-wrap"><svg id="map" viewBox="0 0 2400 1400"></svg></div>
+    <div class="scrim"></div>
+    <div class="titles top" id="bus-t">
+      <div class="eyebrow" style="--a:#ffb020">Live bus tracking</div>
+      <h2 class="display h2">Always know where the bus is.</h2>
+    </div>
+    <div class="persp phone-right">
+      <div class="phone" id="bus-phone">
+        <div class="screen">
+          <div class="app dark-top">
+            <div class="status light"><span>7:36</span><span class="st-ic"><i data-icon="signal"></i><i data-icon="wifi"></i><i data-icon="battery-full"></i></span></div>
+            <div class="bus-head"><span class="ni a"><i data-icon="bus"></i></span><div><b>Bus 4 · Route 2</b><span>On the way to school</span></div></div>
+            <div class="app-body">
+              <div class="card eta"><span class="cap">Reaching your stop in</span><div class="big"><span id="bus-eta">9</span> min</div><div class="bar"><i id="bus-bar"></i></div></div>
+              <div class="card stops" id="bus-stops">
+                <div class="sp done"><i></i>Lake Road</div>
+                <div class="sp done"><i></i>Temple Street</div>
+                <div class="sp" id="bus-sp3"><i></i>Market Junction</div>
+                <div class="sp" id="bus-sp4"><i></i>Park View · <b>Your stop</b></div>
+                <div class="sp"><i></i>SVV HI-TECH</div>
+              </div>
+            </div>
+            <div class="notif" id="bus-n1"><span class="ni a"><i data-icon="bus"></i></span><div><b>Bus 4 is 2 stops away</b><span>Reaching Park View in about 6 min</span></div></div>
+            <div class="notif" id="bus-n2"><span class="ni a"><i data-icon="bell"></i></span><div><b>Almost there</b><span>Bus 4 is arriving at your stop</span></div></div>
+          </div>
+        </div>
+        <i class="cam"></i>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═════ 9 · attendance ═════ -->
+  <section class="scene" id="s-att">
+    <div class="glow" style="--c:#14b8a6;--c2:#1d4ed8;--o:.32;--y:70%"></div>
+    <div class="titles top" id="att-t">
+      <div class="eyebrow" style="--a:#2dd4bf">Attendance</div>
+      <h2 class="display h2">Safely on board.</h2>
+    </div>
+    <div class="persp att-stage">
+      <div class="phone" id="att-phone">
+        <div class="screen">
+          <div class="app scan">
+            <div class="status light"><span>7:42</span><span class="st-ic"><i data-icon="signal"></i><i data-icon="wifi"></i><i data-icon="battery-full"></i></span></div>
+            <div class="scan-title"><b>Bus 4</b><span>Scan ID card</span></div>
+            <div class="scan-frame" id="att-frame"><i></i><i></i><i></i><i></i><div class="scan-line" id="att-line"></div></div>
+            <div class="scan-ok" id="att-ok"><span><i data-icon="check"></i></span><b>Aarav Kumar</b><em>Boarded · 7:42 AM</em></div>
+            <div class="scan-count"><b id="att-count">23</b> of 31 on board</div>
+          </div>
+        </div>
+        <i class="cam"></i>
+      </div>
+      <div class="pulse" id="att-pulse"></div>
+      <div class="idcard" id="att-card">
+        <div class="idc-top"><span class="av g">SVV</span><b>SVV HI-TECH</b></div>
+        <div class="idc-mid"><div class="idc-ph">AK</div><div><b>Aarav Kumar</b><span>Grade 1 · A</span><span>ID SVV0148</span></div></div>
+        <div class="idc-qr"><i data-icon="qr-code"></i><span>Bus 4 · Park View</span></div>
+      </div>
+      <div class="pcard" id="att-note"><span class="ni t"><i data-icon="bus"></i></span><div><b>Aarav boarded Bus 4</b><span>7:42 AM · Park View stop</span></div><em>now</em></div>
+    </div>
+  </section>
+
+  <!-- ═════ 10 · parent app ═════ -->
+  <section class="scene" id="s-parent">
+    <div class="glow" style="--c:#8b5cf6;--c2:#db2777;--o:.32;--y:68%"></div>
+    <div class="titles top" id="par-t">
+      <h2 class="display h2">Everything parents need.</h2>
+      <h2 class="display h2 grad g-violet">Right in their pocket.</h2>
+    </div>
+    <div class="persp par-stage">
+      <div class="phone" id="par-phone"><div class="screen" data-ui="parent-home"></div><i class="cam"></i></div>
+      <div class="fcard" id="pc1" style="--a:#8b5cf6"><span class="ni"><i data-icon="book-open"></i></span><div><b>Homework · Science</b><span>Chapter 4, questions 1–5</span></div></div>
+      <div class="fcard" id="pc2" style="--a:#ec4899"><span class="ni"><i data-icon="award"></i></span><div><b>Maths · 92 / 100</b><span>Unit test 3 · Well done!</span></div></div>
+      <div class="fcard" id="pc3" style="--a:#f59e0b"><span class="ni"><i data-icon="megaphone"></i></span><div><b>Annual Day</b><span>Saturday, 20 December</span></div></div>
+      <div class="fcard" id="pc4" style="--a:#ef4444"><span class="ni"><i data-icon="calendar-days"></i></span><div><b>Holiday</b><span>Thursday, 25 December</span></div></div>
+    </div>
+  </section>
+
+  <!-- ═════ 11 · five apps ═════ -->
+  <section class="scene" id="s-apps">
+    <div class="glow" style="--c:#1293ff;--c2:#14b8a6;--o:.32;--y:72%"></div>
+    <div class="titles top" id="apps-t">
+      <h2 class="display h2">Five apps. <span class="grad">One flow.</span></h2>
+    </div>
+    <svg id="apps-flow" viewBox="0 0 1920 1080"></svg>
+    <div class="carousel" id="apps-car">
+      <div class="slot" id="ap1"><div class="phone sm reflect"><div class="screen" data-ui="parent-home"></div><i class="cam"></i></div><div class="lbl">Parents</div></div>
+      <div class="slot" id="ap2"><div class="phone sm reflect"><div class="screen" data-ui="teacher"></div><i class="cam"></i></div><div class="lbl">Teachers</div></div>
+      <div class="slot wide" id="ap3"><div class="laptop sm"><div class="lid reflect"><div class="screen" data-ui="dashboard"></div></div><div class="base"></div></div><div class="lbl">School office</div></div>
+      <div class="slot" id="ap4"><div class="phone sm reflect"><div class="screen" data-ui="driver"></div><i class="cam"></i></div><div class="lbl">Drivers</div></div>
+      <div class="slot" id="ap5"><div class="phone sm reflect"><div class="screen" data-ui="transport"></div><i class="cam"></i></div><div class="lbl">Transport</div></div>
+    </div>
+  </section>
+
+  <!-- ═════ 12 · your brand ═════ -->
+  <section class="scene" id="s-brand">
+    <div class="glow" style="--c:#ec4899;--c2:#7c3aed;--o:.26;--x:30%"></div>
+    <div class="brand-left">
+      <div class="school-icon" id="b-icon">
+        <div class="si" style="--a:#22c55e;--b:#15803d"><span>SVV</span></div>
+        <div class="si" style="--a:#fb923c;--b:#ea580c"><span>SP</span></div>
+        <div class="si" style="--a:#f472b6;--b:#db2777"><span>LI</span></div>
+        <div class="si" style="--a:#22c55e;--b:#15803d"><span>SVV</span></div>
+        <div class="mark" data-mark id="b-mark"></div>
+      </div>
+      <div class="school-name" id="b-name">
+        <span>SVV HI-TECH</span><span>Sunrise Public School</span><span>Lotus International School</span><span>SVV HI-TECH</span>
+      </div>
+      <div class="urlpill" id="b-url"><i data-icon="lock"></i><span id="b-url-t">svvhitech.in</span></div>
+    </div>
+    <div class="brand-right">
+      <h2 class="display h2" id="b-w1">Your name.</h2>
+      <h2 class="display h2" id="b-w2">Your logo.</h2>
+      <h2 class="display h2 grad g-pink" id="b-w3">Your data.</h2>
+      <p class="sub muted" id="b-sub"><i data-icon="shield-check"></i>Kept private, in a separate database<br />for every school.</p>
+    </div>
+  </section>
+
+  <!-- ═════ 13 · outro ═════ -->
+  <section class="scene" id="s-outro">
+    <div class="glow" style="--c:#1293ff;--c2:#14b8a6;--o:.4;--y:44%"></div>
+    <div class="ring" id="out-ring"></div>
+    <div class="center col">
+      <div class="lockup" id="out-lock">
+        <div class="mark" data-mark id="out-mark"></div>
+        <div class="wordmark display" id="out-word">Danube</div>
+      </div>
+      <div class="tagline display" id="out-tag">One flow for <span class="grad">every school.</span></div>
+      <div class="cta" id="out-cta">Book a free demo<i data-icon="arrow-right"></i></div>
+      <div class="url muted" id="out-url">product.svvhitech.in</div>
+    </div>
+  </section>
+
+  <div id="streak"></div>
+  <div id="iris"></div>
+  <div id="flash"></div>
+  <div id="vignette"></div>
+  <div id="grain"></div>
+  <div id="black"></div>
+</div>
+
+<div id="controls"><button id="play">Pause</button><input id="scrub" type="range" min="0" max="90" step="0.01" /><span id="tlabel">0.00s</span></div>
+
+<!-- ═════ app screens (copied into every [data-ui]) ═════ -->
+<template id="ui-dashboard">
+  <div class="dash">
+    <div class="d-side">
+      <div class="d-school"><span class="av g">SVV</span><b>SVV HI-TECH</b></div>
+      <div class="d-item on"><i data-icon="layout-dashboard"></i>Dashboard</div>
+      <div class="d-item"><i data-icon="users"></i>Students</div>
+      <div class="d-item"><i data-icon="wallet"></i>Fees</div>
+      <div class="d-item"><i data-icon="graduation-cap"></i>Faculty</div>
+      <div class="d-item"><i data-icon="bus"></i>Transport</div>
+      <div class="d-item"><i data-icon="package"></i>Stock</div>
+      <div class="d-item"><i data-icon="calendar-days"></i>Academic</div>
+      <div class="d-item"><i data-icon="bell"></i>Notifications</div>
+    </div>
+    <div class="d-main">
+      <div class="d-hello"><b>Good morning</b><span>Monday, 7 December</span></div>
+      <div class="d-stats">
+        <div class="d-stat" style="--a:#4f6bff"><i data-icon="users"></i><b>1,248</b><span>Students</span></div>
+        <div class="d-stat" style="--a:#10b981"><i data-icon="wallet"></i><b>₹42.6L</b><span>Fees collected</span></div>
+        <div class="d-stat" style="--a:#f59e0b"><i data-icon="bus"></i><b>14</b><span>Buses live</span></div>
+        <div class="d-stat" style="--a:#14b8a6"><i data-icon="circle-check"></i><b>96%</b><span>Present today</span></div>
+      </div>
+      <div class="d-row">
+        <div class="d-panel">
+          <h5>Fee collection</h5>
+          <div class="d-bars"><i style="height:38%"></i><i style="height:52%"></i><i style="height:47%"></i><i style="height:66%"></i><i style="height:58%"></i><i style="height:78%"></i><i style="height:92%"></i></div>
+        </div>
+        <div class="d-panel">
+          <h5>Today</h5>
+          <div class="d-li"><span class="dot" style="--a:#4f6bff"></span>3 new admissions</div>
+          <div class="d-li"><span class="dot" style="--a:#10b981"></span>₹1.2L fees received</div>
+          <div class="d-li"><span class="dot" style="--a:#f59e0b"></span>All buses on time</div>
+          <div class="d-li"><span class="dot" style="--a:#8b5cf6"></span>Homework posted: 18</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+<template id="ui-parent-home">
+  <div class="app">
+    <div class="status"><span>9:41</span><span class="st-ic"><i data-icon="signal"></i><i data-icon="wifi"></i><i data-icon="battery-full"></i></span></div>
+    <div class="app-top"><span class="av g">SVV</span><div><b>Good morning, Priya</b><span>SVV HI-TECH</span></div></div>
+    <div class="app-body">
+      <div class="card kid"><span class="av v">AK</span><div><b>Aarav Kumar</b><span>Grade 1 · A</span></div><em>Present</em></div>
+      <div class="card busline"><span class="ni a"><i data-icon="bus"></i></span><div><b>Bus 4 · 2 stops away</b><span>Reaching Park View 7:48</span></div></div>
+      <div class="grid6">
+        <div style="--a:#8b5cf6"><i data-icon="book-open"></i>Homework</div>
+        <div style="--a:#10b981"><i data-icon="wallet"></i>Fees</div>
+        <div style="--a:#ec4899"><i data-icon="award"></i>Marks</div>
+        <div style="--a:#ef4444"><i data-icon="calendar-days"></i>Calendar</div>
+        <div style="--a:#f59e0b"><i data-icon="megaphone"></i>News</div>
+        <div style="--a:#14b8a6"><i data-icon="circle-check"></i>Attendance</div>
+      </div>
+    </div>
+    <div class="tabbar"><i data-icon="house"></i><i data-icon="bell"></i><i data-icon="message-circle"></i><i data-icon="user"></i></div>
+  </div>
+</template>
+<template id="ui-teacher">
+  <div class="app">
+    <div class="status"><span>9:41</span><span class="st-ic"><i data-icon="signal"></i><i data-icon="wifi"></i><i data-icon="battery-full"></i></span></div>
+    <div class="app-top"><span class="av b">MS</span><div><b>Grade 1 · A</b><span>Attendance · Today</span></div></div>
+    <div class="app-body">
+      <div class="card roll">
+        <div class="r"><span class="av s">AK</span>Aarav Kumar<i class="ok"></i></div>
+        <div class="r"><span class="av s">AN</span>Ananya Rao<i class="ok"></i></div>
+        <div class="r"><span class="av s">DV</span>Dev Sharma<i class="ok"></i></div>
+        <div class="r"><span class="av s">IS</span>Isha Patel<i class="no"></i></div>
+        <div class="r"><span class="av s">KA</span>Kabir Singh<i class="ok"></i></div>
+        <div class="r"><span class="av s">MY</span>Meera Iyer<i class="ok"></i></div>
+      </div>
+      <div class="btn full"><i data-icon="send"></i>Post homework</div>
+    </div>
+    <div class="tabbar"><i data-icon="house"></i><i data-icon="clipboard-list"></i><i data-icon="message-circle"></i><i data-icon="user"></i></div>
+  </div>
+</template>
+<template id="ui-driver">
+  <div class="app dark-top">
+    <div class="status light"><span>7:30</span><span class="st-ic"><i data-icon="signal"></i><i data-icon="wifi"></i><i data-icon="battery-full"></i></span></div>
+    <div class="bus-head"><span class="ni a"><i data-icon="bus"></i></span><div><b>Bus 4 · Route 2</b><span>Morning trip · 9 stops</span></div></div>
+    <div class="app-body">
+      <div class="card"><span class="cap">Students to pick up</span><div class="big">31</div></div>
+      <div class="startbtn"><i data-icon="navigation"></i>Start trip</div>
+      <div class="card mini-route"><i></i><i></i><i></i><i></i><i></i></div>
+    </div>
+  </div>
+</template>
+<template id="ui-transport">
+  <div class="app">
+    <div class="status"><span>9:41</span><span class="st-ic"><i data-icon="signal"></i><i data-icon="wifi"></i><i data-icon="battery-full"></i></span></div>
+    <div class="app-top"><span class="av a">TR</span><div><b>Transport</b><span>14 buses · all live</span></div></div>
+    <div class="app-body">
+      <div class="card fleet">
+        <div class="f"><i class="live"></i><b>Bus 1</b><span>On time</span></div>
+        <div class="f"><i class="live"></i><b>Bus 2</b><span>On time</span></div>
+        <div class="f"><i class="live"></i><b>Bus 3</b><span>At school</span></div>
+        <div class="f"><i class="live"></i><b>Bus 4</b><span>2 min late</span></div>
+        <div class="f"><i class="live"></i><b>Bus 5</b><span>On time</span></div>
+        <div class="f"><i class="live"></i><b>Bus 6</b><span>On time</span></div>
+      </div>
+    </div>
+    <div class="tabbar"><i data-icon="house"></i><i data-icon="route"></i><i data-icon="bus"></i><i data-icon="user"></i></div>
+  </div>
+</template>
+
+<script src="../icons.js"></script>
+<script src="film.js"></script>
+</body>
+</html>
