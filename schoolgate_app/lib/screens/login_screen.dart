@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import '../services/school_profile.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -203,7 +204,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   child: Image.asset('assets/logo.png', fit: BoxFit.contain),
                                 ),
                                 const SizedBox(height: 16),
-                                const Text('SVV HI-TECH', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: Colors.white, letterSpacing: -0.5)),
+                                Text(SchoolProfileService.current.shortName, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: Colors.white, letterSpacing: -0.5)),
                                 const SizedBox(height: 4),
                                 const Text('FUTURE READY EDUCATION', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Color(0xFFB9B9BF), letterSpacing: 1.4)),
                               ],
@@ -259,7 +260,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               // INPUTS
                               _buildInputField(
                                 label: _role == 'parent' ? 'PARENT ID (PHONE NUMBER)' : 'STAFF ID',
-                                hint: _role == 'parent' ? '98XXXXXXXX' : 'SVVF01',
+                                hint: _role == 'parent' ? '98XXXXXXXX' : SchoolProfileService.current.exampleStaffId,
                                 controller: _userIdController,
                                 keyboardType: TextInputType.text,
                                 textInputAction: TextInputAction.next,

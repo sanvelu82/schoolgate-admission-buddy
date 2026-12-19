@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'school_profile.dart';
 import 'package:flutter/material.dart';
 import 'package:in_app_update/in_app_update.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -120,7 +121,7 @@ class UpdateGate {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              'A new version of SVV eCampus is ready, with improvements and fixes. It takes less than a minute.',
+              'A new version of ${SchoolProfileService.current.appName} is ready, with improvements and fixes. It takes less than a minute.',
               textAlign: TextAlign.center,
               style: TextStyle(color: p.textSecondary, height: 1.45),
             ),

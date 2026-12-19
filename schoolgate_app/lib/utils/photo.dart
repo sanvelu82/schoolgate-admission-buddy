@@ -38,3 +38,14 @@ class PhotoCache {
     ),
   );
 }
+
+/// Cloudinary URL for a parent's photo on the ID card: the whole picture, uncropped
+/// (the card crops it the way the printed card does), but small enough to keep on the phone.
+String cardPhotoUrl(String url) {
+  const marker = '/image/upload/';
+  final i = url.indexOf(marker);
+  if (!url.contains('res.cloudinary.com') || i < 0) return url;
+  final rest = url.substring(i + marker.length);
+  if (RegExp(r'^[a-z]{1,3}_[^/]*/').hasMatch(rest)) return url;
+  return '${url.substring(0, i + marker.length)}c_limit,w_640,q_auto,f_auto/$rest';
+}

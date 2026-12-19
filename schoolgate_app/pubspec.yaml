@@ -2,7 +2,7 @@ name: schoolgate_app
 description: "SVV - Parent tracking and driver management in one app with role-based login."
 publish_to: 'none'
 
-version: 1.0.13+22
+version: 1.0.15+24
 
 environment:
   sdk: '>=3.1.0 <4.0.0'
@@ -44,7 +44,6 @@ dependencies:
   uuid: ^4.0.0
   equatable: ^2.0.5
   device_info_plus: ^10.1.2
-  video_player: ^2.8.6
   flutter_tts: ^4.2.5
   url_launcher: ^6.3.2
   fl_chart: ^1.2.0
@@ -57,6 +56,7 @@ dependencies:
   flutter_cache_manager: ^3.5.0
   firebase_auth: ^4.20.0
   cloud_functions: ^4.7.6
+  qr: ^3.0.2
 
 dev_dependencies:
   flutter_test:
@@ -71,7 +71,7 @@ flutter:
   assets:
     - assets/nav_arrow.png
     - assets/logo.png
-    - assets/bus_intro.mp4
+    - assets/parent_id_front.webp
     - assets/coin.png
     - assets/home_icon.png
     - assets/wallet_icon.png
@@ -101,6 +101,10 @@ flutter:
           weight: 600
         - asset: assets/fonts/GeneralSans-Bold.otf
           weight: 700
+    # Typewriter letters on the parent ID card, the same file as on the website.
+    - family: UniversTypewriter
+      fonts:
+        - asset: assets/fonts/UniversTypewriter.ttf
 flutter_icons:
   android: true
   ios: true

@@ -1,3 +1,15 @@
+/// The bus's current number, or null when its record has none.
+///
+/// Show this, not the record ID: the ID keeps the bus's first number forever, so
+/// after a rename it looks like the old number.
+String? currentBusNumber(Map<String, dynamic>? bus) {
+  for (final field in const ['busNumber', 'number', 'vehicleNumber']) {
+    final number = bus?[field]?.toString().trim() ?? '';
+    if (number.isNotEmpty) return number;
+  }
+  return null;
+}
+
 /// Whether a student's saved bus number refers to the bus being scanned on.
 ///
 /// A bus keeps the record ID created from its first number, even after the

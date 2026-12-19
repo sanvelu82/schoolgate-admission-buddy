@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import '../utils/replay_latest.dart';
 
 /// Academic calendar event. Mirrors functions/src/calendarLogic.ts.
 ///
@@ -108,9 +109,10 @@ List<DateTime> academicMonths(String yearKey) {
   return List.generate(11, (i) => DateTime(start, 6 + i, 1));
 }
 
-/// Live events of one academic year, sorted by date then time.
+/// Live events of one academic year, sorted by date then time. A new listener
+/// gets the latest list straight away (see [replayLatest]).
 Stream<List<CalendarEvent>> watchAcademicCalendar(String yearKey) {
-  return FirebaseFirestore.instance.collection('academicCalendar').doc(yearKey).snapshots().map((snap) {
+  return replayLatest(FirebaseFirestore.instance.collection('academicCalendar').doc(yearKey).snapshots().map((snap) {
     final map = snap.data()?['events'];
     final list = <CalendarEvent>[];
     if (map is Map) {
@@ -126,5 +128,5 @@ Stream<List<CalendarEvent>> watchAcademicCalendar(String yearKey) {
       return t != 0 ? t : a.title.compareTo(b.title);
     });
     return list;
-  });
+  }));
 }

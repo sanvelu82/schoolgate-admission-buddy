@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../utils/replay_latest.dart';
 
 /// School announcement sent from the admin website (sendAnnouncement function).
 /// Mirrors functions/src/announcementLogic.ts. Kept 30 days on the server.
@@ -79,17 +80,17 @@ Stream<List<SchoolAnnouncement>> watchAnnouncements({String? parentId, String? s
 /// Merges several result lists into one newest-first, de-duplicated list
 /// (nothing older than [announcementKeepDays]).
 ///
-/// The result is a BROADCAST stream: a card inside a scrolling list drops its
-/// StreamBuilder when scrolled off screen and subscribes again when it comes
-/// back, and a one-shot stream would throw "Stream has already been listened
-/// to". Source subscriptions open with the first listener and close with the
-/// last, and the latest merged list is replayed to a returning listener.
+/// The result can be listened to many times: a card inside a scrolling list
+/// drops its StreamBuilder when scrolled off screen and subscribes again when it
+/// comes back, and a one-shot stream would throw "Stream has already been
+/// listened to". Source subscriptions open with the first listener and close
+/// with the last, and every new listener gets the latest merged list straight
+/// away (see [replayLatest]).
 Stream<List<SchoolAnnouncement>> mergeAnnouncementStreams(List<Stream<List<SchoolAnnouncement>>> sources) {
   if (sources.isEmpty) return Stream.value(const []);
 
   final latest = List<List<SchoolAnnouncement>?>.filled(sources.length, null);
   final subs = <StreamSubscription>[];
-  List<SchoolAnnouncement>? merged;
   late final StreamController<List<SchoolAnnouncement>> controller;
 
   void emit() {
@@ -101,14 +102,11 @@ Stream<List<SchoolAnnouncement>> mergeAnnouncementStreams(List<Stream<List<Schoo
         if (a.createdAt.isAfter(cutoff)) byId[a.id] = a;
       }
     }
-    merged = byId.values.toList()..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    controller.add(merged!);
+    controller.add(byId.values.toList()..sort((a, b) => b.createdAt.compareTo(a.createdAt)));
   }
 
   controller = StreamController<List<SchoolAnnouncement>>.broadcast(
     onListen: () {
-      // A returning listener sees the last list straight away while sources reconnect.
-      if (merged != null) scheduleMicrotask(() => controller.add(merged!));
       for (var i = 0; i < sources.length; i++) {
         subs.add(sources[i].listen((list) {
           latest[i] = list;
@@ -123,7 +121,7 @@ Stream<List<SchoolAnnouncement>> mergeAnnouncementStreams(List<Stream<List<Schoo
       subs.clear();
     },
   );
-  return controller.stream;
+  return replayLatest(controller.stream);
 }
 
 /// "Seen up to" time per user, for the unread badge.

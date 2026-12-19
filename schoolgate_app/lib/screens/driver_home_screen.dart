@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../services/school_profile.dart';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
@@ -16,6 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/polyline_decoder.dart';
 import '../services/auth_service.dart';
 import '../services/firebase_service.dart';
+import '../utils/bus_match.dart';
 import 'driver_students_page.dart';
 import '../theme/app_theme.dart';
 import '../widgets/theme_mode_switch.dart';
@@ -49,6 +51,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   StreamSubscription<Position>? _positionSubscription;
   Timer? _heartbeatTimer;
   String? _busId;
+  String? _busNumber; // shown to people; _busId keeps the bus's first number
   Position? _lastPosition;
   DateTime? _lastPositionAt;
   Position? _lastRealtimeSentPosition;
@@ -81,6 +84,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       if (snapshot.exists && mounted) {
         setState(() {
           _isLocationUploadBlocked = snapshot.data()?['stopLocationUpload'] == true;
+          _busNumber = currentBusNumber(snapshot.data());
         });
       }
     });
@@ -112,7 +116,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       if (resolved != null && resolved.isNotEmpty) {
         await prefs.setString(cacheKey, resolved);
         if (_busId != resolved) {
-          setState(() => _busId = resolved);
+          setState(() {
+            _busId = resolved;
+            _busNumber = null; // the old bus's number; the new one is read next
+          });
           _subscribeToBusAdminControl(resolved);
         }
       }
@@ -166,6 +173,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       await FirebaseFirestore.instance.collection('admin_notifications').add({
         'type': 'tracking_toggled',
         'busId': _busId,
+        'busNumber': _busNumber ?? _busId,
         'driverName': driverName,
         'started': started,
         'timestamp': FieldValue.serverTimestamp(),
@@ -368,9 +376,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     });
     if (showFeedback) {
       final flutterTts = FlutterTts();
-      await flutterTts.speak("Greetings from SVV School. Welcome back. Fasten your seat belt. Have a safe drive. The children are waiting.");
+      await flutterTts.speak("Greetings from ${SchoolProfileService.current.name}. Welcome back. Fasten your seat belt. Have a safe drive. The children are waiting.");
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('GPS tracking started for bus ${_busId!}.')),
+        SnackBar(content: Text('GPS tracking started for bus ${_busNumber ?? _busId!}.')),
       );
     }
   }
@@ -609,7 +617,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       child: ZestGreetingHeader(
         photoUrl: context.read<AuthService>().currentUser?.photoUrl,
         name: driverName,
-        subtitle: 'Driver · Sri Vinayaga Vidyalaya',
+        subtitle: 'Driver · ${SchoolProfileService.current.name}',
         actions: [
           const NoticesBell(),
           ZestCircleButton(
@@ -662,6 +670,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                 gpsActive: _isGpsActive,
                 isBusy: _isBusy,
                 busId: _busId,
+                busNumber: _busNumber,
                 lastPosition: _lastPosition,
                 lastRealtimeError: _lastRealtimeError,
                 lastRealtimeWriteAt: _lastRealtimeWriteAt,
@@ -708,6 +717,7 @@ class DriverRoutePage extends StatelessWidget {
   final bool gpsActive;
   final bool isBusy;
   final String? busId;
+  final String? busNumber;
   final Position? lastPosition;
   final String? lastRealtimeError;
   final DateTime? lastRealtimeWriteAt;
@@ -718,6 +728,7 @@ class DriverRoutePage extends StatelessWidget {
     required this.gpsActive,
     required this.isBusy,
     required this.busId,
+    this.busNumber,
     required this.lastPosition,
     required this.lastRealtimeError,
     required this.lastRealtimeWriteAt,
@@ -769,7 +780,7 @@ class DriverRoutePage extends StatelessWidget {
                       Text.rich(
                         TextSpan(children: [
                           const TextSpan(text: 'Bus '),
-                          TextSpan(text: busId?.toUpperCase() ?? 'Not assigned', style: TextStyle(fontWeight: FontWeight.w600, color: p.textPrimary)),
+                          TextSpan(text: (busNumber ?? busId)?.toUpperCase() ?? 'Not assigned', style: TextStyle(fontWeight: FontWeight.w600, color: p.textPrimary)),
                         ]),
                         style: TextStyle(color: p.textSecondary, fontSize: 13, letterSpacing: 0),
                       ),

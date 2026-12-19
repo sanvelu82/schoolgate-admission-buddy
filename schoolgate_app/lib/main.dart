@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'services/school_profile.dart';
+import 'services/license_service.dart';
+import 'screens/service_paused_screen.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:provider/provider.dart';
 import 'firebase_options.dart';
@@ -51,6 +54,11 @@ void main() async {
     Firebase.app();
   }
 
+  // School name / ID prefix (phone cache now, Firestore in the background).
+  await SchoolProfileService.init();
+  // Paused school (seller console / subscription ended) → pause screen.
+  LicenseService.start();
+
   // Initialize Firebase service with local storage sync
   final firebaseService = FirebaseService();
   await firebaseService.initializeLocalStorage();
@@ -86,7 +94,7 @@ class MyApp extends StatelessWidget {
       ],
       child: Consumer<ThemeController>(
         builder: (context, themeController, _) => MaterialApp(
-        title: 'SVV eCampus',
+        title: SchoolProfileService.current.appName,
         navigatorKey: appNavigatorKey,
         scrollBehavior: const MaterialScrollBehavior().copyWith(
           physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
@@ -132,7 +140,12 @@ class _AppRootState extends State<AppRoot> {
                 });
               },
             )
-          : Consumer<AuthService>(
+          : ValueListenableBuilder<bool>(
+              key: const ValueKey('license'),
+              valueListenable: LicenseService.serviceOn,
+              builder: (context, serviceOn, authTree) =>
+                  serviceOn ? authTree! : const ServicePausedScreen(key: ValueKey('screen_paused')),
+              child: Consumer<AuthService>(
               key: const ValueKey('auth'),
               builder: (context, authService, _) {
                 if (authService.isInitializing || authService.isLoggingOut) {
@@ -173,6 +186,7 @@ class _AppRootState extends State<AppRoot> {
 
                 return const LoginScreen(key: ValueKey('screen_login_fallback'));
               },
+            ),
             ),
     );
   }

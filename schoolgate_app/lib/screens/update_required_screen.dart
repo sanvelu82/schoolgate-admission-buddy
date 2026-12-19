@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/school_profile.dart';
 import '../services/update_gate.dart';
 import '../theme/app_theme.dart';
 
@@ -35,7 +36,7 @@ class UpdateRequiredScreen extends StatelessWidget {
                     style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: p.textPrimary, letterSpacing: -0.5)),
                 const SizedBox(height: 10),
                 Text(
-                  'This version of SVV eCampus is out of date. Please update to keep receiving bus tracking, homework and school notifications.',
+                  'This version of ${SchoolProfileService.current.appName} is out of date. Please update to keep receiving bus tracking, homework and school notifications.',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 15, color: p.textSecondary, height: 1.5),
                 ),

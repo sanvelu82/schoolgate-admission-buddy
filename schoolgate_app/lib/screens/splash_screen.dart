@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../services/school_profile.dart';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -19,7 +20,7 @@ import '../theme/app_theme.dart';
 ///  3. The yellow school bus drives in and stops. Four students, each with
 ///     their own look (hair, skin tone, bag colour, glasses), hop out of the
 ///     door one by one, land with a squash-and-bounce, then wave and cheer.
-///  4. "SVV eCampus" rises letter by letter with a crayon underline, school
+///  4. The app name ("SVV eCampus") rises letter by letter with a crayon underline, school
 ///     doodles (pencil, book, atom, A+, bulb) twinkle in, and one student
 ///     throws a paper plane that loops past the title and flies away.
 ///
@@ -167,8 +168,8 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                     style: TextStyle(
                         fontSize: 9.5, color: Colors.white.withValues(alpha: 0.72), letterSpacing: 1.6, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 3),
-                const Text('SVV HI - TECH',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white, letterSpacing: 0.4)),
+                Text(SchoolProfileService.current.shortName,
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white, letterSpacing: 0.4)),
               ]),
             ),
           ),
@@ -191,8 +192,8 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
         child: Image.asset('assets/logo.png', fit: BoxFit.contain),
       );
 
-  /// "SVV eCampus", one letter at a time with a little spring, and a yellow
-  /// crayon line drawn under "eCampus".
+  /// The app name (e.g. "SVV eCampus"), one letter at a time with a little spring,
+  /// and a yellow crayon line drawn under its last part ("eCampus").
   Widget _name(_Stage s, AppPalette p, double t) {
     final style = TextStyle(fontSize: 32 * s.tk, fontWeight: FontWeight.w700, letterSpacing: -0.3, height: 1.15);
     var i = 0;
@@ -205,14 +206,18 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
       );
     }
 
-    final svv = [for (final ch in 'SVV'.split('')) letter(ch, p.textPrimary)];
-    i++; // the space
-    final ecampus = [for (final ch in 'eCampus'.split('')) letter(ch, p.accent)];
+    // "SVV eCampus" → "SVV" plain + "eCampus" underlined; one word → all underlined.
+    final words = SchoolProfileService.current.appName.trim().split(RegExp(r'\s+'));
+    final head = words.length > 1 ? words.first : '';
+    final tail = words.length > 1 ? words.skip(1).join(' ') : words.first;
+    final svv = [for (final ch in head.split('')) letter(ch, p.textPrimary)];
+    if (head.isNotEmpty) i++; // the space
+    final ecampus = [for (final ch in tail.split('')) letter(ch, p.accent)];
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         ...svv,
-        SizedBox(width: 9 * s.tk),
+        if (head.isNotEmpty) SizedBox(width: 9 * s.tk),
         Stack(clipBehavior: Clip.none, children: [
           Row(mainAxisSize: MainAxisSize.min, children: ecampus),
           Positioned(

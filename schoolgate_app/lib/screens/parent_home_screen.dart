@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../services/school_profile.dart';
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -15,6 +16,10 @@ import '../widgets/notification_bell.dart';
 import '../widgets/photo_avatar.dart';
 import 'academic_calendar_screen.dart';
 import 'share_with_school_screen.dart';
+import 'parent_id_screen.dart';
+import '../models/parent_card.dart';
+import '../services/pickup_code_service.dart';
+import '../utils/photo.dart';
 import '../models/parent_feedback.dart';
 import 'bus_intro_screen.dart';
 import 'bus_tracking_screen.dart';
@@ -82,12 +87,15 @@ class _ParentData {
   final String phone;
   final int coinBalance;
   final List<_StudentData> students;
+  /// The parent ID card, kept on the phone so it opens without internet.
+  final ParentCard? card;
 
   const _ParentData({
     required this.name,
     required this.phone,
     required this.coinBalance,
     required this.students,
+    this.card,
   });
 
   Map<String, dynamic> toJson() => {
@@ -95,6 +103,7 @@ class _ParentData {
         'phone': phone,
         'coinBalance': coinBalance,
         'students': students.map((s) => s.toJson()).toList(),
+        'card': card?.toJson(),
       };
 
   factory _ParentData.fromJson(Map<String, dynamic> j) => _ParentData(
@@ -104,6 +113,7 @@ class _ParentData {
         students: (j['students'] as List<dynamic>? ?? [])
             .map((s) => _StudentData.fromJson(Map<String, dynamic>.from(s as Map)))
             .toList(),
+        card: ParentCard.fromJson(j['card']),
       );
 }
 
@@ -318,9 +328,11 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
       final studentsQuery = studentsSnap as dynamic;
       final studentDocs = (studentsQuery?.docs ?? []) as List<dynamic>;
       final Map<String, _StudentData> uniqueStudents = {};
+      final studentRecords = <Map<String, dynamic>>[]; // for the parent ID card
 
       for (var doc in studentDocs) {
         final d = doc.data() as Map<String, dynamic>? ?? {};
+        studentRecords.add(d);
         uniqueStudents[doc.id] = _StudentData(
           id: doc.id as String,
           name: _firstStr(d, ['studentFullName', 'name', 'studentName', 'fullName', 'firstName', 'student_name']) ?? 'Student',
@@ -359,6 +371,7 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
             try {
               if (sdoc != null && sdoc.exists) {
                 final d = sdoc.data() as Map<String, dynamic>? ?? {};
+                studentRecords.add(d);
                 uniqueStudents[sdoc.id] = _StudentData(
                   id: sdoc.id,
                   name: _firstStr(d, ['studentFullName', 'name', 'studentName', 'fullName', 'firstName', 'student_name']) ?? 'Student',
@@ -383,7 +396,9 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
         phone: phone,
         coinBalance: coinBalance,
         students: students,
+        card: ParentCard.fromStudents(studentRecords, ownNumber: _firstStr(parentRaw, ['parentIdNumber']), now: DateTime.now()),
       );
+      if (SchoolProfileService.hasPickup) _keepCardPhotos(fresh.card);
 
       try {
         final prefs = await SharedPreferences.getInstance();
@@ -399,6 +414,15 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
     } catch (e) {
       debugPrint('ParentHome: Firebase refresh failed: $e');
       if (mounted) setState(() => _loadingData = false);
+    }
+  }
+
+  /// Keeps the photos of the ID card on the phone, so they show without internet
+  /// even if the card was never opened before.
+  void _keepCardPhotos(ParentCard? card) {
+    for (final person in card?.people ?? const <ParentCardPerson>[]) {
+      if (!person.photoUrl.startsWith('http')) continue;
+      unawaited(PhotoCache.instance.getSingleFile(cardPhotoUrl(person.photoUrl)).then((_) {}, onError: (_) {}));
     }
   }
 
@@ -557,6 +581,7 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
           ],
           _buildCurrentTrackingCard(activeStudent),
           const SizedBox(height: 16),
+          if (SchoolProfileService.hasPickup) _buildParentIdCard(students),
           _buildAnnouncementsCard(),
           _buildCalendarCard(students),
           _buildShareCard(students),
@@ -622,6 +647,56 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  // ── Parent ID: the card to show at the office, and the pickup passcode ───
+
+  Widget _buildParentIdCard(List<_StudentData> students) {
+    final parentId = context.read<AuthService>().currentUser?.id;
+    if (parentId == null || parentId.isEmpty || _parentData == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: ZestCard(
+        padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+        radius: 24,
+        onTap: () {
+          HapticFeedback.selectionClick();
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => ParentIdScreen(
+                parentId: parentId,
+                card: _parentData?.card,
+                children: {for (final s in students) s.id: s.name},
+              ),
+            ),
+          );
+        },
+        child: Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(14)),
+              child: Icon(Icons.badge_rounded, color: p.onAccent, size: 23),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Parent ID & pickup passcode',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: p.textPrimary, letterSpacing: -0.3)),
+                  const SizedBox(height: 2),
+                  Text('Show this at the school office', style: TextStyle(fontSize: 12.5, color: p.textSecondary)),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right_rounded, color: p.accent),
+          ],
+        ),
+      ),
     );
   }
 
@@ -930,7 +1005,7 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
   Widget _buildTopBar(String parentName) {
     return ZestGreetingHeader(
       name: parentName,
-      subtitle: 'Sri Vinayaga Vidyalaya',
+      subtitle: SchoolProfileService.current.name,
       actions: [
         const NotificationBell(),
       ],
@@ -1201,7 +1276,7 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
       role: 'Parent / Guardian',
       rows: [
         if (phone.isNotEmpty) (Icons.phone_rounded, 'Phone', phone),
-        (Icons.school_rounded, 'Institution', 'Sri Vinayaga Vidyalaya'),
+        (Icons.school_rounded, 'Institution', SchoolProfileService.current.name),
         (Icons.monetization_on_rounded, 'Coin Balance', '${_parentData?.coinBalance ?? 0} Coins'),
       ],
       appearance: const ThemeModeSwitch(),
@@ -1245,6 +1320,7 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
         // Offline / timeout must not block logout.
         debugPrint('ParentHome: clearing token failed: $e');
       }
+      await PickupCodeService().forget(parentId);
     }
     await authService.logout();
     if (mounted) setState(() => _loggingOut = false);

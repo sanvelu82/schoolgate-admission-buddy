@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/school_profile.dart';
 import 'package:provider/provider.dart';
 import '../services/auth_service.dart';
 import '../services/firebase_service.dart';
@@ -169,7 +170,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
           child: ZestGreetingHeader(
           photoUrl: context.read<AuthService>().currentUser?.photoUrl,
           name: name,
-          subtitle: 'Teacher · Sri Vinayaga Vidyalaya',
+          subtitle: 'Teacher · ${SchoolProfileService.current.name}',
           actions: [
             const NotificationBell(),
             ZestCircleButton(icon: Icons.person_outline_rounded, onTap: () => setState(() => _currentIndex = 2)),
@@ -270,7 +271,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
     }
 
     return Scaffold(
-      body: BusTrackingScreen(targetStudentId: null, targetBusId: busId), 
+      body: BusTrackingScreen(targetStudentId: null, targetBusId: busId, targetBusNumber: busNumber),
     );
   }
 }

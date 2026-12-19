@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/school_profile.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:provider/provider.dart';
 import 'dart:async';
@@ -72,7 +73,11 @@ class _TransportAdminHomeScreenState extends State<TransportAdminHomeScreen> {
       }
       _isInitialAlertLoad = false;
       if (fresh.isEmpty || !mounted) return;
-      _audioPlayer.play(AssetSource('admin_warning.mp3'));
+      // In the background the push notification plays this sound instead.
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (state != AppLifecycleState.paused && state != AppLifecycleState.hidden) {
+        _audioPlayer.play(AssetSource('admin_warning.mp3'));
+      }
       final text = fresh.length == 1
           ? (fresh.first['message'] ?? 'Wrong Bus Alert').toString()
           : '${fresh.length} students boarded a different bus. Tap View to see them.';
@@ -222,7 +227,7 @@ class _TransportAdminHomeScreenState extends State<TransportAdminHomeScreen> {
           child: ZestGreetingHeader(
                 photoUrl: context.read<AuthService>().currentUser?.photoUrl,
                 name: adminName,
-                subtitle: 'Transport Admin · Sri Vinayaga Vidyalaya',
+                subtitle: 'Transport Admin · ${SchoolProfileService.current.name}',
                 actions: [
                   const NoticesBell(),
                   ZestCircleButton(icon: Icons.person_outline_rounded, onTap: () => setState(() => _selectedIndex = 1)),

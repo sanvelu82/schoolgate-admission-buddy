@@ -41,6 +41,13 @@ void main() {
     expect(check('TN29AS5046', 'tn29as5047', null), isFalse);
   });
 
+  test('the current number is shown, never the record ID', () {
+    expect(currentBusNumber({'id': 'tn29as5047', 'busNumber': ' TN29AS5046 '}), 'TN29AS5046');
+    expect(currentBusNumber({'busNumber': '', 'vehicleNumber': 'TN29AS5046'}), 'TN29AS5046');
+    expect(currentBusNumber({'id': 'tn29as5047'}), isNull);
+    expect(currentBusNumber(null), isNull);
+  });
+
   test('missing data never blocks a scan', () {
     expect(check(null, 'tn29as5047', 'TN29AS5046'), isTrue);
     expect(check('', 'tn29as5047', 'TN29AS5046'), isTrue);

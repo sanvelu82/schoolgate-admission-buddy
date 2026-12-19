@@ -6,6 +6,7 @@ import '../theme/app_theme.dart';
 import '../widgets/zest.dart';
 import '../utils/format.dart';
 import '../widgets/photo_avatar.dart';
+import 'receipt_screen.dart';
 
 class StudentDetailScreen extends StatefulWidget {
   final String studentId;
@@ -784,6 +785,12 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> with SingleTi
                                     _buildFeeBreakdownRow('School fee', acadPaid.toDouble()),
                                   if (bPaid > 0)
                                     _buildFeeBreakdownRow('Bus fee', bPaid.toDouble()),
+                                  const SizedBox(height: 10),
+                                  ReceiptButtons(
+                                    key: ValueKey('receipt_${d.id}'),
+                                    billId: d.id,
+                                    title: billNo.isNotEmpty ? 'Receipt #$billNo' : 'Payment receipt',
+                                  ),
                                 ],
                               ),
                             )

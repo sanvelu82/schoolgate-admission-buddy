@@ -81,6 +81,9 @@ class NotificationService {
 
   static const String _arrivalChannelId = 'bus_arrival_alerts_v3';
   static const String _parentAlertChannelId = 'parent_bus_alert_v4';
+  // Wrong-bus boarding, for transport admins: the admin_warning sound. Must match
+  // WRONG_BUS_NOTIFICATION_CHANNEL_ID in functions/src/wrongBusLogic.ts.
+  static const String _wrongBusChannelId = 'wrong_bus_alert';
   // Fee receipts: phone's normal sound, never the bus-stop sound.
   // Must match FEE_NOTIFICATION_CHANNEL_ID in functions/src/feeLogic.ts.
   static const String _feeChannelId = 'fee_updates';
@@ -124,6 +127,20 @@ class NotificationService {
     importance: Importance.max,
     playSound: true,
     sound: RawResourceAndroidNotificationSound('notification'),
+    enableVibration: true,
+  );
+
+  // Android never changes the sound of a channel that already exists on a phone:
+  // to use another sound, give the channel a new id. The sound file must also be
+  // listed in android/app/src/main/res/raw/keep.xml.
+  static const AndroidNotificationChannel _wrongBusChannel =
+      AndroidNotificationChannel(
+    _wrongBusChannelId,
+    'Wrong Bus Alert',
+    description: 'A student is boarding a bus that is not theirs.',
+    importance: Importance.max,
+    playSound: true,
+    sound: RawResourceAndroidNotificationSound('admin_warning'),
     enableVibration: true,
   );
 
@@ -183,6 +200,7 @@ class NotificationService {
     // Create fresh channels with correct sound
     await androidPlugin?.createNotificationChannel(_arrivalChannel);
     await androidPlugin?.createNotificationChannel(_parentAlertChannel);
+    await androidPlugin?.createNotificationChannel(_wrongBusChannel);
     await androidPlugin?.createNotificationChannel(_feeChannel);
     await androidPlugin?.createNotificationChannel(_homeworkChannel);
     await androidPlugin?.createNotificationChannel(_calendarChannel);
@@ -261,6 +279,18 @@ class NotificationService {
       await flutterTts.awaitSpeakCompletion(true);
       await flutterTts.setVolume(1.0);
       await flutterTts.speak(speechText);
+      return;
+    }
+
+    // ── WRONG BUS (transport admin) ──────────────────────────────────────────
+    // The admin's home screen is open and already plays admin_warning.mp3, so
+    // the tray entry is silent; otherwise the sound would play twice.
+    if (message.data['type'] == 'bus_alert') {
+      await _showWrongBusNotification(
+        title: title,
+        body: body,
+        stableKey: 'wrongbus_${message.data['alertId'] ?? body}',
+      );
       return;
     }
 
@@ -386,6 +416,28 @@ class NotificationService {
       body: 'Bus is near your selected stop ($distanceMeters m).',
       isBusArrival: true,
       stableKey: stopName,
+    );
+  }
+
+  Future<void> _showWrongBusNotification({
+    required String title,
+    required String body,
+    required String stableKey,
+  }) async {
+    final androidDetails = AndroidNotificationDetails(
+      _wrongBusChannelId,
+      'Wrong Bus Alert',
+      channelDescription: 'A student is boarding a bus that is not theirs.',
+      importance: Importance.max,
+      priority: Priority.high,
+      silent: true,
+      styleInformation: BigTextStyleInformation(body),
+    );
+    await _localNotifications.show(
+      _stableId(stableKey),
+      title,
+      body,
+      NotificationDetails(android: androidDetails),
     );
   }
 

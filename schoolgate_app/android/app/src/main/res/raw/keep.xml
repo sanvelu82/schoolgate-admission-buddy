@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notification sounds are named only in Dart code, so the release build thinks
+     they are unused and deletes them. Every notification sound must be listed here. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@raw/admin_warning,@raw/notification" />

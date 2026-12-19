@@ -268,7 +268,7 @@ class BusDashboardScreen extends StatelessWidget {
             onTap: () {
               Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => BusTrackingScreen(targetBusId: busId)),
+                MaterialPageRoute(builder: (_) => BusTrackingScreen(targetBusId: busId, targetBusNumber: busNumber)),
               );
             },
           ),

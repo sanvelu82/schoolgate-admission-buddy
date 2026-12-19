@@ -1,4 +1,6 @@
 import '../widgets/polyline_decoder.dart';
+import '../utils/bus_driver_lookup.dart';
+import '../utils/bus_match.dart';
 import '../utils/location_freshness.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -21,9 +23,12 @@ import '../widgets/zest.dart';
 class BusTrackingScreen extends StatefulWidget {
   final String? targetStudentId;
   final String? targetBusId;
+
+  /// The number to show for [targetBusId] until its record has been read.
+  final String? targetBusNumber;
   final bool compactMapOnly;
   final ValueChanged<String>? onBusNumberResolved;
-  const BusTrackingScreen({Key? key, this.targetStudentId, this.targetBusId, this.compactMapOnly = false, this.onBusNumberResolved, this.onLocationStatus}) : super(key: key);
+  const BusTrackingScreen({Key? key, this.targetStudentId, this.targetBusId, this.targetBusNumber, this.compactMapOnly = false, this.onBusNumberResolved, this.onLocationStatus}) : super(key: key);
 
   /// Reports "Live bus location" or "Last updated …" for a host screen.
   final ValueChanged<String>? onLocationStatus;
@@ -48,8 +53,11 @@ class _BusTrackingScreenState extends State<BusTrackingScreen> {
     super.initState();
     if (widget.targetBusId != null && widget.targetBusId!.isNotEmpty) {
       _activeBusId = widget.targetBusId;
+      final number = widget.targetBusNumber?.trim() ?? '';
+      if (number.isNotEmpty) _resolvedBusNumber = number;
       _loadingBusId = false;
       _showManualBusPicker = false;
+      _loadBusNumber(widget.targetBusId!);
     } else {
       // Show the spinner (not the manual "Could not auto-assign" form) during
       // the first frame, before the cached/remote bus lookup starts.
@@ -141,7 +149,8 @@ class _BusTrackingScreenState extends State<BusTrackingScreen> {
           _activeBusId = cachedBusId.toLowerCase();
           _resolvedBusNumber = cachedBusNumber ?? cachedBusId;
           widget.onBusNumberResolved?.call(_resolvedBusNumber!);
-          _resolvedDriverName = cachedDriverName;
+          // Older app versions saved 'Unknown Driver' when they found no name.
+          _resolvedDriverName = cachedDriverName == 'Unknown Driver' ? null : cachedDriverName;
           _resolvedDriverPhone = cachedDriverPhone;
           _loadingBusId = false;
           _showManualBusPicker = false;
@@ -275,99 +284,30 @@ class _BusTrackingScreenState extends State<BusTrackingScreen> {
       // out which location key to read from it.
       final activeBusId = resolvedBusId;
 
-      final busNumber = busData?['busNumber']?.toString() ??
-          busData?['number']?.toString() ??
-          busData?['vehicleNumber']?.toString() ??
-          activeBusId;
+      final busNumber = currentBusNumber(busData) ?? activeBusId;
 
-      String driverName = 'Unknown Driver';
-      String driverPhone = '';
-      try {
-        // The bus doc has a 'driver' field containing the driver's phone number
-        final driverPhoneFromBus = busData?['driver']?.toString() ?? busData?['driverId']?.toString() ?? '';
-        print('DEBUG DRIVER: driverPhoneFromBus=$driverPhoneFromBus, busId=$activeBusId');
+      final driver = await findBusDriver(
+        staff: firebaseService.staff,
+        busId: activeBusId,
+        bus: busData,
+      );
 
-        // Strategy 1: Search staff by busId
-        final driverQuery = await firebaseService.staff
-            .where('role', isEqualTo: 'driver')
-            .where('busId', isEqualTo: activeBusId)
-            .limit(1)
-            .get();
-        if (driverQuery.docs.isNotEmpty) {
-          final d = driverQuery.docs.first.data() as Map<String, dynamic>;
-          driverName = d['name']?.toString() ?? d['displayName']?.toString() ?? 'Driver';
-          driverPhone = d['phone']?.toString() ?? d['mobile']?.toString() ?? '';
-          print('DEBUG DRIVER: Found by staff.busId: $driverName');
-        }
-
-        // Strategy 2: Search staff by phone number (the 'driver' field is a phone number)
-        if (driverName == 'Unknown Driver' && driverPhoneFromBus.isNotEmpty) {
-          driverPhone = driverPhoneFromBus;
-          // Try exact match
-          var staffByPhone = await firebaseService.staff.where('phone', isEqualTo: driverPhoneFromBus).limit(1).get();
-          if (staffByPhone.docs.isEmpty) {
-            staffByPhone = await firebaseService.staff.where('mobile', isEqualTo: driverPhoneFromBus).limit(1).get();
-          }
-          if (staffByPhone.docs.isEmpty) {
-            staffByPhone = await firebaseService.staff.where('phoneNumber', isEqualTo: driverPhoneFromBus).limit(1).get();
-          }
-          if (staffByPhone.docs.isNotEmpty) {
-            final d = staffByPhone.docs.first.data() as Map<String, dynamic>;
-            driverName = d['name']?.toString() ?? d['displayName']?.toString() ?? 'Driver';
-            print('DEBUG DRIVER: Found by staff.phone: $driverName');
-          }
-        }
-
-        // Strategy 3: Search drivers collection by phone
-        if (driverName == 'Unknown Driver' && driverPhoneFromBus.isNotEmpty) {
-          var driversByPhone = await firebaseService.drivers.where('phone', isEqualTo: driverPhoneFromBus).limit(1).get();
-          if (driversByPhone.docs.isEmpty) {
-            driversByPhone = await firebaseService.drivers.where('mobile', isEqualTo: driverPhoneFromBus).limit(1).get();
-          }
-          // Also try doc ID lookup
-          if (driversByPhone.docs.isEmpty) {
-            final dDoc = await firebaseService.drivers.doc(driverPhoneFromBus).get();
-            if (dDoc.exists) {
-              final d = dDoc.data() as Map<String, dynamic>;
-              driverName = d['name']?.toString() ?? d['displayName']?.toString() ?? 'Driver';
-              print('DEBUG DRIVER: Found by drivers.doc($driverPhoneFromBus): $driverName');
-            }
-          } else {
-            final d = driversByPhone.docs.first.data() as Map<String, dynamic>;
-            driverName = d['name']?.toString() ?? d['displayName']?.toString() ?? 'Driver';
-            print('DEBUG DRIVER: Found by drivers.phone: $driverName');
-          }
-        }
-
-        // Strategy 4: Scan ALL staff docs and match phone by last 10 digits
-        if (driverName == 'Unknown Driver' && driverPhoneFromBus.length >= 10) {
-          final last10 = driverPhoneFromBus.substring(driverPhoneFromBus.length - 10);
-          final allStaff = await firebaseService.staff.get();
-          for (final doc in allStaff.docs) {
-            final d = doc.data() as Map<String, dynamic>;
-            final phone = d['phone']?.toString() ?? d['mobile']?.toString() ?? '';
-            if (phone.isNotEmpty && phone.length >= 10 && phone.substring(phone.length - 10) == last10) {
-              driverName = d['name']?.toString() ?? d['displayName']?.toString() ?? 'Driver';
-              print('DEBUG DRIVER: Found by last10 match in staff: $driverName');
-              break;
-            }
-          }
-        }
-
-        // Strategy 5: Use driverName directly from bus doc if available
-        if (driverName == 'Unknown Driver') {
-          driverName = busData?['driverName']?.toString() ?? 'Unknown Driver';
-          if (driverPhone.isEmpty) driverPhone = busData?['driverPhone']?.toString() ?? driverPhoneFromBus;
-        }
-
-        print('DEBUG DRIVER: Final result: name=$driverName, phone=$driverPhone');
-      } catch (e) {
-        print('DEBUG DRIVER ERROR: $e');
-      }
-
-      return (activeBusId, busNumber, driverName, driverPhone);
+      return (activeBusId, busNumber, driver.name, driver.phone);
     } catch (_) {
       return null;
+    }
+  }
+
+  /// Reads the current number of a bus that was opened by its record ID.
+  Future<void> _loadBusNumber(String busId) async {
+    try {
+      final doc = await context.read<FirebaseService>().buses.doc(busId).get();
+      final number = currentBusNumber(doc.data() as Map<String, dynamic>?);
+      if (number == null || !mounted || _activeBusId != busId) return;
+      setState(() => _resolvedBusNumber = number);
+      widget.onBusNumberResolved?.call(number);
+    } catch (e) {
+      debugPrint('Bus number lookup failed: $e');
     }
   }
 
@@ -405,6 +345,7 @@ class _BusTrackingScreenState extends State<BusTrackingScreen> {
       _loadingBusId = false;
       _showManualBusPicker = false;
     });
+    _loadBusNumber(normalizedBusId);
   }
 
   @override
@@ -2609,6 +2550,7 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
     final isLive = isLocationLive(lastUpdated, DateTime.now());
     final busLabel = (widget.busNumber ?? widget.busId).toUpperCase();
     final routeText = _routeName.isNotEmpty ? _routeName : 'Route $busLabel';
+    final driverName = widget.driverName?.trim() ?? '';
     final requestedExpandedExtent = min(0.86, max(0.63, 1 - 112 / viewportHeight));
     if (_expandedSheetExtentCache == null ||
         (_expandedSheetExtentCache! - requestedExpandedExtent).abs() > 0.01) {
@@ -2734,6 +2676,13 @@ class _LiveBusMapState extends State<_LiveBusMap> with SingleTickerProviderState
                                     crossAxisAlignment: CrossAxisAlignment.center,
                                   ),
                                 ),
+                                if (driverName.isNotEmpty)
+                                  Text(
+                                    'Driver: $driverName',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 13, color: p.textSecondary, fontWeight: FontWeight.w600),
+                                  ),
                               ],
                             ),
                           ),
