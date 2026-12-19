@@ -23,6 +23,7 @@ import Settings from "./pages/Settings";
 import NotFound from "./pages/NotFound";
 
 import Pickup from "./pages/Pickup";
+import { FIREBASE_PROJECT_ID, hasPickup } from "@/lib/schoolProfileService";
 import Notifications from "./pages/Notifications";
 import AcademicCalendar from "./pages/AcademicCalendar";
 import AppPinReset from "./pages/AppPinReset";
@@ -63,7 +64,7 @@ const App = () => (
               <Route path="/admission" element={<Admission />} />
               <Route path="/students" element={<Students />} />
               <Route path="/promotion" element={<Promotion />} />
-              <Route path="/pickup" element={<Pickup />} />
+              {hasPickup(FIREBASE_PROJECT_ID) && <Route path="/pickup" element={<Pickup />} />}
               <Route path="/fees" element={<FeeStructure />} />
               <Route path="/fee-structure" element={<FeeStructure />} />
               <Route path="/attendance" element={<Attendance />} />

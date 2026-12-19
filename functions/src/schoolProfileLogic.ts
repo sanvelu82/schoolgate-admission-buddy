@@ -86,6 +86,15 @@ export function defaultProfileFor(projectId: string | null | undefined): SchoolP
   return projectId === LEGACY_PROJECT_ID ? LEGACY_SVV_PROFILE : BLANK_PROFILE;
 }
 
+/**
+ * Emergency Pickup, the Parent ID in the app and pickup passcodes are for Sri Vinayaga
+ * Vidyalaya only (owner's decision). Goes by the Firebase project, so no setting on the
+ * website can switch it on. Same check in the app: SchoolProfile.hasPickup.
+ */
+export function hasPickup(projectId: string | null | undefined): boolean {
+  return projectId === LEGACY_PROJECT_ID;
+}
+
 const ID_PREFIX_RE = /^[A-Z0-9]{2,6}$/;
 
 export function cleanIdPrefix(value: unknown): string {

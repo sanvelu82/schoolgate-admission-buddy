@@ -5,6 +5,7 @@ import {
   Bell, BookOpen, Megaphone, MessageSquareHeart, School, CalendarDays, KeyRound, ArrowUpCircle, DoorOpen, Building2,
   type LucideIcon,
 } from "lucide-react";
+import { FIREBASE_PROJECT_ID, hasPickup } from "@/lib/schoolProfileService";
 
 export type NavItem = { title: string; url: string; icon: LucideIcon };
 export type NavGroup = { key: string; title: string; icon: LucideIcon; dot: string; items: NavItem[] };
@@ -21,7 +22,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { title: "Admission", url: "/admission", icon: UserPlus },
       { title: "Student List", url: "/students", icon: Users },
-      { title: "Emergency Pickup", url: "/pickup", icon: ShieldCheck },
+      ...(hasPickup(FIREBASE_PROJECT_ID) ? [{ title: "Emergency Pickup", url: "/pickup", icon: ShieldCheck }] : []),
       { title: "Daily Attendance", url: "/attendance", icon: ClipboardCheck },
       { title: "Promote Students", url: "/promotion?tab=promote", icon: ArrowUpCircle },
       { title: "Ready to Leave", url: "/promotion?tab=leaving", icon: DoorOpen },

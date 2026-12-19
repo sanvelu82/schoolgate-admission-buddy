@@ -1231,8 +1231,12 @@ export interface PickupRecord {
     relation: string;
     informedToParent: boolean;
   };
+  /** Parent ID card, or a one-time passcode from the parent's app (pickupCodeService.ts). */
+  verifiedBy: "card" | "passcode";
   createdAt: Date;
 }
+
+/** Saves a pickup checked with the parent ID card. Passcode pickups are saved by the server. */
 
 export async function recordPickup(
   parentIdNumber: string,
@@ -1243,6 +1247,7 @@ export async function recordPickup(
     parentIdNumber,
     students,
     pickedUpBy,
+    verifiedBy: "card",
     createdAt: new Date(),
   };
   await addDoc(collection(db, PICKUPS_COLLECTION), payload);
@@ -1265,6 +1270,7 @@ export async function getRecentPickups(): Promise<PickupRecord[]> {
       parentIdNumber: data.parentIdNumber || "",
       students: data.students || [],
       pickedUpBy: data.pickedUpBy || { name: "", relation: "", informedToParent: false },
+      verifiedBy: data.verifiedBy === "passcode" ? "passcode" : "card",
       createdAt: data.createdAt?.toDate?.() || new Date(data.createdAt),
     };
   });

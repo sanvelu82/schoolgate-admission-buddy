@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from "react";
-import { collection, query, where, getDocs } from "firebase/firestore";
+import { collection, query, where, getDocs, limit } from "firebase/firestore";
 import { recordPickup, getRecentPickups, getTodayPickedStudentIds, type PickupRecord } from "@/lib/firestoreService";
 import { db } from "@/lib/firebase";
 import { StudentFormData } from "@/lib/admissionTypes";
@@ -11,13 +11,24 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
-import { ShieldCheck, UserCheck, X, Camera, RefreshCcw, ShieldAlert, Users, Clock, AlertTriangle } from "lucide-react";
+import { CheckParent, ParentFaces, PasscodeAccepted, PickupSteps } from "@/components/pickup/PickupVerify";
+import {
+  PICKUP_RELATIONS, checkPickupCode, confirmPickupWithCode, isPickupCode, parentCardMatches, pickupRefusalMessage,
+  type PickupCodeAccepted, type PickupCodeRefused,
+} from "@/lib/pickupCodeService";
+import { ShieldCheck, UserCheck, X, Camera, RefreshCcw, Users, Clock, KeyRound, IdCard } from "lucide-react";
 
 type FullStudent = StudentFormData & { id: string };
 
 const STUDENTS_COLLECTION = "students";
 
-const RELATION_OPTIONS = ["Father", "Mother", "Guardian", "Uncle", "Aunt", "Grandparent", "Sibling", "Driver", "Other"];
+/** A message for a failed call to the server (not for a wrong passcode). */
+function serverError(err: unknown): string {
+  if (!navigator.onLine) return "No internet, so the passcode can't be checked. Connect and try again.";
+  const e = err as { code?: string; message?: string };
+  const known = ["functions/permission-denied", "functions/failed-precondition", "functions/invalid-argument"];
+  return known.includes(e?.code ?? "") && e.message ? e.message : "The passcode could not be checked. Please try again.";
+}
 
 export default function Pickup() {
   const [scannedStudents, setScannedStudents] = useState<FullStudent[]>([]);
@@ -34,6 +45,16 @@ export default function Pickup() {
   const [pickerRelation, setPickerRelation] = useState("");
   const [informedToParent, setInformedToParent] = useState(false);
   const [showPickerForm, setShowPickerForm] = useState(false);
+
+  // One-time passcode from the parent's app. Only the server can accept it.
+  const [code, setCode] = useState("");
+  const [checkingCode, setCheckingCode] = useState(false);
+  const [codeRefused, setCodeRefused] = useState<PickupCodeRefused | null>(null);
+  const [codeError, setCodeError] = useState("");
+  const [codeAccepted, setCodeAccepted] = useState<PickupCodeAccepted | null>(null);
+  const [saving, setSaving] = useState(false);
+  const codeRequest = useRef(0); // answers for an older list of students are ignored
+  const acceptedCode = useRef(""); // checked again by itself when one more child is scanned
 
   // Recent pickups & already picked today
   const [recentPickups, setRecentPickups] = useState<PickupRecord[]>([]);
@@ -225,6 +246,76 @@ export default function Pickup() {
     return byRegistration || byAdmission || null;
   };
 
+  /** Any change to the students means the parent must be checked again. */
+  const clearVerification = () => {
+    codeRequest.current++;
+    acceptedCode.current = "";
+    setParentVerified(false);
+    setParentVerifiedId("");
+    setShowPickerForm(false);
+    setCode("");
+    setCheckingCode(false);
+    setCodeRefused(null);
+    setCodeError("");
+    setCodeAccepted(null);
+  };
+
+  const removeStudents = (ids: string[]) => {
+    setScannedStudents(prev => prev.filter(s => !ids.includes(s.id)));
+    clearVerification();
+  };
+
+  const handleCode = async (value: string, studentIds = scannedStudentsRef.current.map(s => s.id)) => {
+    setCode(value);
+    setCodeRefused(null);
+    setCodeError("");
+    if (!isPickupCode(value)) return;
+    const request = ++codeRequest.current;
+    setCheckingCode(true);
+    try {
+      const answer = await checkPickupCode(value, studentIds);
+      if (request !== codeRequest.current) return;
+      if (answer.ok === true) {
+        setCodeAccepted(answer);
+        acceptedCode.current = value;
+        successChime();
+        speak("Passcode accepted. Please check the visitor's name.");
+      } else if (answer.ok === false) {
+        setCodeRefused(answer);
+        setCode("");
+        speak("Passcode not accepted");
+      }
+    } catch (err) {
+      if (request !== codeRequest.current) return;
+      console.error("Passcode check failed", err);
+      setCodeError(serverError(err));
+      setCode("");
+    } finally {
+      if (request === codeRequest.current) setCheckingCode(false);
+    }
+  };
+
+  const handleConfirmCode = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const answer = await confirmPickupWithCode(code, scannedStudents.map(s => s.id));
+      if (answer.ok === false) {
+        clearVerification();
+        setCodeRefused(answer);
+        speak("Pickup not recorded");
+        toast.error(pickupRefusalMessage(answer));
+        return;
+      }
+      pickupSaved();
+    } catch (err) {
+      console.error("Failed to record pickup", err);
+      toast.error("The pickup was not recorded. Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const processScannedCode = async (decodedText: string) => {
     const now = Date.now();
     if (
@@ -259,9 +350,10 @@ export default function Pickup() {
         toast.success(`Student ${student.studentFullName} added`);
         return [...prev, student];
       });
-      setParentVerified(false);
-      setParentVerifiedId("");
-      setShowPickerForm(false);
+      const code = acceptedCode.current;
+      const ids = [...new Set([...scannedStudentsRef.current.map(s => s.id), student.id])];
+      clearVerification();
+      if (code) handleCode(code, ids);
       return;
     }
 
@@ -271,54 +363,24 @@ export default function Pickup() {
       beep();
       const parentId = decodedText.trim();
       
-      let allMatch = true;
-      const mismatched: FullStudent[] = [];
-
-      // Check each student against the scanned parent ID using extended sibling/phone matching
-      for (const s of currentStudents) {
-        if (s.parentIdNumber === parentId) {
-          continue;
-        }
-        
-        let matchFound = false;
+      // The QR on the card (printed or in the parent's app) is the parent number.
+      let mismatched = currentStudents.filter(s => !parentCardMatches(s, parentId, []));
+      if (mismatched.length > 0 && parentId) {
+        // A brother or sister may be recorded under another parent number.
         try {
-          // 1. Check if the scannedParentId is a valid parent doc and shares a phone number
-          const parentDoc = await getDoc(doc(db, "parents", parentId));
-          if (parentDoc.exists()) {
-            const pData = parentDoc.data();
-            const pPhone = String(pData.phone || pData.mobile || pData.id || "").trim();
-            if (pPhone && (pPhone === s.fatherMobile || pPhone === s.motherMobile || pPhone === s.parentId)) {
-              matchFound = true;
-            }
-          }
-          
-          if (!matchFound) {
-            // 2. Check if there's a sibling student with this parentIdNumber that shares a phone number
-            const q = query(collection(db, STUDENTS_COLLECTION), where("parentIdNumber", "==", parentId));
-            const siblingSnap = await getDocs(q);
-            for (const siblingDoc of siblingSnap.docs) {
-              const sibling = siblingDoc.data();
-              if (sibling.fatherMobile && (sibling.fatherMobile === s.fatherMobile || sibling.fatherMobile === s.motherMobile)) {
-                matchFound = true;
-                break;
-              }
-              if (sibling.motherMobile && (sibling.motherMobile === s.fatherMobile || sibling.motherMobile === s.motherMobile)) {
-                matchFound = true;
-                break;
-              }
-            }
-          }
+          const siblings = await getDocs(query(collection(db, STUDENTS_COLLECTION), where("parentIdNumber", "==", parentId), limit(10)));
+          const family = siblings.docs.map(d => d.data() as StudentFormData);
+          mismatched = mismatched.filter(s => !parentCardMatches(s, parentId, family));
         } catch (e) {
           console.error("Error verifying parent match", e);
         }
-
-        if (!matchFound) {
-          allMatch = false;
-          mismatched.push(s);
-        }
       }
-      
+      // A student card scanned meanwhile changes who must be checked.
+      if (scannedStudentsRef.current !== currentStudents) return;
+      const allMatch = mismatched.length === 0;
+
       if (allMatch) {
+        clearVerification();
         setParentVerified(true);
         setParentVerifiedId(parentId);
         setShowPickerForm(true);
@@ -334,7 +396,17 @@ export default function Pickup() {
     }
   };
 
+  const pickupSaved = () => {
+    speak("Pickup recorded successfully");
+    toast.success("Pickup recorded successfully!");
+    const ids = scannedStudents.map(s => s.id);
+    setTodayPickedIds(prev => new Set([...prev, ...ids]));
+    loadPickupHistory();
+    resetAll();
+  };
+
   const handleConfirmPickup = async () => {
+    if (saving) return;
     if (!pickerName.trim()) {
       toast.error("Please enter the name of person picking up");
       return;
@@ -346,6 +418,7 @@ export default function Pickup() {
 
     const needsInform = pickerRelation !== "Father" && pickerRelation !== "Mother";
 
+    setSaving(true);
     try {
       await recordPickup(
         parentVerifiedId,
@@ -361,24 +434,12 @@ export default function Pickup() {
         }
       );
 
-      speak("Pickup recorded successfully");
-      toast.success("Pickup recorded successfully!");
-
-      // Update today's picked IDs locally
-      setTodayPickedIds(prev => {
-        const next = new Set(prev);
-        scannedStudents.forEach(s => next.add(s.id));
-        return next;
-      });
-
-      // Reload history
-      loadPickupHistory();
-
-      // Reset form
-      resetAll();
+      pickupSaved();
     } catch (err) {
       console.error("Failed to record pickup", err);
       toast.error("Failed to record pickup. Please try again.");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -471,12 +532,10 @@ export default function Pickup() {
 
   const resetAll = () => {
     setScannedStudents([]);
-    setParentVerified(false);
-    setParentVerifiedId("");
+    clearVerification();
     setPickerName("");
     setPickerRelation("");
     setInformedToParent(false);
-    setShowPickerForm(false);
     lastScannedRef.current = null;
   };
 
@@ -491,214 +550,98 @@ export default function Pickup() {
     return date.getDate() === now.getDate() && date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
   };
 
+  const step = scannedStudents.length === 0 ? 1 : parentVerified || codeAccepted ? 3 : 2;
+  const firstWithParents = scannedStudents.find(s => s.fatherPhoto || s.motherPhoto) ?? scannedStudents[0];
+
   return (
-    <div className="max-w-6xl mx-auto space-y-6">
-      <div className="flex items-center justify-between">
+    <div className="mx-auto max-w-6xl space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight text-slate-900">Emergency Pickup</h1>
-          <p className="text-slate-500 mt-1">Scan student barcode(s) first, then scan the parent QR code to verify authorization.</p>
+          <h1 className="text-3xl font-bold tracking-tight">Emergency Pickup</h1>
+          <p className="mt-1 text-muted-foreground">Scan the student cards, then check the parent.</p>
         </div>
         <div className="flex items-center gap-2">
-          <Button onClick={testVoice} variant="outline" className="gap-2 text-violet-600 border-violet-200 hover:bg-violet-50">
-            🔊 Test Voice
-          </Button>
+          <Button onClick={testVoice} variant="outline">🔊 Test voice</Button>
           <Button onClick={resetAll} variant="outline" className="gap-2">
-            <RefreshCcw className="h-4 w-4" /> Reset
+            <RefreshCcw className="h-4 w-4" /> Start again
           </Button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Left Column: Scanner */}
-        <Card className="border-0 shadow-lg ring-1 ring-slate-200 h-fit">
-          <CardHeader className="bg-slate-50 border-b border-slate-100 pb-4">
-            <CardTitle className="text-lg flex items-center gap-2">
-              <Camera className="h-5 w-5 text-indigo-500" />
-              Unified Scanner
-            </CardTitle>
-            <CardDescription>Points camera at Student Barcode or Parent QR Code</CardDescription>
-          </CardHeader>
-          <CardContent className="p-6">
-            <div className="flex flex-col items-center justify-center">
+      <PickupSteps current={step} />
+
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+        <div className="space-y-5">
+          <Card className="rounded-2xl">
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-lg">
+                <Camera className="h-5 w-5 text-primary" /> Scanner
+              </CardTitle>
+              <CardDescription>Student cards first, then the parent ID card.</CardDescription>
+            </CardHeader>
+            <CardContent>
               {scanStatus === "idle" || scanStatus === "error" ? (
-                <div className="h-64 w-full border-2 border-dashed border-slate-300 rounded-xl flex flex-col items-center justify-center bg-slate-50">
-                  <Camera className="h-12 w-12 text-slate-300 mb-4" />
-                  <p className="text-slate-500 mb-4 text-center px-4">Camera is currently inactive</p>
-                  <div className="flex gap-2">
-                    <Button onClick={() => startScanner(facingMode)} className="bg-indigo-600 hover:bg-indigo-700">
-                      Start Camera
-                    </Button>
-                    <Button onClick={() => setFacingMode(m => m === "environment" ? "user" : "environment")} variant="outline">
-                      {facingMode === "environment" ? "Use Front Camera" : "Use Rear Camera"}
+                <div className="flex h-56 w-full flex-col items-center justify-center rounded-2xl border-2 border-dashed border-border bg-muted/40">
+                  <Camera className="mb-3 h-11 w-11 text-muted-foreground/50" />
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <Button onClick={() => startScanner(facingMode)}>Start camera</Button>
+                    <Button onClick={() => setFacingMode(m => (m === "environment" ? "user" : "environment"))} variant="outline">
+                      {facingMode === "environment" ? "Use front camera" : "Use rear camera"}
                     </Button>
                   </div>
-                  {cameraError && <p className="text-sm text-red-500 mt-4 text-center px-4 max-w-sm">{cameraError}</p>}
+                  {cameraError && <p className="mt-4 max-w-sm px-4 text-center text-sm text-destructive">{cameraError}</p>}
                 </div>
               ) : (
-                <div className="w-full flex flex-col items-center gap-4">
-                  <div className="relative w-full max-w-sm overflow-hidden rounded-xl border-4 border-slate-800 shadow-xl bg-black">
+                <div className="flex w-full flex-col items-center gap-4">
+                  <div className="relative w-full max-w-sm overflow-hidden rounded-2xl border-4 border-foreground/80 bg-black">
                     <div id="pickup-scanner-reader" className="w-full" style={{ minHeight: "250px" }}></div>
                   </div>
-                  <div className="flex gap-2 w-full max-w-sm">
-                    <Button onClick={stopScanner} variant="outline" className="flex-1">
-                      Stop
-                    </Button>
+                  <div className="flex w-full max-w-sm gap-2">
+                    <Button onClick={stopScanner} variant="outline" className="flex-1">Stop</Button>
                     <Button onClick={toggleCamera} variant="outline" className="flex-1">
-                      {facingMode === "environment" ? "Front Cam" : "Rear Cam"}
+                      {facingMode === "environment" ? "Front camera" : "Rear camera"}
                     </Button>
                   </div>
-                  <p className="text-sm text-slate-500 text-center animate-pulse">Scanning...</p>
-                </div>
-              )}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Right Column: Status + Form */}
-        <div className="space-y-6">
-          {/* Verification Status */}
-          <Card className={`border-0 shadow-lg ring-1 transition-colors ${parentVerified ? 'ring-emerald-500 bg-emerald-50' : 'ring-slate-200'}`}>
-            <CardHeader className={`pb-4 border-b ${parentVerified ? 'border-emerald-200' : 'border-slate-100 bg-slate-50'}`}>
-              <CardTitle className="text-lg flex items-center gap-2">
-                <ShieldCheck className={`h-6 w-6 ${parentVerified ? 'text-emerald-600' : 'text-slate-400'}`} />
-                Verification Status
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-6 flex flex-col items-center justify-center min-h-[120px]">
-              {parentVerified ? (
-                <div className="text-center">
-                  <div className="mx-auto bg-emerald-100 w-16 h-16 rounded-full flex items-center justify-center mb-3 shadow-inner">
-                    <ShieldCheck className="h-8 w-8 text-emerald-600" />
-                  </div>
-                  <h3 className="text-2xl font-bold text-emerald-700">VERIFIED</h3>
-                  <p className="text-emerald-600 mt-1 font-medium">Parent ID matches {scannedStudents.length} student(s)</p>
-                </div>
-              ) : (
-                <div className="text-center text-slate-500">
-                  {scannedStudents.length === 0 ? (
-                    <>
-                      <UserCheck className="h-10 w-10 mx-auto text-slate-300 mb-3" />
-                      <p>Waiting for students to be scanned...</p>
-                    </>
-                  ) : (
-                    <>
-                      <ShieldAlert className="h-10 w-10 mx-auto text-orange-400 mb-3 animate-pulse" />
-                      <p className="text-orange-600 font-medium text-lg">Scan Parent QR Code</p>
-                      <p className="text-sm mt-1">to verify pickup for {scannedStudents.length} student(s)</p>
-                    </>
-                  )}
+                  <p className="animate-pulse text-center text-sm text-muted-foreground">Scanning...</p>
                 </div>
               )}
             </CardContent>
           </Card>
 
-          {/* Picked Up By Form - shown after parent verification */}
-          {showPickerForm && parentVerified && (
-            <Card className="border-0 shadow-lg ring-2 ring-indigo-300 bg-indigo-50/30">
-              <CardHeader className="bg-indigo-50 border-b border-indigo-200 pb-4">
-                <CardTitle className="text-lg flex items-center gap-2 text-indigo-800">
-                  <UserCheck className="h-5 w-5 text-indigo-600" />
-                  Picked Up By
-                </CardTitle>
-                <CardDescription className="text-indigo-600">Fill in who is picking up the student(s)</CardDescription>
-              </CardHeader>
-              <CardContent className="p-6 space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="picker-name" className="font-medium">Name *</Label>
-                  <Input
-                    id="picker-name"
-                    placeholder="Enter name of person picking up"
-                    value={pickerName}
-                    onChange={e => setPickerName(e.target.value)}
-                    className="bg-white"
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <Label className="font-medium">Relation to Student *</Label>
-                  <Select value={pickerRelation} onValueChange={setPickerRelation}>
-                    <SelectTrigger className="bg-white">
-                      <SelectValue placeholder="Select relation" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {RELATION_OPTIONS.map(r => (
-                        <SelectItem key={r} value={r}>{r}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                {isNotParent && (
-                  <div className="flex items-center gap-3 p-3 bg-amber-50 border border-amber-200 rounded-lg">
-                    <Checkbox
-                      id="informed-parent"
-                      checked={informedToParent}
-                      onCheckedChange={(checked) => setInformedToParent(checked === true)}
-                    />
-                    <Label htmlFor="informed-parent" className="text-sm text-amber-800 cursor-pointer">
-                      Parent (Father/Mother) has been informed about this pickup
-                    </Label>
-                  </div>
-                )}
-
-                <Button
-                  onClick={handleConfirmPickup}
-                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-lg py-6"
-                  disabled={!pickerName.trim() || !pickerRelation}
-                >
-                  <ShieldCheck className="h-5 w-5 mr-2" />
-                  Confirm Pickup
-                </Button>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Scanned Students List */}
-          <Card className="border-0 shadow-lg ring-1 ring-slate-200">
-            <CardHeader className="bg-slate-50 border-b border-slate-100 pb-4 flex flex-row items-center justify-between">
-              <div>
-                <CardTitle className="text-lg flex items-center gap-2">
-                  <Users className="h-5 w-5 text-blue-500" />
-                  Scanned Students
-                </CardTitle>
-                <CardDescription>Students ready for pickup</CardDescription>
-              </div>
-              <div className="bg-blue-100 text-blue-700 font-bold px-3 py-1 rounded-full text-sm">
-                {scannedStudents.length}
-              </div>
+          <Card className="rounded-2xl">
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+              <CardTitle className="flex items-center gap-2 text-lg">
+                <Users className="h-5 w-5 text-primary" /> Scanned students
+              </CardTitle>
+              <span className="rounded-full bg-primary/15 px-3 py-1 text-sm font-bold text-primary">{scannedStudents.length}</span>
             </CardHeader>
-            <CardContent className="p-0">
+            <CardContent className="pt-0">
               {scannedStudents.length === 0 ? (
-                <div className="p-8 text-center text-slate-500">
-                  No students scanned yet.
-                </div>
+                <p className="py-6 text-center text-muted-foreground">No students scanned yet.</p>
               ) : (
-                <div className="divide-y divide-slate-100 max-h-[300px] overflow-y-auto">
+                <div className="max-h-[300px] divide-y divide-border overflow-y-auto">
                   {scannedStudents.map(student => (
-                    <div key={student.id} className="p-4 flex items-center justify-between hover:bg-slate-50 group transition-colors">
-                      <div className="flex items-center gap-3">
-                        <div className="h-10 w-10 rounded-full bg-blue-100 flex items-center justify-center text-blue-700 font-bold overflow-hidden border border-blue-200">
-                          {student.studentPhoto ? (
-                            <img src={student.studentPhoto} alt={student.studentFullName} className="h-full w-full object-cover" />
-                          ) : (
-                            student.studentFullName.charAt(0)
-                          )}
-                        </div>
-                        <div>
-                          <p className="font-semibold text-slate-900">{student.studentFullName}</p>
-                          <p className="text-xs text-slate-500">Reg: {student.registrationNumber || student.admissionNumber} • Class: {student.classApplyingFor} {student.section}</p>
-                        </div>
+                    <div key={student.id} className="flex items-center gap-3 py-3">
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/15 font-bold text-primary">
+                        {student.studentPhoto ? (
+                          <img src={student.studentPhoto} alt="" className="h-full w-full object-cover" />
+                        ) : (
+                          (student.studentFullName || "?").charAt(0)
+                        )}
                       </div>
-                      <Button 
-                        variant="ghost" 
-                        size="icon" 
-                        className="text-slate-400 hover:text-red-600 hover:bg-red-50 opacity-0 group-hover:opacity-100"
-                        onClick={() => {
-                          setScannedStudents(prev => prev.filter(s => s.id !== student.id));
-                          setParentVerified(false);
-                          setParentVerifiedId("");
-                          setShowPickerForm(false);
-                        }}
+                      <div className="min-w-0 flex-1">
+                        <p className="break-words font-semibold">{student.studentFullName}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {student.registrationNumber || student.admissionNumber} · Class {student.classApplyingFor} {student.section}
+                        </p>
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        disabled={saving}
+                        aria-label={`Remove ${student.studentFullName}`}
+                        className="text-muted-foreground hover:text-destructive"
+                        onClick={() => removeStudents([student.id])}
                       >
                         <X className="h-4 w-4" />
                       </Button>
@@ -709,59 +652,131 @@ export default function Pickup() {
             </CardContent>
           </Card>
         </div>
+
+        <div className="space-y-5">
+          {step === 1 && (
+            <Card className="rounded-2xl">
+              <CardContent className="flex min-h-[220px] flex-col items-center justify-center p-6 text-center text-muted-foreground">
+                <UserCheck className="mb-3 h-10 w-10 opacity-50" />
+                <p>Scan the ID card of every child who is leaving.</p>
+              </CardContent>
+            </Card>
+          )}
+
+          {step === 2 && (
+            <CheckParent code={code} onCode={value => handleCode(value)} checking={checkingCode} refused={codeRefused} error={codeError} onRemove={removeStudents} />
+          )}
+
+          {codeAccepted && (
+            <PasscodeAccepted
+              answer={codeAccepted}
+              childNames={scannedStudents.map(s => s.studentFullName)}
+              saving={saving}
+              onConfirm={handleConfirmCode}
+              onStop={() => {
+                clearVerification();
+                toast.info("Pickup stopped. The passcode was not used. Call the parent.");
+              }}
+            />
+          )}
+
+          {showPickerForm && parentVerified && (
+            <Card className="rounded-2xl border-emerald-500/60">
+              <CardHeader className="rounded-t-2xl bg-emerald-500/10 pb-4">
+                <CardTitle className="flex items-center gap-2 text-lg text-emerald-700 dark:text-emerald-400">
+                  <ShieldCheck className="h-6 w-6" /> Parent ID matches
+                </CardTitle>
+                <CardDescription>Check the face with the school's photo.</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4 pt-5">
+                <ParentFaces
+                  parents={[
+                    { name: firstWithParents?.fatherName ?? "", relation: "Father", photo: firstWithParents?.fatherPhoto },
+                    { name: firstWithParents?.motherName ?? "", relation: "Mother", photo: firstWithParents?.motherPhoto },
+                  ]}
+                />
+                <div className="space-y-2">
+                  <Label htmlFor="picker-name">Who is collecting? *</Label>
+                  <Input id="picker-name" placeholder="Name" value={pickerName} onChange={e => setPickerName(e.target.value)} />
+                </div>
+                <div className="space-y-2">
+                  <Label>Relation to student *</Label>
+                  <Select value={pickerRelation} onValueChange={setPickerRelation}>
+                    <SelectTrigger aria-label="Relation to student">
+                      <SelectValue placeholder="Select relation" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {PICKUP_RELATIONS.map(r => (
+                        <SelectItem key={r} value={r}>{r}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                {isNotParent && (
+                  <div className="flex items-center gap-3 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3">
+                    <Checkbox id="informed-parent" checked={informedToParent} onCheckedChange={checked => setInformedToParent(checked === true)} />
+                    <Label htmlFor="informed-parent" className="cursor-pointer text-sm">
+                      Parent (Father/Mother) has been informed about this pickup
+                    </Label>
+                  </div>
+                )}
+                <Button
+                  onClick={handleConfirmPickup}
+                  className="h-12 w-full gap-2 bg-emerald-600 text-base font-semibold text-white hover:bg-emerald-700"
+                  disabled={saving || !pickerName.trim() || !pickerRelation}
+                >
+                  <ShieldCheck className="h-5 w-5" /> Confirm pickup
+                </Button>
+              </CardContent>
+            </Card>
+          )}
+        </div>
       </div>
 
-      {/* Recent Pickups History */}
-      <Card className="border-0 shadow-lg ring-1 ring-slate-200">
-        <CardHeader className="bg-slate-50 border-b border-slate-100 pb-4 flex flex-row items-center justify-between">
-          <div>
-            <CardTitle className="text-lg flex items-center gap-2">
-              <Clock className="h-5 w-5 text-violet-500" />
-              Recent Pickups (Last 3 Days)
-            </CardTitle>
-            <CardDescription>History of verified emergency pickups</CardDescription>
-          </div>
-          <Button variant="ghost" size="sm" onClick={loadPickupHistory} className="text-violet-600">
-            <RefreshCcw className="h-4 w-4 mr-1" /> Refresh
+      <Card className="rounded-2xl">
+        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+          <CardTitle className="flex items-center gap-2 text-lg">
+            <Clock className="h-5 w-5 text-primary" /> Recent pickups (last 3 days)
+          </CardTitle>
+          <Button variant="ghost" size="sm" onClick={loadPickupHistory} className="text-primary">
+            <RefreshCcw className="mr-1 h-4 w-4" /> Refresh
           </Button>
         </CardHeader>
-        <CardContent className="p-0">
+        <CardContent className="pt-0">
           {loadingHistory ? (
-            <div className="p-8 text-center text-slate-500">Loading pickup history...</div>
+            <p className="py-6 text-center text-muted-foreground">Loading pickup history...</p>
           ) : recentPickups.length === 0 ? (
-            <div className="p-8 text-center text-slate-500">No pickups recorded in the last 3 days.</div>
+            <p className="py-6 text-center text-muted-foreground">No pickups recorded in the last 3 days.</p>
           ) : (
-            <div className="divide-y divide-slate-100 max-h-[400px] overflow-y-auto">
+            <div className="max-h-[400px] divide-y divide-border overflow-y-auto">
               {recentPickups.map(pickup => (
-                <div key={pickup.id} className={`p-4 ${isToday(pickup.createdAt) ? 'bg-green-50/50' : ''}`}>
-                  <div className="flex items-start justify-between">
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2 mb-1">
-                        {isToday(pickup.createdAt) && (
-                          <span className="text-[10px] font-bold bg-green-100 text-green-700 px-2 py-0.5 rounded-full uppercase">Today</span>
-                        )}
-                        <span className="text-xs text-slate-500">{formatTime(pickup.createdAt)}</span>
-                      </div>
-                      <div className="flex flex-wrap gap-2 mt-1">
-                        {pickup.students.map((s, i) => (
-                          <span key={i} className="inline-flex items-center gap-1 bg-blue-100 text-blue-800 text-xs font-medium px-2 py-1 rounded-full">
-                            {s.name}
-                            <span className="text-blue-500 text-[10px]">({s.registrationNumber})</span>
-                          </span>
-                        ))}
-                      </div>
-                      <div className="mt-2 text-sm text-slate-600">
-                        <span className="font-medium">Picked up by:</span>{" "}
-                        {pickup.pickedUpBy?.name || "N/A"}{" "}
-                        <span className="text-slate-400">({pickup.pickedUpBy?.relation || "N/A"})</span>
-                        {pickup.pickedUpBy?.relation && pickup.pickedUpBy.relation !== "Father" && pickup.pickedUpBy.relation !== "Mother" && (
-                          <span className={`ml-2 text-xs font-medium ${pickup.pickedUpBy.informedToParent ? 'text-green-600' : 'text-red-600'}`}>
-                            {pickup.pickedUpBy.informedToParent ? "✓ Parent informed" : "⚠ Parent NOT informed"}
-                          </span>
-                        )}
-                      </div>
-                    </div>
+                <div key={pickup.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
+                  <div className="w-44 text-sm text-muted-foreground">
+                    {isToday(pickup.createdAt) && (
+                      <span className="mr-2 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-400">Today</span>
+                    )}
+                    {formatTime(pickup.createdAt)}
                   </div>
+                  <div className="min-w-[200px] flex-1 text-sm">
+                    <p className="font-semibold">{pickup.students.map(s => `${s.name} (${s.registrationNumber})`).join(", ")}</p>
+                    <p className="text-muted-foreground">
+                      with {pickup.pickedUpBy?.name || "N/A"} ({pickup.pickedUpBy?.relation || "N/A"})
+                      {pickup.pickedUpBy?.relation && pickup.pickedUpBy.relation !== "Father" && pickup.pickedUpBy.relation !== "Mother" && (
+                        <span className={`ml-2 text-xs font-medium ${pickup.pickedUpBy.informedToParent ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>
+                          {pickup.pickedUpBy.informedToParent ? "✓ Parent informed" : "⚠ Parent NOT informed"}
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                  {pickup.verifiedBy === "passcode" ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/15 px-3 py-1 text-xs font-semibold text-primary">
+                      <KeyRound className="h-3.5 w-3.5" /> Passcode
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1 text-xs font-semibold">
+                      <IdCard className="h-3.5 w-3.5" /> Parent card
+                    </span>
+                  )}
                 </div>
               ))}
             </div>
