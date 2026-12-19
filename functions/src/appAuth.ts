@@ -49,6 +49,7 @@ import {
   type AppRole,
 } from "./appAuthLogic.js";
 import { assertServiceOn } from "./license.js";
+import { requireOffice } from "./officeAuth.js";
 
 // Set with: node functions/node_modules/firebase-tools/lib/bin/firebase.js functions:secrets:set APP_PIN_PEPPER
 export const APP_PIN_PEPPER = defineSecret("APP_PIN_PEPPER");
@@ -314,12 +315,6 @@ export const setAppPin = onCall(
   },
 );
 
-function requireAdmin(request: CallableRequest) {
-  if (request.auth?.token?.role !== "admin") {
-    throw new HttpsError("permission-denied", "Only the school office can do this.");
-  }
-}
-
 async function describeAccount(account: Account) {
   const credId = credentialDocId(account.kind, account.ref.id);
   const [cred, guard] = await Promise.all([
@@ -351,7 +346,7 @@ async function describeAccount(account: Account) {
 
 export const adminFindAppUser = onCall({ region: REGION, maxInstances: 5 }, async (request) => {
   await assertServiceOn(); // paused school: refuse (license.ts)
-  requireAdmin(request);
+  requireOffice(request, "Only the school office can do this.");
   const role = parseRole(request.data?.role);
   const loginId = cleanLoginId(request.data?.loginId);
   if (!loginId) throw new HttpsError("invalid-argument", "Enter the login ID or phone number.");
@@ -364,7 +359,7 @@ export const adminResetPin = onCall(
   { region: REGION, secrets: [APP_PIN_PEPPER], maxInstances: 5 },
   async (request) => {
     await assertServiceOn(); // paused school: refuse (license.ts)
-    requireAdmin(request);
+    requireOffice(request, "Only the school office can do this.");
     const kind = parseKind(request.data?.kind);
     const docId = parseDocId(request.data?.docId);
     const by = String(request.data?.by ?? "").trim().slice(0, 80) || "School office";

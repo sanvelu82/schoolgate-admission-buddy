@@ -22,6 +22,8 @@ import {
 } from "./announcementLogic.js";
 import { istIsoString } from "./homeworkLogic.js";
 import { allParentTokens, parentIdsOf, pushToTokens, staffTokens, tokensForParentIds, type TokenMap } from "./parentPush.js";
+import { assertServiceOn } from "./license.js";
+import { requireOffice } from "./officeAuth.js";
 
 const REGION = "asia-southeast1";
 const STUDENTS = "students";
@@ -71,6 +73,8 @@ async function audienceStudents(a: Exclude<Audience, { kind: "school" } | { kind
 }
 
 export const sendAnnouncement = onCall({ region: REGION, maxInstances: 3, timeoutSeconds: 120 }, async (request) => {
+  await assertServiceOn(); // paused school: refuse (license.ts)
+  requireOffice(request);
   let input;
   try {
     input = parseAnnouncement(request.data);

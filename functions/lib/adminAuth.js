@@ -15,11 +15,14 @@ import { defineSecret } from "firebase-functions/params";
 import { logger } from "firebase-functions";
 import { APP_LOGIN_GUARD, afterFailure, checkGuard, lockMessage, readGuard, safeEqual, sha256Hex } from "./appAuthLogic.js";
 import { assertIpAllowed, recordIpFailure } from "./appAuth.js";
+import { adminUsernames } from "./schoolProfile.js";
+import { assertServiceOn } from "./license.js";
+import { requireOffice } from "./officeAuth.js";
 export const ADMIN_WEB_PASSWORD = defineSecret("ADMIN_WEB_PASSWORD");
 export const ADMIN_ENROLL_PIN = defineSecret("ADMIN_ENROLL_PIN");
 const REGION = "asia-southeast1";
-/** Usernames the office signs in with (not secret; the password is). */
-export const ADMIN_USERNAMES = ["33050409003", "svvhitech2014@gmail.com"];
+// Usernames the office signs in with (not secret; the password is) come from the
+// ADMIN_USERNAMES param in functions/.env.<projectId> (see schoolProfile.ts).
 /** Wrong passwords allowed per network address per hour, and from everywhere together. */
 const ADMIN_IP_MAX_FAILS = 10;
 const ADMIN_TOTAL_MAX_FAILS = 100;
@@ -30,6 +33,7 @@ function ipKey(request) {
     return "admin_" + sha256Hex(fwd || raw?.ip || "unknown").slice(0, 32);
 }
 export const adminLogin = onCall({ region: REGION, secrets: [ADMIN_WEB_PASSWORD], maxInstances: 5, timeoutSeconds: 30 }, async (request) => {
+    await assertServiceOn(); // paused school: refuse (license.ts)
     const username = String(request.data?.username ?? "").trim().toLowerCase();
     const password = String(request.data?.password ?? "");
     if (!username || !password || username.length > 100 || password.length > 200) {
@@ -38,7 +42,7 @@ export const adminLogin = onCall({ region: REGION, secrets: [ADMIN_WEB_PASSWORD]
     const key = ipKey(request);
     await assertIpAllowed(key, ADMIN_IP_MAX_FAILS);
     await assertIpAllowed(ADMIN_TOTAL_KEY, ADMIN_TOTAL_MAX_FAILS);
-    const userOk = ADMIN_USERNAMES.some((u) => safeEqual(u, username));
+    const userOk = adminUsernames().some((u) => safeEqual(u, username));
     const passOk = safeEqual(ADMIN_WEB_PASSWORD.value(), password);
     if (!userOk || !passOk) {
         await Promise.all([recordIpFailure(key), recordIpFailure(ADMIN_TOTAL_KEY)]);
@@ -51,9 +55,8 @@ export const adminLogin = onCall({ region: REGION, secrets: [ADMIN_WEB_PASSWORD]
     return { token, username };
 });
 export const verifyAdminPin = onCall({ region: REGION, secrets: [ADMIN_ENROLL_PIN], maxInstances: 5 }, async (request) => {
-    if (request.auth?.token?.role !== "admin") {
-        throw new HttpsError("permission-denied", "Please sign in again.");
-    }
+    await assertServiceOn(); // paused school: refuse (license.ts)
+    requireOffice(request, "Please sign in again.");
     const pin = String(request.data?.pin ?? "").trim();
     const ref = getFirestore().collection(APP_LOGIN_GUARD).doc("webpin_" + request.auth.uid);
     const snap = await ref.get();

@@ -14,6 +14,8 @@ import { logger } from "firebase-functions";
 import { ANNOUNCEMENT_COLLECTION, ANNOUNCEMENT_NOTIFICATION_CHANNEL_ID, audienceLabel, buildAnnouncementNotification, parseAnnouncement, } from "./announcementLogic.js";
 import { istIsoString } from "./homeworkLogic.js";
 import { allParentTokens, parentIdsOf, pushToTokens, staffTokens, tokensForParentIds } from "./parentPush.js";
+import { assertServiceOn } from "./license.js";
+import { requireOffice } from "./officeAuth.js";
 const REGION = "asia-southeast1";
 const STUDENTS = "students";
 const IN_LIMIT = 30;
@@ -59,6 +61,8 @@ async function audienceStudents(a) {
     }
 }
 export const sendAnnouncement = onCall({ region: REGION, maxInstances: 3, timeoutSeconds: 120 }, async (request) => {
+    await assertServiceOn(); // paused school: refuse (license.ts)
+    requireOffice(request);
     let input;
     try {
         input = parseAnnouncement(request.data);

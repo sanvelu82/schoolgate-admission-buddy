@@ -18,14 +18,14 @@ const PROJECT = "demo-svv";
 
 /** Every collection the website, the app or the functions use. */
 const OFFICE_FULL = [
-  "students", "parents", "staff", "leavingStudents", "promotionBatches", "academicYears", "app_settings", "counters", "pickups",
+  "students", "parents", "staff", "leavingStudents", "promotionBatches", "academicYears", "app_settings", "counters",
   "staff_attendance", "attendanceScans", "feeStructure", "feeBillCounters", "studentFeeAudit", "stockItems", "stockTransactions",
   "buses", "busStops", "routes", "busStopAssignments", "stopAlertGroups", "homeworks", "announcements", "academicCalendar",
   "parentFeedback", "adminUsers", "adminDevices",
 ];
 const OFFICE_READ = ["feeBills", "feeBillNumbers", "feeBillAudit", "pinResetAudit", "dailyAttendance"];
 const APP_ONLY = ["drivers", "users", "marks", "adminAlerts", "admin_notifications", "fuelBills", "serviceBills", "_connectivity_check"];
-const SERVER_ONLY = ["feeReceipts", "feeBillOtps", "feeBillOtpRate", "feeBillNotices", "appCredentials", "appLoginGuard", "loginIpGuard"];
+const SERVER_ONLY = ["feeReceipts", "feeBillOtps", "feeBillOtpRate", "feeBillNotices", "appCredentials", "appLoginGuard", "loginIpGuard", "pickupCodes", "pickupCodeGuard"];
 const UNKNOWN = ["someNewCollection"];
 const EVERYTHING = [...OFFICE_FULL, ...OFFICE_READ, ...APP_ONLY, ...SERVER_ONLY, ...UNKNOWN];
 
@@ -238,7 +238,11 @@ describe.skipIf(!EMULATOR)("firestore rules (emulator)", { timeout: 30_000 }, as
     // Bus tracking: the bus, its route and stops, and the driver.
     expect(await find(parent, "buses", where("busNumber", "==", "BUS1"), limit(1))).toEqual(["b1"]);
     for (const c of ["buses", "busStops", "routes", "busStopAssignments"]) await yes(getDocs(collection(parent, c)), c);
-    expect(await find(parent, "staff", where("role", "==", "driver"), where("busId", "==", "b1"), limit(1))).toEqual(["D1"]);
+    // The driver, as findBusDriver (bus_driver_lookup.dart) asks for it. Without the role it is refused.
+    for (const [f, v] of [["assignedBusId", "b1"], ["busId", "b1"], ["phone", "9000000005"]]) {
+      expect(await find(parent, "staff", where("role", "==", "driver"), where(f, "==", v), limit(1)), f).toEqual(["D1"]);
+      await no(find(parent, "staff", where(f, "==", v), limit(1)), f);
+    }
   });
 
   it("a parent can't read staff, scans, stock, or write school data", async () => {
@@ -251,6 +255,21 @@ describe.skipIf(!EMULATOR)("firestore rules (emulator)", { timeout: 30_000 }, as
     await no(find(parent, "staff", where("role", "==", "driver"))); // the whole list
     for (const c of ["feeBills", "marks", "homeworks", "announcements", "buses", "routes", "attendanceScans", "adminAlerts", "academicCalendar"]) {
       await no(setDoc(doc(parent, c, "new"), { a: 1 }), c);
+    }
+  });
+
+  // ── Pickups ──────────────────────────────────────────────────────────────────
+
+  it("the office records card pickups, but can't claim a passcode was used or change a saved pickup", async () => {
+    const pickup = { parentIdNumber: "SVVP0001", students: [], createdAt: new Date() };
+    await yes(addDoc(collection(office, "pickups"), pickup)); // the website before this feature
+    const card = await addDoc(collection(office, "pickups"), { ...pickup, verifiedBy: "card" });
+    await yes(find(office, "pickups", where("createdAt", ">=", new Date(0)), orderBy("createdAt", "desc")));
+    await no(addDoc(collection(office, "pickups"), { ...pickup, verifiedBy: "passcode" }));
+    await no(updateDoc(card, { verifiedBy: "passcode" }));
+    await no(deleteDoc(card));
+    for (const [who, db] of Object.entries({ ...APP, ...STRANGERS, staffAsAdmin })) {
+      await no(addDoc(collection(db, "pickups"), { ...pickup, verifiedBy: "card" }), who);
     }
   });
 

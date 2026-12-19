@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 const requestFeeBillOtp = vi.fn();
@@ -29,6 +29,9 @@ const bill = {
 };
 
 describe("FeeBillChangeDialog", () => {
+  // input-otp never clears its last timer (50 ms); one set now runs after it, so none fires once the page is gone.
+  afterAll(() => new Promise((done) => setTimeout(done, 50)));
+
   beforeEach(() => {
     requestFeeBillOtp.mockReset().mockResolvedValue({ otpId: "otp1", ttlSeconds: 60 });
     confirmFeeBillChange.mockReset().mockResolvedValue(undefined);

@@ -12,14 +12,24 @@ import { logger } from "firebase-functions";
 // Fee bill edit/delete with emailed OTP (see feeBills.ts).
 export { requestFeeBillOtp, confirmFeeBillChange } from "./feeBills.js";
 export { notifyParentOnFeePayment } from "./feeNotifications.js";
+// Fee receipts with a server-made code: office print, QR verify page, app PDF (see feeReceipts.ts).
+export { getFeeReceipt, verifyFeeReceipt, getFeeReceiptPdf } from "./feeReceipts.js";
 export { postHomework, purgeOldHomework } from "./homework.js";
 export { notifyCalendarEvent, calendarReminders } from "./calendar.js";
 export { sendAnnouncement } from "./announcements.js";
 // Server-side sign-in (app PIN + website office login) and office PIN reset.
 export { appLogin, setAppPin, adminFindAppUser, adminResetPin } from "./appAuth.js";
 export { adminLogin, verifyAdminPin } from "./adminAuth.js";
+export { parentPickupCode, officePickupCode } from "./pickupCodes.js";
 import { isSamePositionAsMainCopy, mainCopyKeyFor } from "./busLocationDedupe.js";
 import { recordDailyAttendance } from "./dailyAttendance.js";
+import { currentSchoolProfile, loadSchoolProfile } from "./schoolProfile.js";
+import { formatId, isSchoolStopFor, parentIdPrefix, parseIdSerial } from "./schoolProfileLogic.js";
+import { assertServiceOn, serviceIsOn } from "./license.js";
+import { requireOffice } from "./officeAuth.js";
+import { buildWrongBusPush } from "./wrongBusLogic.js";
+import { tokensForParentIds } from "./parentPush.js";
+import { joinNames } from "./pickupCodeLogic.js";
 
 initializeApp();
 
@@ -70,9 +80,8 @@ const PARENT_COUNTER_DOC = "parentIdNumber";
 const RUNTIME_ROOT = "stopArrivalRuntime";
 
 const STOP_ARRIVAL_RADIUS_KM = 0.25; // 250 meters — safe buffer for driving speed to prevent missed stop arrivals without bleeding into adjacent stops
-const SCHOOL_LAT = 12.325779;
-const SCHOOL_LNG = 78.046003;
-const SCHOOL_CAMPUS_RADIUS_KM = 0.40; // 400 meters — campus & depot buffer (includes Jenni Kottai which is 315m away)
+// School location, campus radius (SVV: 400 m, includes Jenni Kottai 315 m away) and
+// the school's own stop id come from the School Profile (app_settings/school).
 const MIN_PROCESS_INTERVAL_MS = 5000;
 const NOTIFICATION_COOLDOWN_MS = 1200000; // 20 minutes per stop — prevents re-alerting while bus lingers at the same stop
 const MAX_NOTIFICATIONS_PER_TRIP = 50;
@@ -83,7 +92,8 @@ const FOUR_HOUR_WINDOW_MS = 4 * 60 * 60 * 1000; // 4 hours in ms
 // Rule 2: Each successive bus-arrival notification must be at least 3 minutes
 // after the previous one (global bus-level gate, not per-stop).
 const GLOBAL_MIN_GAP_BETWEEN_NOTIFS_MS = 3 * 60 * 1000; // 3 minutes in ms
-const PARENT_ID_PREFIX = "SVVP";
+/** <school prefix>P, e.g. SVVP. From the School Profile; handlers load it first. */
+const parentPrefix = () => parentIdPrefix(currentSchoolProfile().idPrefix);
 const PARENT_ID_DIGITS = 4;
 
 const collectionCache = new Map<string, { expiresAt: number; snap: FirebaseFirestore.QuerySnapshot }>();
@@ -113,11 +123,13 @@ type ParentLookupWithRef = ParentLookupResult & {
   ref: FirebaseFirestore.DocumentReference<FirebaseFirestore.DocumentData>;
 };
 
+// "Public" in the names below is from before sign-in existed; only the signed-in office may call them.
 export const getAdmissionMetaPublic = onCall(
   {
     region: "asia-southeast1",
   },
   async (request) => {
+    requireOffice(request);
     const payload = (request.data ?? {}) as Record<string, unknown>;
     const batch = String(payload.batch ?? "").trim();
     const completionYear = String(payload.completionYear ?? "").trim();
@@ -174,6 +186,9 @@ export const registerStudentPublic = onCall(
     region: "asia-southeast1",
   },
   async (request) => {
+    await assertServiceOn(); // paused school: refuse (license.ts)
+    requireOffice(request);
+    await loadSchoolProfile();
     const payload = (request.data ?? {}) as Record<string, unknown>;
     const student = (payload.student ?? {}) as Record<string, unknown>;
 
@@ -282,6 +297,8 @@ export const getParentChildrenPublic = onCall(
     region: "asia-southeast1",
   },
   async (request) => {
+    await assertServiceOn(); // paused school: refuse (license.ts)
+    requireOffice(request);
     const payload = (request.data ?? {}) as Record<string, unknown>;
     const fatherMobile = normalizePhoneNumber(String(payload.fatherMobile ?? ""));
     const motherMobile = normalizePhoneNumber(String(payload.motherMobile ?? ""));
@@ -343,7 +360,9 @@ export const getParentMetaPublic = onCall(
   {
     region: "asia-southeast1",
   },
-  async () => {
+  async (request) => {
+    requireOffice(request);
+    await loadSchoolProfile();
     const parentIdNumber = await peekNextParentIdNumberServer();
     return { parentIdNumber };
   },
@@ -362,6 +381,7 @@ export const lookupParentPhotosPublic = onCall(
     region: "asia-southeast1",
   },
   async (request): Promise<ParentPhotoLookupPayload> => {
+    requireOffice(request);
     const phoneRaw = String((request.data as Record<string, unknown> | undefined)?.phone ?? "");
     const phone = normalizePhoneNumber(phoneRaw);
 
@@ -413,6 +433,7 @@ export const onBusLocationUpdated = onValueWritten(
     region: "asia-southeast1",
   },
   async (event) => {
+    if (!(await serviceIsOn())) return; // paused school: no pushes (license.ts)
     const afterVal = event.data.after.val();
     if (!afterVal || typeof afterVal !== "object") {
       return;
@@ -602,15 +623,17 @@ async function processStopArrivals({
 
   // ── SCHOOL CAMPUS SUPPRESSION ─────────────────────────────────────────────
   // If the bus is physically located at or inside the school campus / parking depot
-  // (within 400m of SVV Hi-Tech School), NEVER trigger stop proximity alerts.
+  // (within the School Profile's campus radius), NEVER trigger stop proximity alerts.
   // This completely stops false arrival alerts (e.g. for Jenni Kottai, 315m away)
   // while the bus is parked or idling at the school before departing on its trip.
-  const distToSchoolKm = haversineKm(busPosition, { lat: SCHOOL_LAT, lng: SCHOOL_LNG });
-  if (distToSchoolKm <= SCHOOL_CAMPUS_RADIUS_KM) {
+  const school = await loadSchoolProfile();
+  const campusRadiusKm = school.campusRadiusMeters / 1000;
+  const distToSchoolKm = school.location ? haversineKm(busPosition, school.location) : Infinity;
+  if (distToSchoolKm <= campusRadiusKm) {
     logger.info("Bus is inside school campus area; suppressing stop arrival alerts", {
       busId,
       distToSchoolMeters: Math.round(distToSchoolKm * 1000),
-      radiusMeters: Math.round(SCHOOL_CAMPUS_RADIUS_KM * 1000),
+      radiusMeters: school.campusRadiusMeters,
     });
     await runtimeRef.set({
       lastNotifiedStopIds: [],
@@ -745,12 +768,9 @@ async function processStopArrivals({
       continue;
     }
 
-    // Ignore the school stop itself (SVVSP035 / SVV HI TECH SCHOOL).
-    // School arrival is tracked via student QR scan, not bus stop proximity notifications.
-    const isSchoolStop =
-      stop.id.toLowerCase() === "svvsp035" ||
-      stop.name.toLowerCase().includes("svv hi tech") ||
-      stop.name.toLowerCase().includes("hi tech school");
+    // Ignore the school stop itself (School Profile schoolStopId, e.g. SVVSP035, or a stop
+    // named after the school, e.g. "SVV HI TECH SCHOOL"). School arrival is tracked via QR scan.
+    const isSchoolStop = isSchoolStopFor(stop, school);
     if (isSchoolStop) {
       continue;
     }
@@ -1724,15 +1744,16 @@ function expandPhoneCandidates(raw: unknown): string[] {
   if (!norm) return [];
   const results = new Set<string>();
   results.add(norm);
+  const prefix = parentPrefix().toLowerCase(); // e.g. "svvp"
   const digits = normalizePhoneNumber(str);
   if (digits.length >= 10) {
     results.add(digits);
-    results.add("svvp" + digits);
+    results.add(prefix + digits);
   }
-  if (norm.startsWith("svvp")) {
-    const withoutSvvp = norm.replace(/^svvp/i, "").trim();
-    if (withoutSvvp && !isInvalidValue(withoutSvvp)) {
-      results.add(withoutSvvp);
+  if (norm.startsWith(prefix)) {
+    const withoutPrefix = norm.slice(prefix.length).trim();
+    if (withoutPrefix && !isInvalidValue(withoutPrefix)) {
+      results.add(withoutPrefix);
     }
   }
   return Array.from(results);
@@ -1901,12 +1922,7 @@ async function lookupParentFromStudentsCollection(phone: string) {
 }
 
 function parseParentIdSerial(parentId: unknown): number {
-  if (typeof parentId !== "string") return 0;
-  const value = parentId.trim().toUpperCase();
-  if (!value.startsWith(PARENT_ID_PREFIX)) return 0;
-  const serialPart = value.slice(PARENT_ID_PREFIX.length);
-  if (!/^\d+$/.test(serialPart)) return 0;
-  return Number(serialPart);
+  return parseIdSerial(parentId, parentPrefix());
 }
 
 function twoDigitYear(value: string): string {
@@ -2007,14 +2023,14 @@ async function getLastIssuedParentSerialServer(): Promise<number> {
 
 async function peekNextParentIdNumberServer(): Promise<string> {
   const nextSerial = (await getLastIssuedParentSerialServer()) + 1;
-  return `${PARENT_ID_PREFIX}${String(nextSerial).padStart(PARENT_ID_DIGITS, "0")}`;
+  return formatId(parentPrefix(), nextSerial, PARENT_ID_DIGITS);
 }
 
 async function getNextParentIdNumberServer(): Promise<string> {
   const counterRef = firestore.collection(COUNTERS_COLLECTION).doc(PARENT_COUNTER_DOC);
   const nextSerial = (await getLastIssuedParentSerialServer()) + 1;
   await counterRef.set({ lastIssuedSerial: nextSerial, updatedAt: new Date() }, { merge: true });
-  return `${PARENT_ID_PREFIX}${String(nextSerial).padStart(PARENT_ID_DIGITS, "0")}`;
+  return formatId(parentPrefix(), nextSerial, PARENT_ID_DIGITS);
 }
 
 async function ensureParentCounterAtLeastServer(parentId: unknown): Promise<void> {
@@ -2064,7 +2080,7 @@ async function upsertParentForStudentRegistration(params: {
     return;
   }
 
-  await firestore.collection(PARENTS_COLLECTION).doc(`SVVP${params.phone}`).set({
+  await firestore.collection(PARENTS_COLLECTION).doc(`${parentPrefix()}${params.phone}`).set({
     ...parentPayload,
     studentIds: [params.studentDocId],
     createdAt: new Date(),
@@ -2121,6 +2137,7 @@ async function resolveBusId(
 export const getCloudinarySignature = onCall(
   { region: "asia-southeast1" },
   async (request) => {
+    requireOffice(request);
     const data = request.data as Record<string, string>;
     const folder = data.folder || "";
     const public_id = data.public_id || "";
@@ -2151,6 +2168,7 @@ export const getCloudinarySignature = onCall(
 export const deleteCloudinaryAsset = onCall(
   { region: "asia-southeast1" },
   async (request) => {
+    requireOffice(request);
     const data = request.data as Record<string, string>;
     const public_id = data.public_id;
     if (!public_id) throw new Error("Missing public_id");
@@ -2215,6 +2233,7 @@ export const cleanupOldPickups = onSchedule("every 24 hours", async (event: any)
 
 // Notify parent when a new exam mark is added
 export const notifyParentOnNewMark = onDocumentCreated("marks/{docId}", async (event) => {
+  if (!(await serviceIsOn())) return; // paused school: no pushes (license.ts)
   const data = event.data?.data();
   if (!data) return;
 
@@ -2259,6 +2278,7 @@ export const notifyParentOnNewMark = onDocumentCreated("marks/{docId}", async (e
 
 // Notify parents when new homework is posted
 export const notifyParentOnNewHomework = onDocumentCreated("homeworks/{docId}", async (event) => {
+  if (!(await serviceIsOn())) return; // paused school: no pushes (license.ts)
   const data = event.data?.data();
   if (!data) return;
 
@@ -2328,6 +2348,7 @@ export const onAdminTrackingAlert = onDocumentCreated(
     region: "asia-southeast1",
   },
   async (event) => {
+    if (!(await serviceIsOn())) return; // paused school: no pushes (license.ts)
     const snap = event.data;
     if (!snap) return;
 
@@ -2335,7 +2356,8 @@ export const onAdminTrackingAlert = onDocumentCreated(
     if (data.type !== 'tracking_toggled') return;
 
     const driverName = data.driverName || 'Driver';
-    const busId = data.busId || 'A Bus';
+    // Read aloud on the admin's phone: the bus's number, not its record ID.
+    const busId = data.busNumber || data.busId || 'A Bus';
     const started = data.started;
 
     try {
@@ -2445,6 +2467,7 @@ export const notifyParentOnScan = onDocumentCreated(
     region: "asia-southeast1",
   },
   async (event) => {
+    if (!(await serviceIsOn())) return; // paused school: no pushes (license.ts)
     const data = event.data?.data();
     if (!data) return;
 
@@ -2479,10 +2502,12 @@ export const notifyParentOnScan = onDocumentCreated(
       // Determine if scan is at school location
       const lat = typeof latitude === "number" ? latitude : parseFloat(String(latitude ?? ""));
       const lng = typeof longitude === "number" ? longitude : parseFloat(String(longitude ?? ""));
+      const school = await loadSchoolProfile();
       const isAtSchool =
         !isNaN(lat) &&
         !isNaN(lng) &&
-        haversineKmCoords(lat, lng, SCHOOL_LAT, SCHOOL_LNG) <= SCHOOL_RADIUS_KM;
+        school.location !== null &&
+        haversineKmCoords(lat, lng, school.location.lat, school.location.lng) <= SCHOOL_RADIUS_KM;
 
       const trip = String(tripType ?? "morning").toLowerCase();
 
@@ -2537,6 +2562,7 @@ export const notifyParentOnEmergencyPickup = onDocumentCreated(
     region: "asia-southeast1",
   },
   async (event) => {
+    if (!(await serviceIsOn())) return; // paused school: no pushes (license.ts)
     const data = event.data?.data();
     if (!data) return;
 
@@ -2546,6 +2572,23 @@ export const notifyParentOnEmergencyPickup = onDocumentCreated(
     };
 
     if (!students || students.length === 0) return;
+
+    // With the parent's own passcode (pickupCodes.ts): one message, to the parent who made it.
+    if (data.verifiedBy === "passcode" && data.parentDocId) {
+      const tokens = [...(await tokensForParentIds(new Set([String(data.parentDocId)]))).keys()];
+      if (tokens.length === 0) return;
+      const names = joinNames(students.map((s) => s.name || "Your child"));
+      await messaging.sendEachForMulticast({
+        tokens,
+        notification: {
+          title: "Pickup passcode used",
+          body: `${names} left school with ${pickedUpBy?.name || "someone"} (${pickedUpBy?.relation || "family"}) at ${getISTTimeString()}. If this is wrong, call the school now.`,
+        },
+        data: { type: "emergency_pickup", studentId: String(students[0].id ?? ""), verifiedBy: "passcode" },
+        android: { priority: "high" },
+      });
+      return;
+    }
 
     const pickupPersonName: string = pickedUpBy?.name || "someone";
     const relation: string = pickedUpBy?.relation || "a family member";
@@ -2601,42 +2644,15 @@ export const onAdminAlertCreated = onDocumentCreated(
     region: "asia-southeast1",
   },
   async (event) => {
+    if (!(await serviceIsOn())) return; // paused school: no pushes (license.ts)
     const snap = event.data;
     if (!snap) return;
 
     const data = snap.data();
     if (data.type !== "wrong_bus_boarding") return;
 
-    const message = String(data.message || "Wrong Bus Alert");
-    const title = String(data.title || "Admin Alert");
-
     try {
-      await messaging.send({
-        topic: "admin_alerts",
-        notification: {
-          title,
-          body: message,
-        },
-        android: {
-          ttl: 300000,
-          priority: "high",
-          notification: {
-            channelId: "parent_bus_alert_v4",
-            sound: "admin_warning",
-          },
-        },
-        apns: {
-          headers: {
-            "apns-expiration": `${Math.floor(Date.now() / 1000) + 300}`,
-            "apns-priority": "10",
-          },
-          payload: {
-            aps: {
-              sound: "admin_warning.mp3",
-            },
-          },
-        },
-      });
+      await messaging.send(buildWrongBusPush(event.params.alertId, data, Date.now()));
       logger.info("Sent FCM admin alert", { alertId: event.params.alertId });
     } catch (error) {
       logger.error("Failed to send FCM admin alert", { error: String(error) });

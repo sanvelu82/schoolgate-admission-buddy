@@ -41,12 +41,17 @@ import {
   type BillForBalance,
 } from "./feeLogic.js";
 import { LEAVING_STUDENTS_COLLECTION, feeYearKey, oldBalanceAfterClosedBillChange, type YearHistoryEntry } from "./academicYearLogic.js";
+import { FEE_OTP_EMAIL_PARAM, loadSchoolProfile } from "./schoolProfile.js";
+import { maskEmail } from "./schoolProfileLogic.js";
+import { assertServiceOn } from "./license.js";
+import { requireOffice } from "./officeAuth.js";
 
 // Set with: npx firebase-tools functions:secrets:set FEE_OTP_GMAIL_USER (etc.)
 const GMAIL_USER = defineSecret("FEE_OTP_GMAIL_USER");
 const GMAIL_APP_PASSWORD = defineSecret("FEE_OTP_GMAIL_APP_PASSWORD");
 
-const OTP_RECIPIENT = "Svvhitech2014@gmail.com";
+// The OTP goes to the FEE_OTP_EMAIL param (functions/.env.<projectId>), not to the
+// person asking, so the office owner approves every bill change.
 const REGION = "asia-southeast1";
 
 const BILLS = "feeBills";
@@ -106,6 +111,8 @@ function toBalanceBill(snap: DocumentSnapshot): BillForBalance {
 export const requestFeeBillOtp = onCall(
   { region: REGION, secrets: [GMAIL_USER, GMAIL_APP_PASSWORD], maxInstances: 3 },
   async (request) => {
+    await assertServiceOn(); // paused school: refuse (license.ts)
+    requireOffice(request);
     const data = (request.data ?? {}) as Record<string, unknown>;
     const billId = parseId(data.billId, "bill id");
     const action = parseAction(data.action);
@@ -155,6 +162,8 @@ export const requestFeeBillOtp = onCall(
       `Amount on bill: ${rupees(bill.totalPaid)}\n` +
       `Requested by: ${actor}`;
 
+    const otpRecipient = FEE_OTP_EMAIL_PARAM.value().trim();
+    const school = await loadSchoolProfile();
     try {
       const transporter = nodemailer.createTransport({
         service: "gmail",
@@ -163,8 +172,8 @@ export const requestFeeBillOtp = onCall(
       });
       await transporter.sendMail({
         // Shown as a no-reply sender; replies are not monitored.
-        from: `"SchoolGate OTP (No Reply)" <${GMAIL_USER.value()}>`,
-        to: OTP_RECIPIENT,
+        from: `"${school.shortName} OTP (No Reply)" <${GMAIL_USER.value()}>`,
+        to: otpRecipient,
         subject: `OTP ${otp} to ${verb.toLowerCase()} bill ${formatBillNo(bill.billNumber)}`,
         text:
           `Your one-time password is: ${otp}\n\n` +
@@ -179,7 +188,7 @@ export const requestFeeBillOtp = onCall(
     }
 
     logger.info("Fee OTP sent", { billId, action, actor });
-    return { otpId: otpRef.id, ttlSeconds: OTP_TTL_MS / 1000 };
+    return { otpId: otpRef.id, ttlSeconds: OTP_TTL_MS / 1000, sentTo: maskEmail(otpRecipient) };
   },
 );
 
@@ -188,6 +197,8 @@ export const requestFeeBillOtp = onCall(
 type Verdict = { ok: true; billNumber: unknown } | { ok: false; code: "permission-denied" | "deadline-exceeded" | "not-found" | "failed-precondition"; message: string };
 
 export const confirmFeeBillChange = onCall({ region: REGION, maxInstances: 3 }, async (request) => {
+  await assertServiceOn(); // paused school: refuse (license.ts)
+  requireOffice(request);
   const data = (request.data ?? {}) as Record<string, unknown>;
   const otpId = parseId(data.otpId, "OTP id");
   const billId = parseId(data.billId, "bill id");

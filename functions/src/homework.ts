@@ -24,6 +24,8 @@ import {
 import { pushToTokens, sectionParentTokens } from "./parentPush.js";
 import { ANNOUNCEMENT_COLLECTION, ANNOUNCEMENT_KEEP_DAYS } from "./announcementLogic.js";
 import { FEEDBACK_COLLECTION, feedbackCutoff } from "./feedbackLogic.js";
+import { assertServiceOn } from "./license.js";
+import { purgePickupCodes } from "./pickupCodes.js";
 
 const REGION = "asia-southeast1";
 
@@ -40,6 +42,7 @@ async function pushToSection(className: string, section: string, subjects: strin
 }
 
 export const postHomework = onCall({ region: REGION, maxInstances: 5 }, async (request) => {
+  await assertServiceOn(); // paused school: refuse (license.ts)
   let input;
   try {
     input = parsePostHomework(request.data);
@@ -150,6 +153,7 @@ export const purgeOldHomework = onSchedule(
       feedbackDeleted += snap.size;
       if (snap.size < 400) break;
     }
-    logger.info("purgeOldHomework: done", { cutoff, deleted, announcementsDeleted, adminAlertsDeleted, feedbackDeleted });
+    const pickupCodesDeleted = await purgePickupCodes();
+    logger.info("purgeOldHomework: done", { cutoff, deleted, announcementsDeleted, adminAlertsDeleted, feedbackDeleted, pickupCodesDeleted });
   },
 );

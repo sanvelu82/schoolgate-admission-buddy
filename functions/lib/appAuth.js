@@ -14,6 +14,8 @@ import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { defineSecret } from "firebase-functions/params";
 import { logger } from "firebase-functions";
 import { APP_CREDENTIALS, APP_LOGIN_GUARD, DRIVER_ID_FIELDS, LOGIN_IP_GUARD, PARENT_ID_FIELDS, PIN_RESET_AUDIT, RESET_CODE_TTL_MS, REVIEW_ACCOUNTS, STAFF_ID_FIELDS, accountRole, afterFailure, authUid, checkGuard, cleanLoginId, credentialDocId, displayName, generateResetCode, hashSecret, ipAfterFailure, ipAllowed, isSixDigitPin, legacyPin, lockMessage, maskPhone, normalizeDob, phoneLast6, readGuard, sha256Hex, verifySecret, weakPinReason, } from "./appAuthLogic.js";
+import { assertServiceOn } from "./license.js";
+import { requireOffice } from "./officeAuth.js";
 // Set with: node functions/node_modules/firebase-tools/lib/bin/firebase.js functions:secrets:set APP_PIN_PEPPER
 export const APP_PIN_PEPPER = defineSecret("APP_PIN_PEPPER");
 const REGION = "asia-southeast1";
@@ -68,9 +70,33 @@ export async function recordIpFailure(key) {
         tx.set(ref, { ...ipAfterFailure(snap.data(), Date.now()), updatedAt: FieldValue.serverTimestamp() });
     });
 }
-async function childStudents(parentDocId) {
-    const snap = await db().collection("students").where("parentId", "==", parentDocId).limit(20).get();
-    return snap.docs;
+/** A parent's children. Parent records are keyed "SVVP<phone>" (or the phone),
+ *  while students point at the parent by phone, so look in every place a link
+ *  can be: the parent's studentIds list and students.parentId equal to the
+ *  record id or the phone number. */
+export async function childStudents(account) {
+    const found = new Map();
+    const students = db().collection("students");
+    const listed = Array.isArray(account.data.studentIds)
+        ? account.data.studentIds.filter((x) => typeof x === "string" && /^[^/]{1,128}$/.test(x)).slice(0, 20)
+        : [];
+    if (listed.length) {
+        const snaps = await db().getAll(...listed.map((id) => students.doc(id)));
+        for (const s of snaps)
+            if (s.exists)
+                found.set(s.id, s);
+    }
+    const keys = new Set([account.ref.id]);
+    for (const f of ["phone", "phoneLast10", "phoneDigits", "mobile", "parentPhone"]) {
+        const digits = String(account.data[f] ?? "").replace(/\D/g, "");
+        if (digits.length >= 10)
+            keys.add(digits.slice(-10));
+    }
+    const snaps = await Promise.all([...keys].map((k) => students.where("parentId", "==", k).limit(20).get()));
+    for (const snap of snaps)
+        for (const d of snap.docs)
+            found.set(d.id, d);
+    return [...found.values()].slice(0, 20);
 }
 async function makeToken(account, mustSetPin) {
     const claims = {
@@ -79,7 +105,7 @@ async function makeToken(account, mustSetPin) {
         docId: account.ref.id,
     };
     if (account.kind === "parents") {
-        claims.studentIds = (await childStudents(account.ref.id)).map((d) => d.id);
+        claims.studentIds = (await childStudents(account)).map((d) => d.id);
     }
     if (mustSetPin)
         claims.mustSetPin = true;
@@ -96,6 +122,7 @@ function legacyLockFields(kind) {
     return out;
 }
 export const appLogin = onCall({ region: REGION, secrets: [APP_PIN_PEPPER], maxInstances: 10, timeoutSeconds: 30 }, async (request) => {
+    await assertServiceOn(); // paused school: refuse (license.ts)
     const role = parseRole(request.data?.role);
     const loginId = cleanLoginId(request.data?.loginId);
     const pin = request.data?.pin;
@@ -159,7 +186,7 @@ export const appLogin = onCall({ region: REGION, secrets: [APP_PIN_PEPPER], maxI
                 }
                 const last6 = phoneLast6(account.data);
                 if (last6 && last6 === pin) {
-                    const kids = await childStudents(account.ref.id);
+                    const kids = await childStudents(account);
                     ok = kids.some((k) => normalizeDob(k.get("dateOfBirth") ?? k.get("dob")) === dob);
                 }
                 method = "phone-dob";
@@ -200,6 +227,7 @@ export const appLogin = onCall({ region: REGION, secrets: [APP_PIN_PEPPER], maxI
     };
 });
 export const setAppPin = onCall({ region: REGION, secrets: [APP_PIN_PEPPER], maxInstances: 10, timeoutSeconds: 30 }, async (request) => {
+    await assertServiceOn(); // paused school: refuse (license.ts)
     const token = request.auth?.token;
     if (!token)
         throw new HttpsError("unauthenticated", "Please sign in again.");
@@ -233,11 +261,6 @@ export const setAppPin = onCall({ region: REGION, secrets: [APP_PIN_PEPPER], max
     logger.info("setAppPin", { kind, docId });
     return { token: await makeToken({ kind, ref, data }, false) };
 });
-function requireAdmin(request) {
-    if (request.auth?.token?.role !== "admin") {
-        throw new HttpsError("permission-denied", "Only the school office can do this.");
-    }
-}
 async function describeAccount(account) {
     const credId = credentialDocId(account.kind, account.ref.id);
     const [cred, guard] = await Promise.all([
@@ -246,7 +269,7 @@ async function describeAccount(account) {
     ]);
     const g = readGuard(guard.data());
     const children = account.kind === "parents"
-        ? (await childStudents(account.ref.id)).map((s) => ({
+        ? (await childStudents(account)).map((s) => ({
             name: String(s.get("studentFullName") ?? s.get("studentName") ?? s.get("name") ?? "").trim(),
             className: String(s.get("classApplyingFor") ?? s.get("class") ?? "").trim(),
             section: String(s.get("section") ?? "").trim(),
@@ -266,7 +289,8 @@ async function describeAccount(account) {
     };
 }
 export const adminFindAppUser = onCall({ region: REGION, maxInstances: 5 }, async (request) => {
-    requireAdmin(request);
+    await assertServiceOn(); // paused school: refuse (license.ts)
+    requireOffice(request, "Only the school office can do this.");
     const role = parseRole(request.data?.role);
     const loginId = cleanLoginId(request.data?.loginId);
     if (!loginId)
@@ -277,7 +301,8 @@ export const adminFindAppUser = onCall({ region: REGION, maxInstances: 5 }, asyn
     return { found: true, account: await describeAccount(account) };
 });
 export const adminResetPin = onCall({ region: REGION, secrets: [APP_PIN_PEPPER], maxInstances: 5 }, async (request) => {
-    requireAdmin(request);
+    await assertServiceOn(); // paused school: refuse (license.ts)
+    requireOffice(request, "Only the school office can do this.");
     const kind = parseKind(request.data?.kind);
     const docId = parseDocId(request.data?.docId);
     const by = String(request.data?.by ?? "").trim().slice(0, 80) || "School office";

@@ -16,6 +16,8 @@ import { buildHomeworkNotification, HOMEWORK_COLLECTION, HOMEWORK_NOTIFICATION_C
 import { pushToTokens, sectionParentTokens } from "./parentPush.js";
 import { ANNOUNCEMENT_COLLECTION, ANNOUNCEMENT_KEEP_DAYS } from "./announcementLogic.js";
 import { FEEDBACK_COLLECTION, feedbackCutoff } from "./feedbackLogic.js";
+import { assertServiceOn } from "./license.js";
+import { purgePickupCodes } from "./pickupCodes.js";
 const REGION = "asia-southeast1";
 async function pushToSection(className, section, subjects, dayKey) {
     const tokens = await sectionParentTokens(className, section);
@@ -30,6 +32,7 @@ async function pushToSection(className, section, subjects, dayKey) {
     });
 }
 export const postHomework = onCall({ region: REGION, maxInstances: 5 }, async (request) => {
+    await assertServiceOn(); // paused school: refuse (license.ts)
     let input;
     try {
         input = parsePostHomework(request.data);
@@ -143,5 +146,6 @@ export const purgeOldHomework = onSchedule({ schedule: "0 1 * * *", timeZone: "A
         if (snap.size < 400)
             break;
     }
-    logger.info("purgeOldHomework: done", { cutoff, deleted, announcementsDeleted, adminAlertsDeleted, feedbackDeleted });
+    const pickupCodesDeleted = await purgePickupCodes();
+    logger.info("purgeOldHomework: done", { cutoff, deleted, announcementsDeleted, adminAlertsDeleted, feedbackDeleted, pickupCodesDeleted });
 });

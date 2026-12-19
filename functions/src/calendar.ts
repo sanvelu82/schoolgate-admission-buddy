@@ -24,6 +24,8 @@ import {
   type CalendarNoticeKind,
 } from "./calendarLogic.js";
 import { allParentTokens, classesParentTokens, pushToTokens } from "./parentPush.js";
+import { assertServiceOn, serviceIsOn } from "./license.js";
+import { requireOffice } from "./officeAuth.js";
 
 const REGION = "asia-southeast1";
 
@@ -40,6 +42,8 @@ async function sendEventPush(event: CalendarEvent, kind: CalendarNoticeKind) {
 
 /** Push one saved event to its audience. Reads the event from the calendar, never from the caller. */
 export const notifyCalendarEvent = onCall({ region: REGION, maxInstances: 3 }, async (request) => {
+  await assertServiceOn(); // paused school: refuse (license.ts)
+  requireOffice(request);
   const data = (request.data ?? {}) as Record<string, unknown>;
   const year = String(data.year ?? "");
   const eventId = String(data.eventId ?? "");
@@ -73,6 +77,7 @@ export const notifyCalendarEvent = onCall({ region: REGION, maxInstances: 3 }, a
 export const calendarReminders = onSchedule(
   { schedule: "0 18 * * *", timeZone: "Asia/Kolkata", region: REGION },
   async () => {
+    if (!(await serviceIsOn())) return; // paused school: no pushes (license.ts)
     const tomorrow = addDays(istToday(), 1);
     const year = academicYearFor(tomorrow);
     const snap = await getFirestore().collection(CALENDAR_COLLECTION).doc(year).get();

@@ -1,46 +1,285 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Temporary broad access to unblock web features that rely on direct client reads/writes.
-    // Once all flows are migrated to callable APIs, tighten these rules collection-by-collection.
-    // Fee-bill collections are excluded here and handled below.
-    match /{collectionName}/{document=**} {
-      allow read, write: if !(collectionName in
-        ['feeBills', 'feeBillNumbers', 'feeBillOtps', 'feeBillOtpRate', 'feeBillAudit', 'feeBillNotices',
-         'dailyAttendance', 'appCredentials', 'appLoginGuard', 'loginIpGuard', 'pinResetAudit']);
+    // Nothing is open by default: a collection without a rule below is closed to the
+    // website and the app (Cloud Functions use the Admin SDK and are not affected).
+    // A NEW COLLECTION THEREFORE NEEDS A RULE HERE. Tests: src/test/firestoreRules.emulator.test.ts
+    //
+    // Who is asking comes only from the sign-in token (adminLogin / appLogin), never
+    // from get(), so these rules add no Firestore reads:
+    //   office   role 'admin', no `kind` (website)
+    //   app      kind 'parents' | 'staff' | 'drivers', docId = own record, studentIds = children
+    // Being signed in to Firebase is not enough on its own: the token must be one of these.
+
+    function claim(name, fallback) {
+      return request.auth.token.get(name, fallback);
+    }
+    function office() {
+      return request.auth != null && claim('role', '') == 'admin' && claim('kind', '') == '';
+    }
+    function parentUser() {
+      return request.auth != null && claim('kind', '') == 'parents';
+    }
+    function staffUser() {
+      return request.auth != null && claim('kind', '') in ['staff', 'drivers'];
+    }
+    function staffWithRole(roles) {
+      return staffUser() && claim('role', '') in roles;
+    }
+    function transportAdmin() {
+      return staffWithRole(['transport_admin']);
+    }
+    function busStaff() {
+      return staffWithRole(['driver', 'transport_admin']);
+    }
+    function appUser() {
+      return parentUser() || staffUser();
+    }
+    function member() {
+      return office() || appUser();
+    }
+    function ownId() {
+      return request.auth.token.docId;
+    }
+    function changesOnly(fields) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
     }
 
-    // Daily student attendance summary: written only by the notifyParentOnScan
-    // Cloud Function (Admin SDK) from the drivers' bus scans.
-    match /dailyAttendance/{day} {
+    // ── Before sign-in: only these two documents ────────────────────────────────
+
+    // School license (trial / paid / paused). Everyone can read it, including the
+    // login pages before sign-in; only the seller console (Admin SDK) writes it,
+    // so a school can never extend or un-pause itself.
+    match /license/{doc} {
       allow read: if true;
     }
 
-    // Bills: the website may read and add bills, but changing or deleting a
-    // saved bill only happens through the OTP-protected Cloud Function
-    // (confirmFeeBillChange), which uses the Admin SDK and bypasses these rules.
+    // School Profile (name, logo, contact): the login page and the app need it before sign-in.
+    match /app_settings/{doc} {
+      allow get: if doc == 'school' || member();
+      allow list: if member();
+      // The transport admin's "Parent Tracking View" switch in the app.
+      allow create: if transportAdmin() && doc == 'global'
+        && request.resource.data.keys().hasOnly(['parentTrackingEnabled']);
+      allow update: if transportAdmin() && doc == 'global' && changesOnly(['parentTrackingEnabled']);
+    }
+
+    // ── School office (website) ─────────────────────────────────────────────────
+
+    // Full access for the signed-in office. Fee bills, their numbers and history, and
+    // the server-only collections are NOT in this list; see below.
+    match /{collectionName}/{document=**} {
+      allow read, write: if office() && collectionName in
+        ['students', 'parents', 'staff', 'leavingStudents', 'promotionBatches', 'academicYears',
+         'app_settings', 'counters', 'staff_attendance', 'attendanceScans',
+         'feeStructure', 'feeBillCounters', 'studentFeeAudit',
+         'stockItems', 'stockTransactions',
+         'buses', 'busStops', 'routes', 'busStopAssignments', 'stopAlertGroups',
+         'homeworks', 'announcements', 'academicCalendar', 'parentFeedback',
+         'adminUsers', 'adminDevices'];
+    }
+
+    // ── Students, parents, staff (app) ──────────────────────────────────────────
+
+    // A parent's child: listed in the token, or pointing at the parent by record id or
+    // by phone (parent records are "SVVP<phone>" or "<phone>"; students hold the phone).
+    // The phone match keeps working for a child admitted after the parent signed in.
+    function isOwnChild(studentId) {
+      return studentId in claim('studentIds', [])
+        || resource.data.parentId == ownId()
+        || (resource.data.parentId.matches('[0-9]{10}') && ownId().matches('[A-Za-z]*' + resource.data.parentId));
+    }
+    // "resource == null" (here and below): the app looks up old ids and alternative
+    // collections. "Not there" must not be an error, or the whole lookup stops.
+    match /students/{studentId} {
+      allow get: if appUser() && resource == null;
+      allow get: if staffUser() || (parentUser() && isOwnChild(studentId));
+      allow list: if staffUser() || (parentUser() && resource.data.parentId == ownId());
+    }
+
+    // The app's own-record lookups: by document id, else by one of these fields.
+    function linkedToMe() {
+      return resource.data.id == ownId()
+        || resource.data.parentId == ownId()
+        || resource.data.parentID == ownId()
+        || resource.data.parentIdNumber == ownId()
+        || resource.data.userId == ownId()
+        || resource.data.phone == ownId();
+    }
+    // What the app itself saves on the signed-in person's record: push token and
+    // single-device session. Never the role, PIN, phone or children.
+    function deviceFields() {
+      return ['fcmToken', 'fcmTokens', 'fcmTokenUpdatedAt',
+              'activeDeviceId', 'activeSessionNonce', 'activeSessionRole', 'activeSessionUpdatedAt'];
+    }
+
+    match /parents/{parentId} {
+      allow get: if appUser() && resource == null;
+      allow read: if parentUser() && (parentId == ownId() || linkedToMe());
+      // Staff use the same tracking screen, which first looks for a parent with their id.
+      allow list: if staffUser() && linkedToMe();
+      allow update: if parentUser() && (parentId == ownId() || linkedToMe())
+        && changesOnly(deviceFields().concat(['selectedAlertStopIds', 'alertStopIds', 'alertBusId', 'alertUpdatedAt']));
+    }
+
+    match /staff/{staffId} {
+      allow get: if appUser() && resource == null;
+      allow read: if transportAdmin();
+      allow read: if staffUser() && ((staffId == ownId() && claim('kind', '') == 'staff') || linkedToMe());
+      // Who drives this bus (tracking screen, driver's own bus): one driver at a time.
+      allow list: if appUser() && resource.data.role == 'driver' && request.query.limit <= 1;
+      allow update: if staffUser() && ((staffId == ownId() && claim('kind', '') == 'staff') || linkedToMe())
+        && changesOnly(deviceFields());
+    }
+
+    // Older driver records, before drivers moved to `staff`.
+    match /drivers/{driverId} {
+      allow get: if appUser() && resource == null;
+      allow read: if transportAdmin();
+      allow get: if claim('kind', '') == 'drivers' && driverId == ownId();
+      allow list: if staffUser()
+        && (resource.data.id == ownId() || resource.data.driverId == ownId()
+            || resource.data.driverID == ownId() || resource.data.userId == ownId());
+      allow update: if claim('kind', '') == 'drivers' && driverId == ownId() && changesOnly(deviceFields());
+    }
+
+    // Read together with staff and drivers for the transport admin's driver names.
+    match /users/{userId} {
+      allow read: if transportAdmin();
+    }
+
+    // ── Fees ────────────────────────────────────────────────────────────────────
+
+    // Bills: only the signed-in school office adds bills (a bill anyone could add
+    // would get a genuine receipt). Changing or deleting a saved bill only happens
+    // through the OTP-protected Cloud Function (confirmFeeBillChange), which uses
+    // the Admin SDK and bypasses these rules.
+    // Parents read bills by register number. Limiting that to their own children needs
+    // the numbers in the token: studentIds is incomplete in tokens issued before
+    // childStudents() (appAuth.ts) looked up children by phone.
     match /feeBills/{billId} {
-      allow read, create: if true;
+      allow read: if office() || parentUser();
+      allow create: if office();
     }
 
     // Bill-number reservations, created together with each new bill.
     match /feeBillNumbers/{key} {
-      allow read, create: if true;
+      allow read: if office();
+      allow create: if office();
     }
 
-    // Audit log of edits/deletes: readable, written only by Cloud Functions.
+    // feeReceipts (the secret code of each receipt, see feeReceipts.ts): server only,
+    // no client access at all, so nobody can make or look up a code.
+
+    // Audit log of edits/deletes: readable by the office, written only by Cloud Functions.
     match /feeBillAudit/{entryId} {
-      allow read: if true;
+      allow read: if office();
     }
 
     // Who reset which app PIN and when: readable by the signed-in school office only.
     match /pinResetAudit/{entryId} {
-      allow read: if request.auth != null && request.auth.token.role == 'admin';
+      allow read: if office();
     }
 
     // appCredentials (hashed PINs), appLoginGuard and loginIpGuard (wrong-PIN lockouts):
     // server only, no client access at all.
 
     // feeBillOtps, feeBillOtpRate and feeBillNotices (fee push log): server only (no client access).
+
+    // ── School life ─────────────────────────────────────────────────────────────
+
+    // Posted by the postHomework Cloud Function.
+    match /homeworks/{id} {
+      allow read: if appUser();
+    }
+
+    match /academicCalendar/{year} {
+      allow read: if appUser();
+    }
+
+    // Sent by the sendAnnouncement Cloud Function; each person reads their own.
+    match /announcements/{id} {
+      allow read: if parentUser() && (resource.data.toAllParents == true || ownId() in resource.data.parentIds);
+      allow read: if staffUser() && ownId() in resource.data.staffIds;
+    }
+
+    // Exam marks: teachers enter them in the app. Parents: same note as feeBills.
+    match /marks/{id} {
+      allow read: if appUser();
+      allow create, update: if staffWithRole(['teacher', 'principal']);
+    }
+
+    // "Share with School": a parent writes to the office and sees only their own messages.
+    match /parentFeedback/{id} {
+      allow read: if parentUser() && resource.data.parentId == ownId();
+      allow create: if parentUser() && request.resource.data.parentId == ownId() && request.resource.data.status == 'new';
+    }
+
+    // ── Transport and attendance ────────────────────────────────────────────────
+
+    match /buses/{id} {
+      allow read: if appUser();
+      // "Stop GPS" / "Resume GPS" in the transport admin's app.
+      allow update: if transportAdmin() && changesOnly(['stopLocationUpload']);
+    }
+    match /busStops/{id} {
+      allow read: if appUser();
+    }
+    match /routes/{id} {
+      allow read: if appUser();
+    }
+    match /busStopAssignments/{id} {
+      allow read: if appUser();
+      // A scanned card can name an assignment: the app marks it present.
+      allow create: if busStaff() && request.resource.data.keys().hasOnly(attendanceMarkFields());
+      allow update: if busStaff() && changesOnly(attendanceMarkFields());
+    }
+    function attendanceMarkFields() {
+      return ['status', 'attendanceMarkedAt', 'attendanceMarkedByDriverId'];
+    }
+
+    // Drivers' card scans (notifyParentOnScan sends the message to the parent).
+    match /attendanceScans/{id} {
+      allow read, create: if busStaff();
+    }
+
+    // Daily student attendance summary: written only by the notifyParentOnScan
+    // Cloud Function (Admin SDK) from the drivers' bus scans.
+    match /dailyAttendance/{day} {
+      allow read: if office();
+    }
+
+    // Emergency pickups, recorded by the office and shown on the driver's list.
+    // "passcode" is saved only by the officePickupCode Cloud Function, so the record can be
+    // trusted: the website alone can't claim that a parent's passcode was used.
+    match /pickups/{id} {
+      allow read: if office() || busStaff();
+      allow create: if office() && request.resource.data.get('verifiedBy', 'card') == 'card';
+    }
+
+    // pickupCodes (hashed one-time pickup passcodes) and pickupCodeGuard (wrong tries):
+    // server only, no client access at all.
+
+    // Wrong-bus boarding: raised by the driver's scan, shown to the transport admin.
+    match /adminAlerts/{id} {
+      allow read, create: if busStaff();
+    }
+    // Driver started / stopped tracking (onAdminTrackingAlert pushes it).
+    match /admin_notifications/{id} {
+      allow create: if busStaff();
+    }
+
+    match /fuelBills/{id} {
+      allow read, create: if transportAdmin();
+    }
+    match /serviceBills/{id} {
+      allow read, create: if transportAdmin();
+    }
+
+    // The driver app reads this (empty) document to see whether it is online. If it
+    // were refused, the app would think it is offline and stop saving scans directly.
+    match /_connectivity_check/{id} {
+      allow get: if member();
+    }
   }
 }

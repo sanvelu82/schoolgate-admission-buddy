@@ -12,6 +12,8 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions";
 import { academicYearFor, addDays, buildCalendarNotification, CALENDAR_COLLECTION, CALENDAR_NOTIFICATION_CHANNEL_ID, isYearKey, istToday, normalizeEvent, } from "./calendarLogic.js";
 import { allParentTokens, classesParentTokens, pushToTokens } from "./parentPush.js";
+import { assertServiceOn, serviceIsOn } from "./license.js";
+import { requireOffice } from "./officeAuth.js";
 const REGION = "asia-southeast1";
 async function sendEventPush(event, kind) {
     const tokens = event.classes.length ? await classesParentTokens(event.classes) : await allParentTokens();
@@ -26,6 +28,8 @@ async function sendEventPush(event, kind) {
 }
 /** Push one saved event to its audience. Reads the event from the calendar, never from the caller. */
 export const notifyCalendarEvent = onCall({ region: REGION, maxInstances: 3 }, async (request) => {
+    await assertServiceOn(); // paused school: refuse (license.ts)
+    requireOffice(request);
     const data = (request.data ?? {});
     const year = String(data.year ?? "");
     const eventId = String(data.eventId ?? "");
@@ -54,6 +58,8 @@ export const notifyCalendarEvent = onCall({ region: REGION, maxInstances: 3 }, a
 });
 /** Every evening at 6 PM India time: remind parents of events that start tomorrow. */
 export const calendarReminders = onSchedule({ schedule: "0 18 * * *", timeZone: "Asia/Kolkata", region: REGION }, async () => {
+    if (!(await serviceIsOn()))
+        return; // paused school: no pushes (license.ts)
     const tomorrow = addDays(istToday(), 1);
     const year = academicYearFor(tomorrow);
     const snap = await getFirestore().collection(CALENDAR_COLLECTION).doc(year).get();

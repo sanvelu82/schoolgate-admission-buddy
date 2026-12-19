@@ -13,9 +13,12 @@
     "serve": "npm run build && npx firebase-tools emulators:start --only functions"
   },
   "dependencies": {
+    "@pdf-lib/fontkit": "^1.1.1",
     "firebase-admin": "^13.0.2",
     "firebase-functions": "^7.2.2",
-    "nodemailer": "^7.0.13"
+    "nodemailer": "^7.0.13",
+    "pdf-lib": "^1.17.1",
+    "qrcode-generator": "^1.5.2"
   },
   "devDependencies": {
     "@types/nodemailer": "^8.0.2",

@@ -29,7 +29,9 @@ export const LOCK_MS = 15 * 60 * 1000;
 export const HARD_LOCK_AFTER_LOCKOUTS = 3;
 export const RESET_CODE_TTL_MS = 24 * 60 * 60 * 1000;
 /** Failed sign-ins allowed from one network address per window (any account). */
-export const IP_MAX_FAILS = 30;
+// High on purpose: Indian mobile networks put many phones behind one address (CGNAT),
+// so this only stops bulk guessing; the per-account lock protects each account.
+export const IP_MAX_FAILS = 300;
 export const IP_WINDOW_MS = 60 * 60 * 1000;
 export const PARENT_ID_FIELDS = ["id", "parentId", "parentID", "parentIdNumber", "userId", "phone"];
 export const STAFF_ID_FIELDS = ["id", "staffId", "driverId", "driverID", "driverIdNumber", "userId", "phone"];
