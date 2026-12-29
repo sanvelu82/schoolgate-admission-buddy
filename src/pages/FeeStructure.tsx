@@ -18,7 +18,13 @@ import {
 import {
   newPaymentAttemptKey, studentFeeSplit, sumPaid, toAmount, billNumberKey, billNumberMatches, usedBillNumberKeys,
 } from "@/lib/feeBillLogic";
-import { describeReceiptError, printFeeReceipt } from "@/lib/feeReceiptService";
+import {
+  describeReceiptError,
+  getStoredReceiptLayout,
+  printFeeReceipt,
+  setStoredReceiptLayout,
+  type ReceiptPrintLayout,
+} from "@/lib/feeReceiptService";
 import { authService } from "@/lib/authService";
 import FeeBillChangeDialog from "@/components/fees/FeeBillChangeDialog";
 import PendingFeeReportCard from "@/components/fees/PendingFeeReportCard";
@@ -93,6 +99,11 @@ const FeeStructurePage = () => {
   const printingRef = useRef(false);
   // One key per Pay attempt; a retry of the same attempt can't create a second bill.
   const paymentAttemptKeyRef = useRef<string | null>(null);
+  const [receiptLayout, setReceiptLayout] = useState<ReceiptPrintLayout>(() => getStoredReceiptLayout());
+  const updateReceiptLayout = (next: ReceiptPrintLayout) => {
+    setReceiptLayout(next);
+    setStoredReceiptLayout(next);
+  };
 
   // Edit / delete with OTP
   const [changeBill, setChangeBill] = useState<FeeBill | null>(null);
@@ -561,7 +572,7 @@ const FeeStructurePage = () => {
     printingRef.current = true;
     const preparing = toast.loading("Preparing the receipt...");
     try {
-      await printFeeReceipt(bill.id);
+      await printFeeReceipt(bill.id, receiptLayout);
       toast.dismiss(preparing);
     } catch (err) {
       console.error("[handlePrintReceipt]", err);
@@ -573,10 +584,47 @@ const FeeStructurePage = () => {
 
   return (
     <div className="p-6 space-y-6 max-w-6xl mx-auto">
-      <div>
-        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Fee Management</p>
-        <h1 className="text-2xl font-bold tracking-tight">{FEE_TAB_INFO[activeTab].title}</h1>
-        <p className="text-sm text-muted-foreground mt-0.5">{FEE_TAB_INFO[activeTab].description}</p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Fee Management</p>
+          <h1 className="text-2xl font-bold tracking-tight">{FEE_TAB_INFO[activeTab].title}</h1>
+          <p className="text-sm text-muted-foreground mt-0.5">{FEE_TAB_INFO[activeTab].description}</p>
+        </div>
+
+        {(activeTab === "collect" || activeTab === "history") && (
+          <div className="flex flex-col items-start sm:items-end gap-1">
+            <div className="inline-flex items-center rounded-lg border bg-muted/40 p-1 gap-1" role="group" aria-label="Receipt print paper layout">
+              <span className="px-2 text-xs font-medium text-muted-foreground flex items-center gap-1.5">
+                <Printer className="h-3.5 w-3.5" /> Bill Print:
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant={receiptLayout === "a4" ? "default" : "ghost"}
+                className="h-7 px-2.5 text-xs"
+                aria-pressed={receiptLayout === "a4"}
+                onClick={() => updateReceiptLayout("a4")}
+              >
+                A4 / Half A4
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={receiptLayout === "strip" ? "default" : "ghost"}
+                className="h-7 px-2.5 text-xs"
+                aria-pressed={receiptLayout === "strip"}
+                onClick={() => updateReceiptLayout("strip")}
+              >
+                1/3 Cut (Center)
+              </Button>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              {receiptLayout === "strip"
+                ? "Rotated 90° & centered for cut 1/3 A4 strip (short edge at top)"
+                : "Horizontal top layout for full A4 or half A4 sheet"}
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Sections are chosen from the sidebar (Fee Management → …), which links to /fees?tab=<value>. */}

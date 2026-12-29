@@ -4,6 +4,31 @@ import {
   amountInWords, inr, receiptDateTime, rowSize, showReceiptCode, type FeeReceipt,
 } from "../../functions/src/feeReceiptLogic";
 
+/**
+ * - "a4": horizontal 210 × 99 mm at the top of an A4 portrait sheet (works for full A4 and half A4).
+ * - "strip": rotated 90° and centered horizontally (55.5 mm offset) at the top of A4 portrait,
+ *   for a manually cut 1/3 A4 strip (99 × 210 mm) fed vertically into a center-guided manual slot.
+ */
+export type ReceiptPrintLayout = "a4" | "strip";
+
+const LAYOUT_STORAGE_KEY = "schoolgate:receiptPrintLayout";
+
+export function getStoredReceiptLayout(): ReceiptPrintLayout {
+  try {
+    return localStorage.getItem(LAYOUT_STORAGE_KEY) === "strip" ? "strip" : "a4";
+  } catch {
+    return "a4";
+  }
+}
+
+export function setStoredReceiptLayout(layout: ReceiptPrintLayout): void {
+  try {
+    localStorage.setItem(LAYOUT_STORAGE_KEY, layout);
+  } catch {
+    /* private mode: fine */
+  }
+}
+
 const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const css = (origin: string) => `
@@ -14,7 +39,11 @@ const css = (origin: string) => `
 html,body { margin:0; padding:0; background:#fff; }
 body { font-family:"Helvetica Neue",Helvetica,"Segoe UI",Arial,sans-serif; color:#000; }
 .receipt { position:relative; width:210mm; height:99mm; background:#fff; overflow:hidden; color:#000; font-size:8pt; line-height:1.2; font-variant-numeric:tabular-nums; break-inside:avoid; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
-.wm { position:absolute; left:68mm; top:32mm; width:52mm; opacity:.12; }
+@media print {
+  body.strip { width:210mm; height:210mm; position:relative; overflow:hidden; }
+  body.strip .receipt { position:absolute; left:55.5mm; top:0; transform-origin:top left; transform:translateX(99mm) rotate(90deg); }
+}
+.wm { position:absolute; left:68mm; top:32mm; width:52mm; opacity:.24; }
 .bt { position:absolute; left:5mm; top:5mm; width:200mm; height:89mm; }
 .box { position:absolute; left:5mm; top:5mm; bottom:5mm; width:200mm; border:.45mm solid #000; padding:2.6mm 3.4mm 2.2mm; display:flex; flex-direction:column; }
 .box::after { content:""; position:absolute; inset:.55mm; border:.15mm solid #000; pointer-events:none; }
@@ -62,11 +91,11 @@ function background(r: FeeReceipt): string {
   const bit = esc(`${r.billNo}  ₹${inr(r.paid, 0)}  ${r.date}      `).repeat(9);
   let rows = "";
   for (let y = 0, i = 0; y < 130; y += 7.5, i++) rows += `<text xml:space="preserve" x="${-20 - (i % 2) * 18}" y="${y}">${bit}</text>`;
-  return `<svg class="bt" viewBox="0 0 200 89" aria-hidden="true"><clipPath id="bt"><rect x="1" y="18" width="198" height="69"/></clipPath><g clip-path="url(#bt)"><g transform="rotate(-14 73 50)" font-family="Helvetica Neue,Arial" font-size="2.5" font-weight="700" fill="#000" opacity=".1">${rows}</g></g></svg>`;
+  return `<svg class="bt" viewBox="0 0 200 89" aria-hidden="true"><clipPath id="bt"><rect x="1" y="18" width="198" height="69"/></clipPath><g clip-path="url(#bt)"><g transform="rotate(-14 73 50)" font-family="Helvetica Neue,Arial" font-size="2.5" font-weight="700" fill="#000" opacity=".15">${rows}</g></g></svg>`;
 }
 
 /** The whole print document. `logo` is an image address (already black and white), or "" for none. */
-export function receiptHtml(r: FeeReceipt, logo: string, origin: string): string {
+export function receiptHtml(r: FeeReceipt, logo: string, origin: string, layout: ReceiptPrintLayout = "a4"): string {
   const n = r.items.length;
   const size = rowSize(n);
   const count = `${n} item${n === 1 ? "" : "s"}`;
@@ -75,7 +104,8 @@ export function receiptHtml(r: FeeReceipt, logo: string, origin: string): string
   const cols = '<colgroup><col class="s"><col><col class="a"><col class="a"><col class="a"></colgroup>';
   const rows = r.items.map((x, i) =>
     `<tr><td>${i + 1}</td><td>${esc(x.name)}</td><td class="r">${amount(x.due)}</td><td class="r p">${inr(x.paid)}</td><td class="r">${amount(x.due === null ? null : x.due - x.paid)}</td></tr>`).join("");
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Fee Receipt ${esc(r.billNo)}</title><style>${css(origin)}</style></head><body>
+  const bodyAttr = layout === "strip" ? ' class="strip"' : "";
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Fee Receipt ${esc(r.billNo)}</title><style>${css(origin)}</style></head><body${bodyAttr}>
 <article class="receipt ${n > 3 ? "full" : ""}" style="--rh:${size.rowMm}mm;--fs:${size.fontPt}pt">${background(r)}${logo ? `<img class="wm" src="${esc(logo)}" alt="">` : ""}
 <div class="box"><div class="hd">${logo ? `<img src="${esc(logo)}" alt="">` : "<span></span>"}<div><div class="nm" data-fit>${esc(r.school.name)}</div><div class="tg" data-fit>${esc(r.school.tag)}</div><div class="ct" data-fit>${r.school.contact.map(esc).join("&nbsp;&nbsp; | &nbsp;&nbsp;")}</div></div><div class="q"><span class="st">Original</span><span class="lb">Bill No</span><div class="no" data-fit>${esc(r.billNo)}</div></div></div>
 <div class="ttl">Fee Receipt</div>
@@ -133,9 +163,9 @@ export function fitText(doc: Document): void {
 }
 
 /** Loads the receipt in a hidden frame and opens the print window. No pop-up, so nothing gets blocked. */
-export async function printReceiptHtml(r: FeeReceipt): Promise<void> {
+export async function printReceiptHtml(r: FeeReceipt, layout: ReceiptPrintLayout = "a4"): Promise<void> {
   const origin = window.location.origin;
-  const html = receiptHtml(r, await blackLogo(r.school.logoUrl), origin);
+  const html = receiptHtml(r, await blackLogo(r.school.logoUrl), origin, layout);
   document.getElementById("fee-receipt-frame")?.remove();
   const frame = document.createElement("iframe");
   frame.id = "fee-receipt-frame";

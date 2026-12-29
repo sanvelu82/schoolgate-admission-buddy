@@ -4,7 +4,11 @@ import {
   makeReceiptCode, receiptDateTime, receiptItems, receiptSchool, receiptSiteUrl, sealArt, showBillNo, showReceiptCode, verifyUrl,
   type ReceiptBill,
 } from "../../functions/src/feeReceiptLogic";
-import { receiptHtml } from "@/lib/feeReceiptPrint";
+import {
+  getStoredReceiptLayout,
+  receiptHtml,
+  setStoredReceiptLayout,
+} from "@/lib/feeReceiptPrint";
 import { LEGACY_SVV_PROFILE } from "../../functions/src/schoolProfileLogic";
 
 const CREATED = Date.UTC(2026, 11, 19, 5, 12, 17); // 10:42:17 AM in India
@@ -135,6 +139,20 @@ describe("office print", () => {
     expect(receiptHtml(make(bill), "data:image/png;base64,AA", "https://x.example")).toBe(html);
     expect(html).not.toMatch(/duplicate|office copy/i);
     for (const [c] of html.replace(/&#\d+;/g, "").matchAll(/#[0-9a-f]{3,6}\b/gi)) expect(["#000", "#fff", "#8a8a8a"]).toContain(c.toLowerCase());
+  });
+
+  it("supports centered 90-degree rotated 1/3 cut-strip layout without breaking colors", () => {
+    const stripHtml = receiptHtml(make(bill), "data:image/png;base64,AA", "https://x.example", "strip");
+    expect(stripHtml).toContain('<body class="strip">');
+    expect(stripHtml).toContain("left:55.5mm; top:0; transform-origin:top left; transform:translateX(99mm) rotate(90deg);");
+    for (const [c] of stripHtml.replace(/&#\d+;/g, "").matchAll(/#[0-9a-f]{3,6}\b/gi)) expect(["#000", "#fff", "#8a8a8a"]).toContain(c.toLowerCase());
+
+    localStorage.clear();
+    expect(getStoredReceiptLayout()).toBe("a4");
+    setStoredReceiptLayout("strip");
+    expect(getStoredReceiptLayout()).toBe("strip");
+    setStoredReceiptLayout("a4");
+    expect(getStoredReceiptLayout()).toBe("a4");
   });
 
   it("has no round seal pattern (the school removed it from the office print)", () => {
