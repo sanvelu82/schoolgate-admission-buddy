@@ -1,5 +1,7 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
+import { doc, getDoc } from "firebase/firestore";
+import { db } from "@/lib/firebase";
 import {
   Search, Filter, UserPlus, ChevronUp, ChevronDown, ChevronsUpDown,
   ChevronLeft, ChevronRight, BookOpen, Users, Pencil, UserMinus, IdCard, Download
@@ -8,11 +10,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { subscribeStudents, updateStudent, deleteStudent, checkAadhaarExists } from "@/lib/firestoreService";
+import { authService } from "@/lib/authService";
+import {
+  prepareFeeUpdate, readFeeDetails, saveStudentFeeDetails, type StudentFeeDetails, type StoredStudentFee,
+} from "@/lib/studentFeeEdit";
+import { toAmount } from "@/lib/feeBillLogic";
 import { toast } from "sonner";
 import { CLASS_OPTIONS, INITIAL_FORM_DATA, type StudentFormData } from "@/lib/admissionTypes";
 import { subscribeStops, subscribeBuses, subscribeBusStopAssignments, type BusStop, type Bus, type BusStopAssignment } from "@/lib/transportService";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Step1StudentInfo } from "@/components/admission/Step1StudentInfo";
 import { Step2AdmissionDetails } from "@/components/admission/Step2AdmissionDetails";
@@ -24,7 +30,6 @@ import { Step7Transport } from "@/components/admission/Step7Transport";
 import { Step8Fees } from "@/components/admission/Step8Fees";
 import { Step9RTE } from "@/components/admission/Step9RTE";
 import { Step10Certificate } from "@/components/admission/Step10Certificate";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PrintIdCardModal } from "@/components/id-cards/PrintIdCardModal";
 import { createAdmissionApplicationPdf, downloadAdmissionApplicationPdf } from "@/lib/admissionFormPdf";
@@ -75,7 +80,37 @@ function buildEditDraft(student: FirestoreStudent): StudentFormData {
     const value = student[key];
     (draft as Record<string, unknown>)[String(key)] = value ?? INITIAL_FORM_DATA[key];
   });
-  return draft;
+  // Normalize all fee fields identically to Edit Student Fee (readFeeDetails).
+  const fee = readFeeDetails(student as StoredStudentFee);
+  return {
+    ...draft,
+    academicFee: fee.academicFee,
+    vanFee: fee.vanFee,
+    additionalFees: fee.additionalFees,
+    scholarshipAmount: fee.scholarshipAmount,
+    rteAmount: fee.rteAmount,
+    oldBalance: fee.oldBalance,
+    oldBalanceNote: fee.oldBalanceNote,
+    totalFee: toAmount(student.totalFee),
+    finalFee: toAmount(student.finalFee),
+  };
+}
+
+const FEE_MANAGED_KEYS = [
+  "academicFee",
+  "vanFee",
+  "additionalFees",
+  "scholarshipAmount",
+  "rteAmount",
+  "totalFee",
+  "finalFee",
+  "oldBalance",
+  "oldBalanceNote",
+] as const;
+
+function currentFeeActor(): string {
+  const u = authService.getUser();
+  return u ? `${u.displayName} (${u.email})` : "Unknown staff";
 }
 
 const Students = () => {
@@ -94,7 +129,8 @@ const Students = () => {
   const [page, setPage] = useState(1);
   const [editingStudent, setEditingStudent] = useState<FirestoreStudent | null>(null);
   const [editDraft, setEditDraft] = useState<StudentFormData | null>(null);
-  const [additionalFeesText, setAdditionalFeesText] = useState("[]");
+  const [editingFeeBefore, setEditingFeeBefore] = useState<StudentFeeDetails | null>(null);
+  const editDirtyRef = useRef(false);
   const [savingEdit, setSavingEdit] = useState(false);
   const [printingStudent, setPrintingStudent] = useState<FirestoreStudent | null>(null);
   const [exportModalOpen, setExportModalOpen] = useState(false);
@@ -209,23 +245,31 @@ const Students = () => {
   }, [search, filterClass, filterStopId, filterBusNumber, sortKey, sortDir, students, stops, buses, assignments]);
 
   const openEditDialog = (student: FirestoreStudent) => {
-    const draft = buildEditDraft(student);
-    setEditDraft(draft);
-    setAdditionalFeesText(JSON.stringify(draft.additionalFees ?? [], null, 2));
+    editDirtyRef.current = false;
     setEditingStudent(student);
+    setEditDraft(buildEditDraft(student));
+    setEditingFeeBefore(readFeeDetails(student as StoredStudentFee));
+
+    // Fetch the latest Firestore doc so recent Edit Student Fee updates always reflect immediately.
+    void getDoc(doc(db, "students", student.id))
+      .then((snap) => {
+        if (!snap.exists() || editDirtyRef.current) return;
+        const fresh = { id: snap.id, status: student.status, ...(snap.data() as StudentFormData) } as FirestoreStudent;
+        setEditingStudent((curr) => (curr?.id === student.id ? fresh : curr));
+        setEditDraft((curr) => (curr ? buildEditDraft(fresh) : curr));
+        setEditingFeeBefore(readFeeDetails(fresh as StoredStudentFee));
+      })
+      .catch(() => {});
   };
 
   const updateDraft = <K extends keyof StudentFormData>(key: K, value: StudentFormData[K]) => {
+    editDirtyRef.current = true;
     setEditDraft((prev) => (prev ? { ...prev, [key]: value } : prev));
   };
 
   const handleDraftChange = (updates: Partial<StudentFormData>) => {
+    editDirtyRef.current = true;
     setEditDraft((prev) => (prev ? { ...prev, ...updates } : prev));
-  };
-
-  const handleNumericChange = (key: keyof StudentFormData, raw: string) => {
-    const parsed = Number(raw);
-    updateDraft(key, (Number.isNaN(parsed) ? 0 : parsed) as StudentFormData[keyof StudentFormData]);
   };
 
   const handlePhotoFileChange = (field: "studentPhoto" | "fatherPhoto" | "motherPhoto", file?: File | null) => {
@@ -258,9 +302,11 @@ const Students = () => {
     if (!editingStudent || !editDraft) return;
     setSavingEdit(true);
     try {
-      const parsedAdditionalFees = additionalFeesText.trim() ? JSON.parse(additionalFeesText) : [];
-      if (!Array.isArray(parsedAdditionalFees)) {
-        throw new Error("Additional fees must be a valid JSON array");
+      const feeBefore = editingFeeBefore ?? readFeeDetails(editingStudent as StoredStudentFee);
+      const feeAfter = readFeeDetails(editDraft as StoredStudentFee);
+      const feePlan = prepareFeeUpdate(feeBefore, feeAfter);
+      if ("error" in feePlan && feePlan.error !== "Nothing has changed.") {
+        throw new Error(feePlan.error);
       }
 
       if (editDraft.aadhaarNumber?.length === 12) {
@@ -271,15 +317,32 @@ const Students = () => {
         }
       }
 
-      const updates: Partial<StudentFormData> = {
-        ...editDraft,
-        additionalFees: parsedAdditionalFees,
-      };
+      // Fee fields are saved atomically via saveStudentFeeDetails (matching Edit Student Fee
+      // formula + audit log), so don't overwrite stored totalFee/finalFee when unchanged.
+      const nonFeeUpdates: Partial<StudentFormData> = { ...editDraft };
+      for (const k of FEE_MANAGED_KEYS) {
+        delete nonFeeUpdates[k];
+      }
 
-      await updateStudent(editingStudent.id, updates);
+      await updateStudent(editingStudent.id, nonFeeUpdates);
+
+      if ("update" in feePlan) {
+        const targetStudentId =
+          editDraft.registrationNumber?.trim() ||
+          editDraft.admissionNumber?.trim() ||
+          editingStudent.id;
+        await saveStudentFeeDetails({
+          studentId: targetStudentId,
+          after: feeAfter,
+          actor: currentFeeActor(),
+          reason: "Updated from Edit Student",
+        });
+      }
+
       toast.success("Student updated successfully");
       setEditingStudent(null);
       setEditDraft(null);
+      setEditingFeeBefore(null);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to update student";
       toast.error(message);
@@ -676,21 +739,9 @@ const Students = () => {
               <Step5Address data={editDraft} onChange={handleDraftChange} />
               <Step6Photos data={editDraft} onChange={handleDraftChange} />
               <Step7Transport data={editDraft} onChange={handleDraftChange} />
-              <Step8Fees data={editDraft} onChange={handleDraftChange} keepStoredFee />
+              <Step8Fees key={editingStudent?.id} data={editDraft} onChange={handleDraftChange} keepStoredFee />
               <Step9RTE data={editDraft} onChange={handleDraftChange} />
               <Step10Certificate data={editDraft} onChange={handleDraftChange} />
-
-              <Card>
-                <CardHeader><CardTitle className="text-base">Additional Fees (JSON)</CardTitle></CardHeader>
-                <CardContent>
-                  <Textarea
-                    rows={4}
-                    value={additionalFeesText}
-                    onChange={(e) => setAdditionalFeesText(e.target.value)}
-                    placeholder='[{"name":"Lab Fee","amount":500}]'
-                  />
-                </CardContent>
-              </Card>
             </div>
           )}
 
@@ -700,6 +751,7 @@ const Students = () => {
               onClick={() => {
                 setEditingStudent(null);
                 setEditDraft(null);
+                setEditingFeeBefore(null);
               }}
             >
               Cancel

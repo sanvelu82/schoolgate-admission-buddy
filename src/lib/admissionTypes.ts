@@ -165,6 +165,8 @@ export const INITIAL_FORM_DATA: StudentFormData = {
   rteStatus: "",
   rteAmount: 0,
   finalFee: 0,
+  oldBalance: 0,
+  oldBalanceNote: "",
 
   birthCertificateNumber: "",
   communityCertificateNumber: "",

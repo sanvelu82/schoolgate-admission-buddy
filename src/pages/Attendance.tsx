@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import {
-  CalendarX2, ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, Info, Moon, Sun,
-  UserCheck, UserX, Users, BusFront,
+  CalendarX2, ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, DoorOpen, GraduationCap, Info, Moon, Search, Sun,
+  UserCheck, UserX, Users,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import {
-  istToday, isPresent, percent, shiftDay, summarise, watchDayAttendance,
+  hasGateScan, istToday, isPresent, percent, shiftDay, summarise, watchDayAttendance,
   type AttendanceStudent, type DayAttendance, type GroupSummary,
 } from "@/lib/attendanceService";
 
@@ -33,6 +33,8 @@ const Attendance = () => {
   const [error, setError] = useState<string | null>(null);
   const [bySection, setBySection] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
+  const [gateFilter, setGateFilter] = useState<"all" | "morning" | "evening">("all");
+  const [gateSearch, setGateSearch] = useState("");
 
   useEffect(() => {
     setData(undefined);
@@ -45,9 +47,30 @@ const Attendance = () => {
   }, [day]);
 
   const summary = useMemo(() => (data ? summarise(data.students, bySection) : null), [data, bySection]);
+  const gateStudents = useMemo(() => {
+    if (!data) return [];
+    const list = data.students.filter(hasGateScan);
+    const q = gateSearch.trim().toLowerCase();
+    return list
+      .filter((s) => {
+        if (gateFilter === "morning" && !s.gateMorning) return false;
+        if (gateFilter === "evening" && !s.gateEvening) return false;
+        if (!q) return true;
+        return (
+          s.name.toLowerCase().includes(q) ||
+          s.id.toLowerCase().includes(q) ||
+          s.className.toLowerCase().includes(q) ||
+          (s.pickedUpBy ?? "").toLowerCase().includes(q) ||
+          (s.gateBusNumber ?? "").toLowerCase().includes(q) ||
+          (s.gateStopName ?? "").toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [data, gateFilter, gateSearch]);
+
   const isToday = day === today;
   const t = summary?.total;
-  const pct = t ? percent(t.present.total, t.tracked) : null;
+  const pct = t ? percent(t.present.total, t.enrolled) : null;
 
   return (
     <div className="p-4 sm:p-6 space-y-6 max-w-screen-xl mx-auto w-full">
@@ -58,7 +81,7 @@ const Attendance = () => {
             <ClipboardCheck className="h-7 w-7 text-primary" /> Daily Attendance
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            {longDate(day)} · from driver bus scans
+            {longDate(day)} · from bus and gate scans
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -102,11 +125,11 @@ const Attendance = () => {
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-muted">
               <CalendarX2 className="h-7 w-7 text-muted-foreground" />
             </div>
-            <p className="text-base font-semibold text-foreground">No bus scans for this day</p>
+            <p className="text-base font-semibold text-foreground">No scans for this day</p>
             <p className="max-w-md text-sm text-muted-foreground">
               {isToday
-                ? "Counts appear here as soon as drivers start scanning students."
-                : "It may have been a holiday, or the drivers' scans were never synced."}
+                ? "Counts appear here as soon as drivers or gate staff start scanning students."
+                : "It may have been a holiday, or no bus or gate scans were recorded."}
             </p>
           </CardContent>
         </Card>
@@ -115,10 +138,20 @@ const Attendance = () => {
       {!error && data && summary && t && (
         <>
           {/* Headline tiles */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
             <StatTile
               icon={UserCheck} tone="emerald" label="Present" value={t.present.total}
               detail={<GenderSplit boys={t.present.boys} girls={t.present.girls} />}
+            />
+            <StatTile
+              icon={DoorOpen} tone="amber" label="Gate Present" value={t.gatePresent.total}
+              detail={
+                <span>
+                  <GenderSplit boys={t.gatePresent.boys} girls={t.gatePresent.girls} />
+                  {" · "}
+                  {t.gateMorningCount}m / {t.gateEveningCount}e
+                </span>
+              }
             />
             <StatTile
               icon={UserX} tone="rose" label="Absent" value={t.absent.total}
@@ -126,12 +159,12 @@ const Attendance = () => {
             />
             <StatTile
               icon={Users} tone="indigo" label="Attendance" value={pct == null ? "—" : `${pct}%`}
-              detail={<span>of {t.tracked} bus students</span>}
+              detail={<span>of {t.enrolled} total students</span>}
               bar={pct ?? 0}
             />
             <StatTile
-              icon={BusFront} tone="slate" label="Not tracked" value={t.notTracked}
-              detail={<span>no bus transport</span>}
+              icon={GraduationCap} tone="slate" label="Total Students" value={t.enrolled}
+              detail={<span>{t.busCount} bus · {t.nonBusCount} non-bus</span>}
             />
           </div>
 
@@ -157,7 +190,7 @@ const Attendance = () => {
                   <thead>
                     <tr className="border-y border-border bg-muted/40 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                       <th rowSpan={2} className="px-4 py-2 text-left">Class</th>
-                      <th rowSpan={2} className="px-3 py-2 text-right">Bus<br />students</th>
+                      <th rowSpan={2} className="px-3 py-2 text-right">Total<br />students</th>
                       <th colSpan={3} className="border-l border-border px-3 pt-2 pb-1 text-center text-emerald-700 dark:text-emerald-400">Present</th>
                       <th colSpan={3} className="border-l border-border px-3 pt-2 pb-1 text-center text-rose-700 dark:text-rose-400">Absent</th>
                       <th rowSpan={2} className="border-l border-border px-4 py-2 text-left w-40">Attendance</th>
@@ -191,11 +224,139 @@ const Attendance = () => {
             </CardContent>
           </Card>
 
+          {/* Gate Scans (Morning & Evening) */}
+          <Card className="surface-card overflow-hidden">
+            <CardHeader className="flex flex-col gap-3 pb-3 lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <CardTitle className="text-lg flex items-center gap-2">
+                  <DoorOpen className="h-5 w-5 text-amber-600 dark:text-amber-400" />
+                  Gate Scans
+                </CardTitle>
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                  <Sun className="h-3 w-3" /> Morning: {t.gateMorningCount}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/10 px-2.5 py-0.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                  <Moon className="h-3 w-3" /> Evening: {t.gateEveningCount}
+                </span>
+              </div>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={gateSearch}
+                    onChange={(e) => setGateSearch(e.target.value)}
+                    placeholder="Search student, class, picked by..."
+                    className="h-8 pl-8 w-full sm:w-60 text-xs"
+                  />
+                </div>
+                <ToggleGroup
+                  type="single"
+                  size="sm"
+                  variant="outline"
+                  className="justify-start"
+                  value={gateFilter}
+                  onValueChange={(v) => { if (v) setGateFilter(v as "all" | "morning" | "evening"); }}
+                >
+                  <ToggleGroupItem value="all" className="px-2.5 text-xs">All</ToggleGroupItem>
+                  <ToggleGroupItem value="morning" className="px-2.5 text-xs">Morning</ToggleGroupItem>
+                  <ToggleGroupItem value="evening" className="px-2.5 text-xs">Evening</ToggleGroupItem>
+                </ToggleGroup>
+              </div>
+            </CardHeader>
+            <CardContent className="p-0">
+              {gateStudents.length === 0 ? (
+                <div className="border-t border-border px-6 py-10 text-center text-sm text-muted-foreground">
+                  {t.gatePresent.total === 0
+                    ? "No gate scans recorded for this day."
+                    : "No gate scans match the current filter."}
+                </div>
+              ) : (
+                <div className="overflow-x-auto border-t border-border">
+                  <table className="w-full min-w-[720px] text-sm tabular-nums">
+                    <thead>
+                      <tr className="border-b border-border bg-muted/40 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                        <th className="px-4 py-2.5 text-left">Student</th>
+                        <th className="px-3 py-2.5 text-left">Class</th>
+                        <th className="px-3 py-2.5 text-left">Type</th>
+                        <th className="px-3 py-2.5 text-left">Morning (Gate)</th>
+                        <th className="px-3 py-2.5 text-left">Evening (Gate)</th>
+                        <th className="px-4 py-2.5 text-left">Picked By</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {gateStudents.map((s) => (
+                        <tr key={s.id} className="border-b border-border last:border-0 hover:bg-muted/20">
+                          <td className="px-4 py-2.5">
+                            <div className="flex items-center gap-2">
+                              <GenderDot g={s.gender} />
+                              <div className="min-w-0">
+                                <p className="font-semibold text-foreground truncate">{s.name || s.id}</p>
+                                <p className="text-[11px] text-muted-foreground">{s.id}</p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 text-muted-foreground">
+                            {s.className ? (s.section ? `${s.className} - ${s.section}` : s.className) : "—"}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            {s.onBus ? (
+                              <div className="flex flex-col gap-0.5">
+                                <span className="inline-flex w-fit items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                                  Dropped by Parent{s.gateBusNumber ? ` · ${s.gateBusNumber}` : ""}
+                                </span>
+                                {s.gateStopName && (
+                                  <span className="text-[11px] text-muted-foreground">Stop: {s.gateStopName}</span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="inline-flex items-center rounded-full bg-slate-500/10 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                                Non-Bus Student
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            {s.gateMorning ? (
+                              <span className="inline-flex items-center gap-1 text-xs font-medium text-foreground">
+                                <Sun className="h-3.5 w-3.5 text-amber-500" />
+                                {to12h(s.gateMorning)}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">—</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            {s.gateEvening ? (
+                              <span className="inline-flex items-center gap-1 text-xs font-medium text-foreground">
+                                <Moon className="h-3.5 w-3.5 text-indigo-500" />
+                                {to12h(s.gateEvening)}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">—</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            {s.pickedUpBy ? (
+                              <span className="inline-flex items-center rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                                {s.pickedUpBy}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
           <p className="flex items-start gap-2 text-xs text-muted-foreground">
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>
-              A student is present when a driver scanned them on the morning or evening trip, and absent when they use the bus
-              and were not scanned. Students without bus transport are not scanned, so they are shown as not tracked.
+              A student is present when scanned on the bus or at the school gate, and absent otherwise. Total
+              students and attendance percentage include both bus and non-bus students.
               {t.present.other + t.absent.other > 0 &&
                 ` ${t.present.other + t.absent.other} student(s) have no gender on record and appear only in the totals.`}
               {data.fromRawScans && " This day was built from the raw scans, which are kept for 24 hours."}
@@ -211,6 +372,7 @@ const Attendance = () => {
 
 const TONES = {
   emerald: "from-emerald-500 to-teal-600",
+  amber: "from-amber-500 to-orange-500",
   rose: "from-rose-500 to-pink-600",
   indigo: "from-indigo-500 to-blue-600",
   slate: "from-slate-400 to-slate-600",
@@ -259,7 +421,7 @@ function pctTone(p: number) {
 function GroupRow({ g, expanded, onToggle, total }: {
   g: GroupSummary; expanded?: boolean; onToggle?: () => void; total?: boolean;
 }) {
-  const p = percent(g.present.total, g.tracked);
+  const p = percent(g.present.total, g.enrolled);
   const label = total ? "Total" : g.section ? `${g.className} – ${g.section}` : g.className;
   return (
     <tr
@@ -275,11 +437,8 @@ function GroupRow({ g, expanded, onToggle, total }: {
           {!total && <ChevronDown className={cn("h-3.5 w-3.5 text-muted-foreground transition-transform", !expanded && "-rotate-90")} />}
           {label}
         </span>
-        {g.notTracked > 0 && (
-          <span className="ml-2 text-[11px] font-normal text-muted-foreground">+{g.notTracked} not tracked</span>
-        )}
       </td>
-      <td className="px-3 py-2.5 text-right text-muted-foreground">{g.tracked}</td>
+      <td className="px-3 py-2.5 text-right text-muted-foreground">{g.enrolled}</td>
       <td className="border-l border-border px-3 py-2.5 text-right">{g.present.boys}</td>
       <td className="px-3 py-2.5 text-right">{g.present.girls}</td>
       <td className="px-3 py-2.5 text-right font-semibold text-emerald-700 dark:text-emerald-400">{g.present.total}</td>
@@ -312,7 +471,7 @@ function GenderDot({ g }: { g: AttendanceStudent["gender"] }) {
 }
 
 function GroupDetail({ g }: { g: GroupSummary }) {
-  const absent = g.students.filter((s) => !isPresent(s) && s.onBus);
+  const absent = g.students.filter((s) => !isPresent(s));
   const present = g.students.filter(isPresent);
   return (
     <div className="grid gap-5 md:grid-cols-2">
@@ -321,7 +480,7 @@ function GroupDetail({ g }: { g: GroupSummary }) {
           Absent ({absent.length})
         </p>
         {absent.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Everyone on the bus was scanned.</p>
+          <p className="text-sm text-muted-foreground">Everyone in this group was scanned.</p>
         ) : (
           <ul className="flex flex-wrap gap-1.5">
             {absent.map((s) => (
@@ -329,6 +488,7 @@ function GroupDetail({ g }: { g: GroupSummary }) {
                 <GenderDot g={s.gender} />
                 {s.name || s.id}
                 {!g.section && s.section && <span className="text-muted-foreground">{s.section}</span>}
+                {!s.onBus && <span className="rounded bg-slate-500/10 px-1 text-[10px] font-medium text-muted-foreground">Non-Bus</span>}
               </li>
             ))}
           </ul>
@@ -350,13 +510,21 @@ function GroupDetail({ g }: { g: GroupSummary }) {
                   {!g.section && s.section && <span className="ml-1 text-muted-foreground">{s.section}</span>}
                 </span>
                 {s.morning && (
-                  <span className="inline-flex items-center gap-1 text-muted-foreground" title="Morning trip">
-                    <Sun className="h-3 w-3 text-amber-500" />{to12h(s.morning)}
+                  <span className="inline-flex items-center gap-1 text-muted-foreground" title={s.gateMorning ? "Morning gate scan" : "Morning trip"}>
+                    <Sun className="h-3 w-3 text-amber-500" />
+                    {to12h(s.morning)}
+                    {s.gateMorning && <span className="rounded bg-amber-500/10 px-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">Gate</span>}
                   </span>
                 )}
                 {s.evening && (
-                  <span className="inline-flex items-center gap-1 text-muted-foreground" title="Evening trip">
-                    <Moon className="h-3 w-3 text-indigo-500" />{to12h(s.evening)}
+                  <span className="inline-flex items-center gap-1 text-muted-foreground" title={s.gateEvening ? "Evening gate scan" : "Evening trip"}>
+                    <Moon className="h-3 w-3 text-indigo-500" />
+                    {to12h(s.evening)}
+                    {s.gateEvening && (
+                      <span className="rounded bg-indigo-500/10 px-1 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
+                        Gate{s.pickedUpBy ? ` · ${s.pickedUpBy}` : ""}
+                      </span>
+                    )}
                   </span>
                 )}
               </li>
@@ -371,8 +539,8 @@ function GroupDetail({ g }: { g: GroupSummary }) {
 function LoadingState() {
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
+        {[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
       </div>
       <Skeleton className="h-80 rounded-xl" />
     </div>

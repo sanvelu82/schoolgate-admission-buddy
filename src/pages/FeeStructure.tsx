@@ -17,6 +17,7 @@ import {
 } from "@/lib/feeService";
 import {
   newPaymentAttemptKey, studentFeeSplit, sumPaid, toAmount, billNumberKey, billNumberMatches, usedBillNumberKeys,
+  validateFeePayment,
 } from "@/lib/feeBillLogic";
 import {
   describeReceiptError,
@@ -31,7 +32,7 @@ import PendingFeeReportCard from "@/components/fees/PendingFeeReportCard";
 import StudentFeeEditor from "@/components/fees/StudentFeeEditor";
 import FeeConfiguration from "@/components/fees/FeeConfiguration";
 import { matchStudents } from "@/lib/studentSearch";
-import { fetchStudents } from "@/lib/firestoreService";
+import { subscribeStudents } from "@/lib/firestoreService";
 import { type StudentFormData } from "@/lib/admissionTypes";
 import {
   billsOfCurrentYear, billsOfEarlierYears, feeYearKey, yearLabelOf, studentRegKeys,
@@ -113,16 +114,46 @@ const FeeStructurePage = () => {
     setChangeAction(action);
   };
 
-  // Load students once on mount: students in school plus the Ready to Leave
-  // list, whose pending fee can still be collected before the TC is issued.
+  // Keep active students live via sharedStudentsQuery so edits in Students or
+  // Edit Student Fee stay in sync without refreshing the page, plus Ready to Leave students.
   useEffect(() => {
-    Promise.all([fetchStudents(), fetchLeavingStudents().catch(() => [])])
-      .then(([active, leaving]) => setAllStudents([
-        ...active,
-        ...leaving.map((l) => ({ ...(l as unknown as StudentFormData), id: l.id, leaving: true, leavingYearLabel: l.leavingYearLabel })),
-      ]))
+    let activeRows: FeeStudent[] = [];
+    let leavingRows: FeeStudent[] = [];
+    let activeDone = false;
+    let leavingDone = false;
+    const publish = () => {
+      setAllStudents([...activeRows, ...leavingRows]);
+      if (activeDone && leavingDone) setStudentsLoaded(true);
+    };
+
+    const unsubStudents = subscribeStudents(
+      (rows) => {
+        activeRows = rows;
+        activeDone = true;
+        publish();
+      },
+      () => {
+        activeDone = true;
+        publish();
+      },
+    );
+
+    fetchLeavingStudents()
+      .then((leaving) => {
+        leavingRows = leaving.map((l) => ({
+          ...(l as unknown as StudentFormData),
+          id: l.id,
+          leaving: true,
+          leavingYearLabel: l.leavingYearLabel,
+        }));
+      })
       .catch(() => {})
-      .finally(() => setStudentsLoaded(true));
+      .finally(() => {
+        leavingDone = true;
+        publish();
+      });
+
+    return () => unsubStudents();
   }, []);
 
   useEffect(() => subscribeAcademicYearSettings(setYearSettings), []);
@@ -309,8 +340,14 @@ const FeeStructurePage = () => {
     const acPaid = Number(currentAcademicPaid) || 0;
     const bsPaid = Number(currentBusPaid) || 0;
 
-    if (acPaid <= 0 && bsPaid <= 0) {
-      toast.error("Please enter an amount to pay.");
+    const initialCheck = validateFeePayment({
+      academicPaid: acPaid,
+      busPaid: bsPaid,
+      academicBalance: academicCurrentBalance,
+      busBalance: busCurrentBalance,
+    });
+    if (!initialCheck.ok) {
+      toast.error(initialCheck.error);
       return;
     }
 
@@ -367,6 +404,17 @@ const FeeStructurePage = () => {
         const paidBefore = sumPaid(billsOfCurrentYear(fresh, previousBills).filter((b) => b.id !== attemptKey));
         const academicBalanceBeforeThis = Math.max(0, academicTotalDue - paidBefore.academic);
         const busBalanceBeforeThis = Math.max(0, busTotalDue - paidBefore.bus);
+
+        const freshCheck = validateFeePayment({
+          academicPaid: acPaid,
+          busPaid: bsPaid,
+          academicBalance: academicBalanceBeforeThis,
+          busBalance: busBalanceBeforeThis,
+        });
+        if (!freshCheck.ok) {
+          toast.error(freshCheck.error);
+          return;
+        }
 
         const totalDueBeforeThis = academicBalanceBeforeThis + busBalanceBeforeThis;
         const totalPaidThisTime = acPaid + bsPaid;
@@ -432,6 +480,33 @@ const FeeStructurePage = () => {
 
   const academicCurrentBalance = Math.max(0, academicTotalDue - academicPreviouslyPaid);
   const busCurrentBalance = Math.max(0, busTotalDue - busPreviouslyPaid);
+  const acTypedAmount = currentAcademicPaid === "" ? 0 : Number(currentAcademicPaid);
+  const bsTypedAmount = currentBusPaid === "" ? 0 : Number(currentBusPaid);
+  const paymentCheck = validateFeePayment({
+    academicPaid: acTypedAmount,
+    busPaid: bsTypedAmount,
+    academicBalance: academicCurrentBalance,
+    busBalance: busCurrentBalance,
+    allowZeroTotal: true,
+  });
+  const paymentHasAmount = Number.isFinite(acTypedAmount) && Number.isFinite(bsTypedAmount) && acTypedAmount + bsTypedAmount > 0;
+  const academicPaymentError = !paymentCheck.ok ? paymentCheck.academicError : undefined;
+  const busPaymentError = !paymentCheck.ok ? paymentCheck.busError : undefined;
+
+  // Max limits when editing an existing current-year bill in FeeBillChangeDialog.
+  const changeBillCaps = useMemo(() => {
+    if (!changeBill || changeAction !== "edit") return undefined;
+    const billStudent = allStudents.find(
+      (s) => s.registrationNumber === changeBill.regNo || s.admissionNumber === changeBill.regNo || s.id === changeBill.regNo,
+    );
+    if (!billStudent || feeYearKey(billStudent) !== feeYearKey(changeBill)) return undefined;
+    const split = studentFeeSplit(billStudent);
+    const otherPaid = sumPaid(billsOfCurrentYear(billStudent, bills).filter((b) => b.id !== changeBill.id));
+    return {
+      academicMax: Math.max(0, split.academicFee - otherPaid.academic),
+      busMax: Math.max(0, split.busFee - otherPaid.bus),
+    };
+  }, [changeBill, changeAction, allStudents, bills]);
 
   // =========================================================================
   // LOGIC: HISTORY & EXPORT (TAB 2)
@@ -774,23 +849,35 @@ const FeeStructurePage = () => {
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="space-y-2">
-                    <Label>Academic Fee Payment (₹)</Label>
-                    <Input 
+                    <Label htmlFor="fee-collect-academic">Academic Fee Payment (₹)</Label>
+                    <Input
+                      id="fee-collect-academic"
                       type="number" min={0} max={academicCurrentBalance}
                       placeholder={`Max ₹${academicCurrentBalance}`}
                       value={currentAcademicPaid}
-                      onChange={(e) => setCurrentAcademicPaid(e.target.value ? Number(e.target.value) : "")}
+                      aria-invalid={!!academicPaymentError || undefined}
+                      className={academicPaymentError ? "border-destructive focus-visible:ring-destructive" : undefined}
+                      onChange={(e) => setCurrentAcademicPaid(e.target.value !== "" ? Number(e.target.value) : "")}
                     />
+                    {academicPaymentError && (
+                      <p className="text-xs font-medium text-destructive">{academicPaymentError}</p>
+                    )}
                   </div>
                   <div className="space-y-2">
-                    <Label>Bus Fee Payment (₹)</Label>
-                    <Input 
+                    <Label htmlFor="fee-collect-bus">Bus Fee Payment (₹)</Label>
+                    <Input
+                      id="fee-collect-bus"
                       type="number" min={0} max={busCurrentBalance}
                       placeholder={`Max ₹${busCurrentBalance}`}
                       value={currentBusPaid}
-                      onChange={(e) => setCurrentBusPaid(e.target.value ? Number(e.target.value) : "")}
+                      aria-invalid={!!busPaymentError || undefined}
+                      className={busPaymentError ? "border-destructive focus-visible:ring-destructive" : undefined}
+                      onChange={(e) => setCurrentBusPaid(e.target.value !== "" ? Number(e.target.value) : "")}
                       disabled={busTotalDue === 0}
                     />
+                    {busPaymentError && (
+                      <p className="text-xs font-medium text-destructive">{busPaymentError}</p>
+                    )}
                   </div>
                   
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
@@ -852,7 +939,7 @@ const FeeStructurePage = () => {
                   </div>
 
                   <div className="pt-4">
-                    <Button className="w-full h-12 bg-emerald-600 hover:bg-emerald-700" onClick={handleProcessPayment} disabled={submittingPayment || typedBillNumberTaken} aria-busy={submittingPayment}>
+                    <Button className="w-full h-12 bg-emerald-600 hover:bg-emerald-700" onClick={handleProcessPayment} disabled={submittingPayment || typedBillNumberTaken || !paymentCheck.ok || !paymentHasAmount} aria-busy={submittingPayment}>
                       {submittingPayment ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <CheckCircle2 className="h-4 w-4 mr-2" />}
                       {submittingPayment ? "Saving payment..." : `Pay ₹${((Number(currentAcademicPaid)||0) + (Number(currentBusPaid)||0)).toLocaleString('en-IN')}`}
                     </Button>
@@ -1177,6 +1264,8 @@ const FeeStructurePage = () => {
       <FeeBillChangeDialog
         bill={changeBill}
         action={changeAction}
+        academicMax={changeBillCaps?.academicMax}
+        busMax={changeBillCaps?.busMax}
         onClose={() => { setChangeBill(null); setChangeAction(null); }}
       />
     </div>

@@ -42,7 +42,7 @@ export const Step9RTE = ({ data, onChange }: Props) => {
   };
 
   const handleAmountChange = (val: string) => {
-    const amount = Number(val) || 0;
+    const amount = Math.max(0, Number(val) || 0);
     onChange({
       rteAmount: amount,
       finalFee: data.totalFee - amount - (data.scholarshipAmount || 0),
@@ -82,18 +82,26 @@ export const Step9RTE = ({ data, onChange }: Props) => {
                 </Select>
               </FormField>
 
-              {data.rteStatus === "Approved" && (
+              {(data.rteStatus === "Approved" || (data.rteAmount || 0) > 0) && (
                 <FormField label="RTE Amount" required>
-                  <Input type="number" value={data.rteAmount || ""} onChange={(e) => handleAmountChange(e.target.value)} placeholder="₹" />
+                  <Input type="number" min={0} value={data.rteAmount || ""} onChange={(e) => handleAmountChange(e.target.value)} placeholder="₹" />
                 </FormField>
               )}
             </div>
           )}
 
+          {data.rteApplied !== "Yes" && (data.rteAmount || 0) > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
+              <FormField label="RTE Amount">
+                <Input type="number" min={0} value={data.rteAmount || ""} onChange={(e) => handleAmountChange(e.target.value)} placeholder="₹" />
+              </FormField>
+            </div>
+          )}
+
           <div className="pt-4 border-t mt-4 grid grid-cols-2 md:grid-cols-3 gap-4">
             <div>
-              <p className="text-sm text-muted-foreground">Total Fee</p>
-              <p className="text-lg font-semibold">₹{data.totalFee.toLocaleString("en-IN")}</p>
+              <p className="text-sm text-muted-foreground">Current Year Fee</p>
+              <p className="text-lg font-semibold">₹{(data.totalFee || 0).toLocaleString("en-IN")}</p>
             </div>
             <div>
               <p className="text-sm text-muted-foreground">Scholarship</p>
@@ -101,11 +109,19 @@ export const Step9RTE = ({ data, onChange }: Props) => {
             </div>
             <div>
               <p className="text-sm text-muted-foreground">RTE Amount</p>
-              <p className="text-lg font-semibold text-primary">- ₹{data.rteAmount.toLocaleString("en-IN")}</p>
+              <p className="text-lg font-semibold text-primary">- ₹{(data.rteAmount || 0).toLocaleString("en-IN")}</p>
             </div>
+            {(data.oldBalance || 0) > 0 && (
+              <div>
+                <p className="text-sm text-muted-foreground">Old Balance</p>
+                <p className="text-lg font-semibold text-amber-700">+ ₹{(data.oldBalance || 0).toLocaleString("en-IN")}</p>
+              </div>
+            )}
             <div>
               <p className="text-sm text-muted-foreground">Final Fee</p>
-              <p className="text-lg font-bold">₹{(data.finalFee || data.totalFee).toLocaleString("en-IN")}</p>
+              <p className="text-lg font-bold">
+                ₹{(Math.max(0, Number.isFinite(Number(data.finalFee)) ? Number(data.finalFee) : (data.totalFee || 0)) + (Number(data.oldBalance) || 0)).toLocaleString("en-IN")}
+              </p>
             </div>
           </div>
         </CardContent>

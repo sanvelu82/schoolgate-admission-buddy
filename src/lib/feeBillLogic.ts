@@ -56,6 +56,56 @@ export function sumPaid(bills: { academicPaid?: unknown; busPaid?: unknown }[]):
   );
 }
 
+export interface FeePaymentValidationInput {
+  academicPaid: number;
+  busPaid: number;
+  academicBalance: number;
+  busBalance: number;
+  allowZeroTotal?: boolean;
+}
+
+export type FeePaymentValidationResult =
+  | { ok: true }
+  | { ok: false; error: string; academicError?: string; busError?: string };
+
+/**
+ * Validates that fee payments are non-negative and never exceed each
+ * head's remaining balance (e.g. entering ₹6,000 for ₹5,000 academic due).
+ */
+export function validateFeePayment(input: FeePaymentValidationInput): FeePaymentValidationResult {
+  const ac = Number(input.academicPaid);
+  const bus = Number(input.busPaid);
+  let academicError: string | undefined;
+  let busError: string | undefined;
+
+  if (!Number.isFinite(ac) || ac < 0) {
+    academicError = "Academic fee payment must be ₹0 or more.";
+  } else if (ac > input.academicBalance) {
+    academicError = `Academic fee payment (₹${ac.toLocaleString("en-IN")}) cannot exceed the balance (₹${input.academicBalance.toLocaleString("en-IN")}).`;
+  }
+
+  if (!Number.isFinite(bus) || bus < 0) {
+    busError = "Bus fee payment must be ₹0 or more.";
+  } else if (bus > input.busBalance) {
+    busError = `Bus fee payment (₹${bus.toLocaleString("en-IN")}) cannot exceed the balance (₹${input.busBalance.toLocaleString("en-IN")}).`;
+  }
+
+  if (academicError || busError) {
+    return {
+      ok: false,
+      error: academicError || busError!,
+      academicError,
+      busError,
+    };
+  }
+
+  if (!input.allowZeroTotal && ac + bus <= 0) {
+    return { ok: false, error: "Please enter an amount to pay." };
+  }
+
+  return { ok: true };
+}
+
 /** A new random key for one Pay attempt; retries of the same attempt reuse it. */
 export function newPaymentAttemptKey(): string {
   const c = globalThis.crypto as Crypto | undefined;

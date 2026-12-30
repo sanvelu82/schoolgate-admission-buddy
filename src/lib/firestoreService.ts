@@ -38,8 +38,10 @@ const CLOUDINARY_UPLOAD_PRESET = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET a
 export async function uploadToCloudinary(
   dataUrl: string,
   publicId: string,
-  folder: string
+  folder: string,
+  resourceType: "image" | "raw" = "image"
 ): Promise<string> {
+  const endpoint = `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/${resourceType}/upload`;
   try {
     const getSignature = httpsCallable(cloudFunctions, "getCloudinarySignature");
     const sigResult = await getSignature({ folder, public_id: publicId, overwrite: true });
@@ -54,10 +56,7 @@ export async function uploadToCloudinary(
     formData.append("signature", signature);
     formData.append("overwrite", "true");
 
-    const res = await fetch(
-      `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`,
-      { method: "POST", body: formData }
-    );
+    const res = await fetch(endpoint, { method: "POST", body: formData });
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({}));
       throw new Error(`Cloudinary secure upload failed: ${res.status} — ${errBody?.error?.message ?? JSON.stringify(errBody)}`);
@@ -66,17 +65,14 @@ export async function uploadToCloudinary(
     return json.secure_url as string;
   } catch (err) {
     console.error("Signed upload failed, falling back to unsigned", err);
-    
+
     const formData = new FormData();
     formData.append("file", dataUrl);
     formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
     formData.append("public_id", publicId);
     formData.append("folder", folder);
 
-    const res = await fetch(
-      `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`,
-      { method: "POST", body: formData }
-    );
+    const res = await fetch(endpoint, { method: "POST", body: formData });
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({}));
       throw new Error(`Cloudinary unsigned upload failed: ${res.status} — ${errBody?.error?.message ?? JSON.stringify(errBody)}`);

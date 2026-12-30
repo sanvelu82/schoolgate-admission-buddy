@@ -298,3 +298,53 @@ describe("OTP helpers", () => {
     expect(server.checkOtpSendRate(five, t0 + 15 * 60_000 + 1).ok).toBe(true);
   });
 });
+
+describe("validateFeePayment", () => {
+  it("allows payments within remaining academic and bus balances", () => {
+    expect(
+      web.validateFeePayment({
+        academicPaid: 5000,
+        busPaid: 1000,
+        academicBalance: 5000,
+        busBalance: 2000,
+      }),
+    ).toEqual({ ok: true });
+  });
+
+  it("blocks paying more than remaining academic or bus balance", () => {
+    const res = web.validateFeePayment({
+      academicPaid: 6000,
+      busPaid: 0,
+      academicBalance: 5000,
+      busBalance: 2000,
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.academicError).toContain("5,000");
+      expect(res.busError).toBeUndefined();
+    }
+
+    const busOver = web.validateFeePayment({
+      academicPaid: 1000,
+      busPaid: 2500,
+      academicBalance: 5000,
+      busBalance: 2000,
+    });
+    expect(busOver.ok).toBe(false);
+    if (!busOver.ok) {
+      expect(busOver.busError).toContain("2,000");
+    }
+  });
+
+  it("rejects zero total unless allowZeroTotal is true, and rejects negative amounts", () => {
+    expect(
+      web.validateFeePayment({ academicPaid: 0, busPaid: 0, academicBalance: 5000, busBalance: 2000 }).ok,
+    ).toBe(false);
+    expect(
+      web.validateFeePayment({ academicPaid: 0, busPaid: 0, academicBalance: 5000, busBalance: 2000, allowZeroTotal: true }),
+    ).toEqual({ ok: true });
+    expect(
+      web.validateFeePayment({ academicPaid: -100, busPaid: 0, academicBalance: 5000, busBalance: 2000 }).ok,
+    ).toBe(false);
+  });
+});

@@ -8,6 +8,8 @@ import { subscribeAllFeeBills, type FeeBill } from "@/lib/feeService";
 import type { StudentFormData } from "@/lib/admissionTypes";
 import { Link } from "react-router-dom";
 import { fetchTodayHeadline } from "@/lib/attendanceService";
+import { activeFestivalsForWeb } from "@/lib/festivalLogic";
+import { useFestivalConfig } from "@/lib/festivalService";
 
 // Shortcut pills — they only link to pages that already exist.
 const quickLinks = [
@@ -24,7 +26,9 @@ const Dashboard = () => {
   const [students, setStudents] = useState<any[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [bills, setBills] = useState<FeeBill[]>([]);
-  const [attendance, setAttendance] = useState<{ present: number; tracked: number } | null>(null);
+  const [attendance, setAttendance] = useState<{ present: number; total: number; tracked: number } | null>(null);
+  const festivalConfig = useFestivalConfig();
+  const activeFestivals = activeFestivalsForWeb(festivalConfig);
 
   // Today's bus-scan attendance: one read of the daily summary document.
   useEffect(() => {
@@ -119,9 +123,9 @@ const Dashboard = () => {
     },
     {
       title: "Attendance Today",
-      value: attendance?.tracked ? `${Math.round((attendance.present / attendance.tracked) * 100)}%` : "—",
+      value: attendance?.total ? `${Math.round((attendance.present / attendance.total) * 100)}%` : "—",
       icon: ClipboardCheck,
-      change: attendance ? `${attendance.present} of ${attendance.tracked} bus students scanned` : "No bus scans yet today",
+      change: attendance ? `${attendance.present} of ${attendance.total} students scanned` : "No scans yet today",
       gradient: "from-amber-500 to-orange-500",
       trend: "Today",
       shadow: "rgba(245, 158, 11, 0.2)",
@@ -136,6 +140,50 @@ const Dashboard = () => {
 
   return (
     <div className="p-4 sm:p-6 space-y-6 max-w-screen-xl mx-auto w-full">
+      {activeFestivals.length > 0 && (
+        <div className="flex flex-col gap-2">
+          {activeFestivals.slice(0, 2).map((fest) => {
+            const accent = fest.accentColor || fest.colors[0] || "#6E5DEF";
+            return (
+              <div
+                key={fest.id}
+                className="flex items-center justify-between gap-3 rounded-2xl border border-border/80 bg-card px-4 py-3 shadow-sm"
+                style={{ backgroundColor: `${accent}12`, borderColor: `${accent}35` }}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  {fest.stickerUrl ? (
+                    <img
+                      src={fest.stickerUrl}
+                      alt={fest.title}
+                      className="h-9 w-9 rounded-xl object-contain shrink-0"
+                    />
+                  ) : (
+                    <div
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                      style={{ backgroundColor: `${accent}22`, color: accent }}
+                    >
+                      <Sparkles className="h-4 w-4" />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-foreground truncate">{fest.title}</p>
+                    {fest.message && (
+                      <p className="text-xs text-muted-foreground truncate">{fest.message}</p>
+                    )}
+                  </div>
+                </div>
+                <Link
+                  to="/festivals"
+                  className="shrink-0 text-xs font-semibold hover:underline"
+                  style={{ color: accent }}
+                >
+                  Manage
+                </Link>
+              </div>
+            );
+          })}
+        </div>
+      )}
       {/* Greeting header (reference style) */}
       <div className="flex flex-col gap-5 animate-slide-up xl:flex-row xl:items-end xl:justify-between" style={{ opacity: 0 }}>
         <div className="min-w-0">

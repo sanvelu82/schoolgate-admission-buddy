@@ -4,8 +4,10 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { FormField } from "./FormField";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, Plus, Trash2 } from "lucide-react";
 import { getFeeStructureByGrade } from "@/lib/feeService";
+import { toAmount } from "@/lib/feeBillLogic";
+import { computeFeeTotals, readFeeDetails, storedTotalsDiffer } from "@/lib/studentFeeEdit";
 
 interface Props {
   data: StudentFormData;
@@ -21,9 +23,6 @@ interface Props {
 export const Step8Fees = ({ data, onChange, keepStoredFee = false }: Props) => {
   // Class the stored fee belongs to (edit mode): no refill while the class stays the same.
   const storedFeeClass = useRef(keepStoredFee ? data.classApplyingFor : null);
-  const calcTotal = (acadFee: number, vanFee: number, addFees: { name: string; amount: number }[]) => {
-    return acadFee + vanFee + addFees.reduce((sum, f) => sum + f.amount, 0);
-  };
 
   useEffect(() => {
     if (storedFeeClass.current !== null && data.classApplyingFor === storedFeeClass.current) return;
@@ -38,12 +37,18 @@ export const Step8Fees = ({ data, onChange, keepStoredFee = false }: Props) => {
           .filter((p) => p && String(p.name ?? "").trim() && Number(p.amount) > 0)
           .map((p) => ({ name: String(p.name).trim(), amount: Number(p.amount) }));
         const additionalFees = data.additionalFees.length === 0 && classParts.length ? classParts : data.additionalFees;
-        const total = calcTotal(structure.academicFee ?? 0, data.vanFee, additionalFees);
+        const { totalFee, finalFee } = computeFeeTotals({
+          academicFee: toAmount(structure.academicFee),
+          vanFee: toAmount(data.vanFee),
+          additionalFees,
+          scholarshipAmount: toAmount(data.scholarshipAmount),
+          rteAmount: toAmount(data.rteAmount),
+        });
         onChange({
-          academicFee: structure.academicFee ?? 0,
+          academicFee: toAmount(structure.academicFee),
           ...(additionalFees !== data.additionalFees ? { additionalFees } : {}),
-          totalFee: total,
-          finalFee: total - data.rteAmount - (data.scholarshipAmount || 0),
+          totalFee,
+          finalFee,
         });
       })
       .catch(() => {});
@@ -53,61 +58,50 @@ export const Step8Fees = ({ data, onChange, keepStoredFee = false }: Props) => {
     };
   }, [data.classApplyingFor]);
 
-  const updateFee = (key: "academicFee" | "vanFee", val: string) => {
-    const num = Math.max(0, Number(val) || 0);
-    const updates = { [key]: num } as Partial<StudentFormData>;
-    const newTotal = calcTotal(
-      key === "academicFee" ? num : data.academicFee,
-      key === "vanFee" ? num : data.vanFee,
-      data.additionalFees
-    );
-    updates.totalFee = newTotal;
-    updates.finalFee = newTotal - data.rteAmount - (data.scholarshipAmount || 0);
-    onChange(updates);
+  const recalcWith = (patch: Partial<StudentFormData>) => {
+    const next = readFeeDetails({ ...data, ...patch });
+    const { totalFee, finalFee } = computeFeeTotals(next);
+    onChange({ ...patch, totalFee, finalFee });
+  };
+
+  const updateFee = (key: "academicFee" | "vanFee" | "scholarshipAmount" | "rteAmount", val: string) => {
+    recalcWith({ [key]: Math.max(0, Number(val) || 0) });
   };
 
   const addAdditionalFee = () => {
-    const newFees = [...data.additionalFees, { name: "", amount: 0 }];
-    const total = calcTotal(data.academicFee, data.vanFee, newFees);
-    onChange({
-      additionalFees: newFees,
-      totalFee: total,
-      finalFee: total - data.rteAmount - (data.scholarshipAmount || 0),
-    });
+    recalcWith({ additionalFees: [...(data.additionalFees ?? []), { name: "", amount: 0 }] });
   };
 
   const updateAdditionalFee = (idx: number, field: "name" | "amount", val: string) => {
-    const newFees = [...data.additionalFees];
-    if (field === "amount") {
-      newFees[idx] = { ...newFees[idx], amount: Number(val) || 0 };
-    } else {
-      newFees[idx] = { ...newFees[idx], name: val };
-    }
-    const total = calcTotal(data.academicFee, data.vanFee, newFees);
-    onChange({
-      additionalFees: newFees,
-      totalFee: total,
-      finalFee: total - data.rteAmount - (data.scholarshipAmount || 0),
-    });
+    const newFees = [...(data.additionalFees ?? [])];
+    newFees[idx] = field === "amount"
+      ? { ...newFees[idx], amount: Math.max(0, Number(val) || 0) }
+      : { ...newFees[idx], name: val };
+    recalcWith({ additionalFees: newFees });
   };
 
   const removeAdditionalFee = (idx: number) => {
-    const newFees = data.additionalFees.filter((_, i) => i !== idx);
-    const total = calcTotal(data.academicFee, data.vanFee, newFees);
-    onChange({
-      additionalFees: newFees,
-      totalFee: total,
-      finalFee: total - data.rteAmount - (data.scholarshipAmount || 0),
-    });
+    recalcWith({ additionalFees: (data.additionalFees ?? []).filter((_, i) => i !== idx) });
   };
 
-  const handleScholarshipChange = (value: string) => {
-    const scholarshipAmount = Math.max(0, Number(value) || 0);
-    onChange({
-      scholarshipAmount,
-      finalFee: data.totalFee - data.rteAmount - scholarshipAmount,
-    });
-  };
+  const showBusFee = keepStoredFee || data.transportRequired === "Yes" || toAmount(data.vanFee) > 0;
+  const showRteField = keepStoredFee || toAmount(data.rteAmount) > 0;
+  const partsTotals = computeFeeTotals(readFeeDetails(data));
+  const storedTotal = toAmount(data.totalFee);
+  const storedFinal = toAmount(data.finalFee);
+  const currentFeeBeforeDiscounts =
+    storedTotal > 0 ? storedTotal : (partsTotals.totalFee > 0 ? partsTotals.totalFee : storedFinal);
+  const currentFinalFee =
+    data.finalFee !== undefined && data.finalFee !== null
+      ? Math.max(0, Number(data.finalFee) || 0)
+      : Math.max(0, partsTotals.finalFee);
+  const hasDiscounts = toAmount(data.scholarshipAmount) + toAmount(data.rteAmount) > 0;
+  const effectiveFinalFee =
+    currentFinalFee === 0 && !hasDiscounts && currentFeeBeforeDiscounts > 0
+      ? currentFeeBeforeDiscounts
+      : currentFinalFee;
+  const oldBalance = toAmount(data.oldBalance);
+  const totalFeeWithOldBalance = effectiveFinalFee + oldBalance;
 
   return (
     <div className="animate-fade-in space-y-6">
@@ -116,12 +110,34 @@ export const Step8Fees = ({ data, onChange, keepStoredFee = false }: Props) => {
           <CardTitle className="text-lg">Fee Structure</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
+          {keepStoredFee && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 rounded-lg border border-amber-200 bg-amber-50/50 p-3">
+              <FormField label="Old Balance (₹)">
+                <Input
+                  type="number"
+                  min={0}
+                  value={data.oldBalance || ""}
+                  onChange={(e) => onChange({ oldBalance: Math.max(0, Number(e.target.value) || 0) })}
+                  placeholder="0"
+                />
+              </FormField>
+              <FormField label="Old Balance Note (optional)">
+                <Input
+                  value={data.oldBalanceNote ?? ""}
+                  maxLength={200}
+                  onChange={(e) => onChange({ oldBalanceNote: e.target.value })}
+                  placeholder="e.g. 2025-26 dues"
+                />
+              </FormField>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <FormField label="Academic Fee" required>
               <Input type="number" min={0} value={data.academicFee || ""} onChange={(e) => updateFee("academicFee", e.target.value)} placeholder="₹" />
             </FormField>
-            {data.transportRequired === "Yes" && (
-              <FormField label="Van Fee">
+            {showBusFee && (
+              <FormField label="Van / Bus Fee">
                 <Input type="number" min={0} value={data.vanFee || ""} onChange={(e) => updateFee("vanFee", e.target.value)} placeholder="₹" />
               </FormField>
             )}
@@ -130,10 +146,21 @@ export const Step8Fees = ({ data, onChange, keepStoredFee = false }: Props) => {
                 type="number"
                 min={0}
                 value={data.scholarshipAmount || ""}
-                onChange={(e) => handleScholarshipChange(e.target.value)}
+                onChange={(e) => updateFee("scholarshipAmount", e.target.value)}
                 placeholder="₹"
               />
             </FormField>
+            {showRteField && (
+              <FormField label="RTE Amount">
+                <Input
+                  type="number"
+                  min={0}
+                  value={data.rteAmount || ""}
+                  onChange={(e) => updateFee("rteAmount", e.target.value)}
+                  placeholder="₹"
+                />
+              </FormField>
+            )}
           </div>
 
           {data.additionalFees.length > 0 && (
@@ -159,11 +186,46 @@ export const Step8Fees = ({ data, onChange, keepStoredFee = false }: Props) => {
             <Plus className="h-4 w-4 mr-1" /> Add Fee
           </Button>
 
+          {keepStoredFee && storedTotalsDiffer(data) && (
+            <p className="flex gap-2 text-xs text-amber-700 bg-amber-50 rounded-md p-2">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              This student's saved total doesn't match the fee parts (often older records). Changing only the old balance keeps it as it is; changing any fee part recalculates it from the parts.
+            </p>
+          )}
+
           <div className="pt-4 border-t mt-4 flex justify-end">
-            <div className="text-right">
-              <p className="text-sm text-muted-foreground">Total Fee</p>
-              <p className="text-2xl font-bold text-foreground">₹{data.totalFee.toLocaleString("en-IN")}</p>
-              <p className="text-sm text-muted-foreground mt-1">Final after discounts: ₹{Math.max(0, data.finalFee || 0).toLocaleString("en-IN")}</p>
+            <div className="text-right space-y-1">
+              {keepStoredFee ? (
+                <>
+                  <p className="text-xs text-muted-foreground">
+                    Current Year Fee: ₹{currentFeeBeforeDiscounts.toLocaleString("en-IN")}
+                  </p>
+                  {(hasDiscounts || effectiveFinalFee !== currentFeeBeforeDiscounts) && (
+                    <p className="text-xs text-muted-foreground">
+                      Final after discounts: ₹{effectiveFinalFee.toLocaleString("en-IN")}
+                    </p>
+                  )}
+                  {oldBalance > 0 && (
+                    <p className="text-xs text-amber-700 font-medium">
+                      Old Balance: + ₹{oldBalance.toLocaleString("en-IN")}
+                    </p>
+                  )}
+                  <p className="text-sm text-muted-foreground pt-1">Total Fee</p>
+                  <p className="text-2xl font-bold text-foreground">
+                    ₹{totalFeeWithOldBalance.toLocaleString("en-IN")}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="text-sm text-muted-foreground">Total Fee</p>
+                  <p className="text-2xl font-bold text-foreground">
+                    ₹{currentFeeBeforeDiscounts.toLocaleString("en-IN")}
+                  </p>
+                  <p className="text-sm text-muted-foreground">
+                    Final after discounts: ₹{effectiveFinalFee.toLocaleString("en-IN")}
+                  </p>
+                </>
+              )}
             </div>
           </div>
         </CardContent>

@@ -29,6 +29,7 @@ import AcademicCalendar from "./pages/AcademicCalendar";
 import AppPinReset from "./pages/AppPinReset";
 import Promotion from "./pages/Promotion";
 import SchoolProfile from "./pages/SchoolProfile";
+import Festivals from "./pages/Festivals";
 import VerifyReceipt from "./pages/VerifyReceipt";
 
 const queryClient = new QueryClient();
@@ -82,6 +83,7 @@ const App = () => (
               <Route path="/app-pin" element={<AppPinReset />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/school-profile" element={<SchoolProfile />} />
+              <Route path="/festivals" element={<Festivals />} />
             </Route>
 
             {/* Catch All */}

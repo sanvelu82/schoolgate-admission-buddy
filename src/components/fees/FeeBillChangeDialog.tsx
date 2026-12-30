@@ -12,7 +12,7 @@ import {
   checkBillNumberExists, confirmFeeBillChange, describeFeeError, requestFeeBillOtp,
   type FeeBill, type FeeBillChangeAction,
 } from "@/lib/feeService";
-import { billNumberKey } from "@/lib/feeBillLogic";
+import { billNumberKey, validateFeePayment } from "@/lib/feeBillLogic";
 
 // Must match OTP_RESEND_COOLDOWN_MS in functions/src/feeLogic.ts.
 const RESEND_COOLDOWN_S = 30;
@@ -22,6 +22,8 @@ const OTP_EMAIL_FALLBACK = "the school email";
 interface Props {
   bill: FeeBill | null;
   action: FeeBillChangeAction | null;
+  academicMax?: number;
+  busMax?: number;
   onClose: () => void;
 }
 
@@ -42,7 +44,7 @@ function currentActor(): string {
   return u ? `${u.displayName} (${u.email})` : "Unknown staff";
 }
 
-const FeeBillChangeDialog = ({ bill, action, onClose }: Props) => {
+const FeeBillChangeDialog = ({ bill, action, academicMax, busMax, onClose }: Props) => {
   const open = !!bill && !!action;
 
   const [billNumber, setBillNumber] = useState("");
@@ -116,12 +118,26 @@ const FeeBillChangeDialog = ({ bill, action, onClose }: Props) => {
   const busNum = Number(busPaid);
   const total = (Number.isFinite(acNum) ? acNum : 0) + (Number.isFinite(busNum) ? busNum : 0);
 
+  const capCheck =
+    academicMax !== undefined || busMax !== undefined
+      ? validateFeePayment({
+          academicPaid: acNum,
+          busPaid: busNum,
+          academicBalance: academicMax ?? Number.POSITIVE_INFINITY,
+          busBalance: busMax ?? Number.POSITIVE_INFINITY,
+          allowZeroTotal: true,
+        })
+      : ({ ok: true } as const);
+  const acCapError = !capCheck.ok ? capCheck.academicError : undefined;
+  const busCapError = !capCheck.ok ? capCheck.busError : undefined;
+
   const validateEdit = (): string | null => {
     if (!billNumber.trim()) return "Bill number is required.";
     if (numberStatus === "taken") return `Bill number ${billNumber.trim()} is already used by another bill.`;
     if (numberStatus === "checking") return "Still checking the bill number. Please wait a moment.";
     if (!/^\d{4}-\d{2}-\d{2}$/.test(billDate)) return "Bill date is required.";
     if (!Number.isFinite(acNum) || acNum < 0 || !Number.isFinite(busNum) || busNum < 0) return "Amounts must be 0 or more.";
+    if (!capCheck.ok) return capCheck.error;
     if (acNum + busNum <= 0) return "A bill must have a paid amount. Use Delete instead.";
     return null;
   };
@@ -207,6 +223,7 @@ const FeeBillChangeDialog = ({ bill, action, onClose }: Props) => {
   const busy = sending || confirming;
   const isEdit = action === "edit";
   const numberBlocked = isEdit && (numberStatus === "taken" || numberStatus === "checking");
+  const editBlocked = numberBlocked || (isEdit && !capCheck.ok);
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o && !busy) onClose(); }}>
@@ -240,11 +257,27 @@ const FeeBillChangeDialog = ({ bill, action, onClose }: Props) => {
             </div>
             <div className="space-y-1">
               <Label>Academic Paid (₹)</Label>
-              <Input type="number" min={0} value={academicPaid} onChange={(e) => setAcademicPaid(e.target.value)} disabled={busy} />
+              <Input
+                type="number" min={0} max={academicMax}
+                value={academicPaid}
+                onChange={(e) => setAcademicPaid(e.target.value)}
+                disabled={busy}
+                aria-invalid={!!acCapError || undefined}
+                className={acCapError ? "border-red-500 focus-visible:ring-red-500" : undefined}
+              />
+              {acCapError && <p className="text-xs font-medium text-red-600">{acCapError}</p>}
             </div>
             <div className="space-y-1">
               <Label>Bus Paid (₹)</Label>
-              <Input type="number" min={0} value={busPaid} onChange={(e) => setBusPaid(e.target.value)} disabled={busy} />
+              <Input
+                type="number" min={0} max={busMax}
+                value={busPaid}
+                onChange={(e) => setBusPaid(e.target.value)}
+                disabled={busy}
+                aria-invalid={!!busCapError || undefined}
+                className={busCapError ? "border-red-500 focus-visible:ring-red-500" : undefined}
+              />
+              {busCapError && <p className="text-xs font-medium text-red-600">{busCapError}</p>}
             </div>
             <div className="space-y-1">
               <Label>Payment Mode</Label>
@@ -297,7 +330,7 @@ const FeeBillChangeDialog = ({ bill, action, onClose }: Props) => {
         <DialogFooter className="gap-2 sm:gap-0">
           <Button variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
           {!otpId ? (
-            <Button onClick={handleSendOtp} disabled={busy || numberBlocked} variant={isEdit ? "default" : "destructive"}>
+            <Button onClick={handleSendOtp} disabled={busy || editBlocked} variant={isEdit ? "default" : "destructive"}>
               {sending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Mail className="h-4 w-4 mr-2" />}
               {sending ? "Sending OTP…" : "Send OTP"}
             </Button>
@@ -307,7 +340,7 @@ const FeeBillChangeDialog = ({ bill, action, onClose }: Props) => {
                 {sending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
                 {resendIn > 0 ? `Resend in ${resendIn}s` : "Resend OTP"}
               </Button>
-              <Button onClick={handleConfirm} disabled={busy || expired || otp.length !== 6 || numberBlocked} variant={isEdit ? "default" : "destructive"}>
+              <Button onClick={handleConfirm} disabled={busy || expired || otp.length !== 6 || editBlocked} variant={isEdit ? "default" : "destructive"}>
                 {confirming ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <ShieldCheck className="h-4 w-4 mr-2" />}
                 {confirming ? "Verifying…" : isEdit ? "Verify & Save" : "Verify & Delete"}
               </Button>

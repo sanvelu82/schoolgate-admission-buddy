@@ -1,4 +1,4 @@
-// Daily student attendance, from the drivers' bus scans.
+// Daily student attendance, from drivers' bus scans and gate staff scans.
 //
 // Cost: one Firestore read per day viewed. A Cloud Function (see
 // functions/src/dailyAttendance.ts) keeps one document per day holding the
@@ -24,10 +24,16 @@ export interface AttendanceStudent {
   section: string;
   gender: Gender;
   onBus: boolean;
-  /** "HH:mm" of the morning / evening scan, when scanned. */
+  /** "HH:mm" of the morning / evening scan (bus or gate), when scanned. */
   morning?: string;
   evening?: string;
   busId?: string;
+  /** Gate-specific scan details (when scanned by gate/support staff). */
+  gateMorning?: string;
+  gateEvening?: string;
+  pickedUpBy?: string;
+  gateBusNumber?: string;
+  gateStopName?: string;
 }
 
 export interface DayAttendance {
@@ -50,9 +56,15 @@ export interface GroupSummary {
   /** Empty for a whole-class row. */
   section: string;
   enrolled: number;
-  /** Students who use the bus, i.e. the ones a scan can mark. */
+  enrolledCounts: Counts;
+  busCount: number;
+  nonBusCount: number;
+  /** Kept equal to `enrolled`: every student is tracked (bus or gate). */
   tracked: number;
   present: Counts;
+  gatePresent: Counts;
+  gateMorningCount: number;
+  gateEveningCount: number;
   absent: Counts;
   notTracked: number;
   students: AttendanceStudent[];
@@ -83,12 +95,18 @@ function istTime(at: Date): string {
 
 type RosterEntry = [string, string, string, string, number];
 type PresentEntry = { m?: string; e?: string; b?: string };
+type GateEntry = { m?: string; e?: string; by?: string; onBus?: number; b?: string; bn?: string; stop?: string };
 
 function fromSummaryDoc(day: string, data: Record<string, unknown>): DayAttendance {
   const roster = (data.roster ?? {}) as Record<string, RosterEntry>;
   const present = (data.present ?? {}) as Record<string, PresentEntry>;
+  const gate = (data.gate ?? {}) as Record<string, GateEntry>;
   const students: AttendanceStudent[] = Object.entries(roster).map(([id, r]) => {
     const p = present[id];
+    const g = gate[id];
+    const morning = p?.m ?? g?.m;
+    const evening = p?.e ?? g?.e;
+    const busId = p?.b ?? g?.b;
     return {
       id,
       name: r[0] ?? "",
@@ -96,7 +114,14 @@ function fromSummaryDoc(day: string, data: Record<string, unknown>): DayAttendan
       section: r[2] ?? "",
       gender: (r[3] === "M" || r[3] === "F" ? r[3] : "") as Gender,
       onBus: r[4] === 1,
-      ...(p ? { morning: p.m, evening: p.e, busId: p.b } : {}),
+      ...(morning ? { morning } : {}),
+      ...(evening ? { evening } : {}),
+      ...(busId ? { busId } : {}),
+      ...(g?.m ? { gateMorning: g.m } : {}),
+      ...(g?.e ? { gateEvening: g.e } : {}),
+      ...(g?.by ? { pickedUpBy: g.by } : {}),
+      ...(g?.bn ? { gateBusNumber: g.bn } : {}),
+      ...(g?.stop ? { gateStopName: g.stop } : {}),
     };
   });
   return { date: day, students, fromRawScans: false };
@@ -124,13 +149,15 @@ async function fromRawScans(day: string): Promise<DayAttendance | null> {
   const students = new Map<string, AttendanceStudent>();
   studentsSnap.docs.forEach((d) => {
     const x = d.data();
+    const transportNo = String(x.transportRequired ?? "").trim().toLowerCase() === "no";
+    const onBus = !transportNo && !!(String(x.vanNumber ?? "").trim() || String(x.busNumber ?? "").trim() || String(x.stopId ?? "").trim());
     students.set(d.id, {
       id: d.id,
       name: String(x.studentFullName ?? x.name ?? ""),
       className: String(x.classApplyingFor ?? "").trim(),
       section: String(x.section ?? "").trim(),
       gender: genderCode(x.gender),
-      onBus: !!String(x.vanNumber ?? "").trim(),
+      onBus,
     });
     for (const k of [x.admissionNumber, x.registrationNumber]) {
       if (k != null && String(k).trim()) byKey.set(String(k).trim(), d.id);
@@ -144,9 +171,24 @@ async function fromRawScans(day: string): Promise<DayAttendance | null> {
     const at = (s.get("scannedAt") as Timestamp | undefined)?.toDate();
     if (!st || !at) return;
     const time = istTime(at);
-    if (String(s.get("tripType")).toLowerCase() === "evening") st.evening = time;
+    const isEvening = String(s.get("tripType")).toLowerCase() === "evening";
+    const isGate = String(s.get("source") ?? "").toLowerCase() === "gate";
+    if (isEvening) st.evening = time;
     else st.morning = time;
     st.busId = String(s.get("busId") ?? "") || st.busId;
+    if (isGate) {
+      if (isEvening) {
+        st.gateEvening = time;
+        const by = String(s.get("pickedUpBy") ?? "").trim();
+        if (by) st.pickedUpBy = by;
+      } else {
+        st.gateMorning = time;
+      }
+      const bn = String(s.get("busNumber") ?? "").trim();
+      const stop = String(s.get("stopName") ?? "").trim();
+      if (bn) st.gateBusNumber = bn;
+      if (stop) st.gateStopName = stop;
+    }
   });
 
   return { date: day, students: [...students.values()], fromRawScans: true };
@@ -205,17 +247,21 @@ export function watchDayAttendance(
   return () => { stopped = true; };
 }
 
-/** Today's present / tracked count for the dashboard tile (one read). */
-export async function fetchTodayHeadline(): Promise<{ present: number; tracked: number } | null> {
+/** Today's present / total students count for the dashboard tile (one read). */
+export async function fetchTodayHeadline(): Promise<{ present: number; total: number; tracked: number } | null> {
   const snap = await getDoc(doc(db, "dailyAttendance", istToday()));
   if (!snap.exists()) return null;
   const { total } = summarise(fromSummaryDoc(istToday(), snap.data()).students, false);
-  return { present: total.present.total, tracked: total.tracked };
+  return { present: total.present.total, total: total.enrolled, tracked: total.tracked };
 }
 
 // ─── Summaries ─────────────────────────────────────────────────────────────
 
-export const isPresent = (s: AttendanceStudent) => !!(s.morning || s.evening);
+export const isPresent = (s: AttendanceStudent) =>
+  !!(s.morning || s.evening || s.gateMorning || s.gateEvening);
+
+export const hasGateScan = (s: AttendanceStudent) =>
+  !!(s.gateMorning || s.gateEvening);
 
 function emptyCounts(): Counts {
   return { boys: 0, girls: 0, other: 0, total: 0 };
@@ -234,19 +280,19 @@ function classRank(c: string) {
 }
 
 /**
- * Class-wise (or class-and-section) counts. A student counts as present when
- * scanned on either trip; absent when they use the bus and were not scanned.
- * Students without bus transport are never scanned, so they are counted apart
- * ("not tracked") rather than as absent. A scanned student counts as present
- * even when the bus is not on their record (a permitted guest).
+ * Class-wise (or class-and-section) counts across all enrolled students
+ * (both bus and non-bus). A student counts as present when scanned on either
+ * trip (bus or gate), and absent otherwise.
  */
 export function summarise(students: AttendanceStudent[], bySection: boolean): {
   groups: GroupSummary[];
   total: GroupSummary;
 } {
   const make = (key: string, className: string, section: string): GroupSummary => ({
-    key, className, section, enrolled: 0, tracked: 0,
-    present: emptyCounts(), absent: emptyCounts(), notTracked: 0, students: [],
+    key, className, section, enrolled: 0, enrolledCounts: emptyCounts(),
+    busCount: 0, nonBusCount: 0, tracked: 0,
+    present: emptyCounts(), gatePresent: emptyCounts(), gateMorningCount: 0, gateEveningCount: 0,
+    absent: emptyCounts(), notTracked: 0, students: [],
   });
   const groups = new Map<string, GroupSummary>();
   const total = make("total", "All classes", "");
@@ -257,16 +303,22 @@ export function summarise(students: AttendanceStudent[], bySection: boolean): {
     const key = `${className}|${section}`;
     let g = groups.get(key);
     if (!g) groups.set(key, (g = make(key, className, section)));
+    const gatePresent = hasGateScan(s);
     for (const target of [g, total]) {
       target.enrolled++;
+      target.tracked++;
+      if (s.onBus) target.busCount++;
+      else target.nonBusCount++;
+      add(target.enrolledCounts, s.gender);
+      if (gatePresent) {
+        add(target.gatePresent, s.gender);
+        if (s.gateMorning) target.gateMorningCount++;
+        if (s.gateEvening) target.gateEveningCount++;
+      }
       if (isPresent(s)) {
-        target.tracked++;
         add(target.present, s.gender);
-      } else if (s.onBus) {
-        target.tracked++;
-        add(target.absent, s.gender);
       } else {
-        target.notTracked++;
+        add(target.absent, s.gender);
       }
     }
     g.students.push(s);

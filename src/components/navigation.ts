@@ -2,7 +2,7 @@ import {
   UserPlus, Users, IndianRupee, Bus, Boxes, PackagePlus, ScanLine, Send, GraduationCap,
   HeartHandshake, LayoutDashboard, ShieldCheck, CheckCircle2, ClipboardCheck,
   Wallet, History, FileSpreadsheet, UserPen, Settings2, UserCog, MapPin, Route, Navigation,
-  Bell, BookOpen, Megaphone, MessageSquareHeart, School, CalendarDays, KeyRound, ArrowUpCircle, DoorOpen, Building2,
+  Bell, BookOpen, Megaphone, MessageSquareHeart, School, CalendarDays, KeyRound, ArrowUpCircle, DoorOpen, Building2, Sparkles,
   type LucideIcon,
 } from "lucide-react";
 import { FIREBASE_PROJECT_ID, hasPickup } from "@/lib/schoolProfileService";
@@ -118,6 +118,7 @@ export const navGroups: NavGroup[] = [
     dot: "bg-sky-500",
     items: [
       { title: "School Profile", url: "/school-profile", icon: Building2 },
+      { title: "Festivals & Days", url: "/festivals", icon: Sparkles },
     ],
   },
 ];

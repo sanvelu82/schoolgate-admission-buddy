@@ -91,4 +91,11 @@ describe("FeeBillChangeDialog", () => {
     expect(await screen.findByRole("button", { name: /verify & delete/i })).toBeInTheDocument();
     expect(requestFeeBillOtp).toHaveBeenCalledTimes(1);
   });
+
+  it("edit: blocks amounts exceeding academicMax or busMax", () => {
+    render(<FeeBillChangeDialog bill={bill} action="edit" academicMax={5000} busMax={2000} onClose={vi.fn()} />);
+    fireEvent.change(screen.getByDisplayValue("1000"), { target: { value: "6000" } });
+    expect(screen.getByText(/cannot exceed the balance/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /send otp/i })).toBeDisabled();
+  });
 });
