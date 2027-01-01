@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Sparkles, RotateCcw, Image as ImageIcon, FileCode2 } from "lucide-react";
 import {
   DEFAULT_COLORS_BY_EFFECT,
+  resolveFestivalThemeInfo,
   validateLottieJson,
   type FestivalEffectType,
   type FestivalItem,
@@ -270,6 +271,7 @@ export function FestivalCanvasPreview({ item }: { item: FestivalItem }) {
   }, [item.effectType, item.colors, replayNonce]);
 
   const accent = item.accentColor || item.colors[0] || "#6E5DEF";
+  const themeInfo = resolveFestivalThemeInfo(item);
 
   return (
     <div className="relative overflow-hidden rounded-2xl border border-border bg-gradient-to-br from-slate-900 via-slate-900 to-slate-800 p-5 text-white shadow-sm">
@@ -338,6 +340,17 @@ export function FestivalCanvasPreview({ item }: { item: FestivalItem }) {
             <span>Custom sticker attached</span>
           </div>
         )}
+      </div>
+
+      <div className="relative z-10 mt-3 flex flex-wrap items-center justify-center gap-2 text-[11px] text-white/80">
+        <span className="rounded-full bg-white/10 px-2.5 py-0.5 font-medium">
+          Mobile Scene: {themeInfo.label}
+        </span>
+        <span className="text-white/65">
+          {themeInfo.hasBundledArt
+            ? "Photorealistic header + 2.4s intro bundled"
+            : "Animated glow theme (upload sticker/Lottie optional)"}
+        </span>
       </div>
     </div>
   );

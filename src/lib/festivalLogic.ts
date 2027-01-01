@@ -387,6 +387,82 @@ export function validateFestivalItem(item: FestivalItem): string | null {
   return null;
 }
 
+export type FestivalVisualThemeKey =
+  | "newYear"
+  | "pongal"
+  | "diwali"
+  | "republic"
+  | "christmas"
+  | "eid"
+  | "birthday"
+  | "teachersDay"
+  | "celebration";
+
+export interface FestivalVisualThemeInfo {
+  key: FestivalVisualThemeKey;
+  label: string;
+  hasBundledArt: boolean;
+}
+
+/** Matches Flutter `resolveFestivalTheme` so the portal shows which mobile scene renders. */
+export function resolveFestivalThemeInfo(
+  item: Pick<FestivalItem, "id" | "title" | "message" | "effectType">
+): FestivalVisualThemeInfo {
+  const text = `${item.id} ${item.title} ${item.message}`.toLowerCase();
+  if (text.includes("pongal") || text.includes("sankranti") || text.includes("harvest")) {
+    return { key: "pongal", label: "Pongal", hasBundledArt: true };
+  }
+  if (text.includes("diwali") || text.includes("deepavali") || text.includes("deepam")) {
+    return { key: "diwali", label: "Diwali", hasBundledArt: true };
+  }
+  if (
+    text.includes("republic") ||
+    text.includes("independence") ||
+    text.includes("gandhi") ||
+    text.includes("tricolor")
+  ) {
+    return { key: "republic", label: "Republic / Independence Day", hasBundledArt: true };
+  }
+  if (text.includes("christmas") || text.includes("xmas") || text.includes("x-mas")) {
+    return { key: "christmas", label: "Christmas", hasBundledArt: true };
+  }
+  if (
+    text.includes("eid") ||
+    text.includes("ramadan") ||
+    text.includes("ramzan") ||
+    text.includes("bakrid") ||
+    text.includes("mubarak")
+  ) {
+    return { key: "eid", label: "Eid (Crescent Glow)", hasBundledArt: false };
+  }
+  if (text.includes("birthday") || text.includes("bday")) {
+    return { key: "birthday", label: "Student Birthday", hasBundledArt: true };
+  }
+  if (text.includes("teacher") || text.includes("guru")) {
+    return { key: "teachersDay", label: "Teachers' Day", hasBundledArt: false };
+  }
+  if (text.includes("new year") || text.includes("newyear")) {
+    return { key: "newYear", label: "New Year", hasBundledArt: true };
+  }
+
+  switch (item.effectType) {
+    case "fireworks":
+      return { key: "newYear", label: "New Year", hasBundledArt: true };
+    case "tricolor":
+      return { key: "republic", label: "Republic / Independence Day", hasBundledArt: true };
+    case "snow":
+      return { key: "christmas", label: "Christmas", hasBundledArt: true };
+    case "stars":
+      return { key: "eid", label: "Eid (Crescent Glow)", hasBundledArt: false };
+    case "balloons":
+      return { key: "birthday", label: "Student Birthday", hasBundledArt: true };
+    case "petals":
+      return { key: "pongal", label: "Pongal", hasBundledArt: true };
+    default:
+      return { key: "celebration", label: "Celebration Glow", hasBundledArt: false };
+  }
+}
+
 export function buildPresetDraft(preset: FestivalPreset, today = new Date()): FestivalItem {
   let start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   if (preset.fixedMonth && preset.fixedDay) {

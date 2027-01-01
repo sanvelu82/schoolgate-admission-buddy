@@ -604,7 +604,7 @@ const Festivals = () => {
             </CardHeader>
             <CardContent className="text-xs text-muted-foreground space-y-1.5 leading-relaxed">
               <p>• Single cached Firestore read (<code className="text-foreground">app_settings/festivals</code>), refreshed at most once every 30 minutes.</p>
-              <p>• Popup animation auto-stops after ~4s, plays once per day per festival, and is never shown over live QR scanners or maps.</p>
+              <p>• Popup animation auto-stops after ~2.4s, plays once per day per festival, and is never shown over live QR scanners or maps.</p>
               <p>• Honors OS Reduce Motion accessibility preferences on both mobile and web.</p>
             </CardContent>
           </Card>

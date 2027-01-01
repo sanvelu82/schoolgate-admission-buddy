@@ -6,6 +6,7 @@ import {
   festivalStatus,
   MAX_INLINE_LOTTIE_BYTES,
   parseFestivalConfig,
+  resolveFestivalThemeInfo,
   serializeFestivalConfig,
   validateFestivalItem,
   validateLottieJson,
@@ -117,5 +118,24 @@ describe("festivalLogic", () => {
     const afterPongal = buildPresetDraft(pongal, new Date(2027, 0, 20));
     expect(afterPongal.startDate).toBe("2028-01-14");
     expect(afterPongal.endDate).toBe("2028-01-16");
+  });
+
+  it("resolves mobile scene themes consistently with Flutter app", () => {
+    expect(resolveFestivalThemeInfo({ id: "p1", title: "Happy Pongal!", message: "", effectType: "petals" })).toEqual({
+      key: "pongal",
+      label: "Pongal",
+      hasBundledArt: true,
+    });
+    expect(resolveFestivalThemeInfo({ id: "d1", title: "Happy Diwali!", message: "", effectType: "fireworks" }).key).toBe("diwali");
+    expect(resolveFestivalThemeInfo({ id: "r1", title: "Republic Day", message: "", effectType: "tricolor" }).key).toBe("republic");
+    expect(resolveFestivalThemeInfo({ id: "c1", title: "Merry Christmas!", message: "", effectType: "snow" }).key).toBe("christmas");
+    expect(resolveFestivalThemeInfo({ id: "e1", title: "Eid Mubarak!", message: "", effectType: "stars" })).toEqual({
+      key: "eid",
+      label: "Eid (Crescent Glow)",
+      hasBundledArt: false,
+    });
+    expect(resolveFestivalThemeInfo({ id: "t1", title: "Happy Teachers' Day!", message: "", effectType: "petals" }).key).toBe("teachersDay");
+    expect(resolveFestivalThemeInfo({ id: "b1", title: "Happy Birthday, Aarav!", message: "", effectType: "balloons" }).key).toBe("birthday");
+    expect(resolveFestivalThemeInfo({ id: "n1", title: "Happy New Year!", message: "", effectType: "fireworks" }).key).toBe("newYear");
   });
 });
